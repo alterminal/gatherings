@@ -18,11 +18,24 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "guests", "guest_form", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "table_batch", "guests", "guest_form", "seating", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
 	templates map[string]*template.Template
+}
+
+// funcs are the extra template functions available to every page.
+var funcs = template.FuncMap{
+	// uuidString renders a *uuid.UUID as its string form; a nil pointer
+	// (an unseated guest) renders as "". Templates compare select option
+	// values against it without touching the pointer.
+	"uuidString": func(p *uuid.UUID) string {
+		if p == nil {
+			return ""
+		}
+		return p.String()
+	},
 }
 
 // NewRenderer parses the embedded templates; it fails at startup if any
@@ -30,7 +43,8 @@ type Renderer struct {
 func NewRenderer() (*Renderer, error) {
 	r := &Renderer{templates: make(map[string]*template.Template, len(pages))}
 	for _, page := range pages {
-		t, err := template.ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
+		t, err := template.New("layout.html").Funcs(funcs).
+			ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, fmt.Errorf("parse %s template: %w", page, err)
 		}
@@ -134,6 +148,32 @@ type TableFormView struct {
 	Error string
 }
 
+// TableBatchForm carries the raw batch-create form values as strings so
+// invalid input can be echoed back untouched. Count, Seats and Start are
+// numeric but arrive as free-form text and are parsed server-side.
+type TableBatchForm struct {
+	Template string
+	Count    string
+	Seats    string
+	Start    string
+}
+
+// TableBatchFormView drives the batch table create form template.
+type TableBatchFormView struct {
+	Nav
+
+	// GatheringID scopes the form; the cancel link returns to the
+	// gathering's table list.
+	GatheringID uuid.UUID
+	Form        TableBatchForm
+
+	// Action is where the form posts: /gatherings/{gid}/tables/batch.
+	Action string
+
+	// Error is an optional validation message shown above the fields.
+	Error string
+}
+
 // GuestsView is the data for one gathering's guest management page.
 type GuestsView struct {
 	Nav
@@ -146,6 +186,7 @@ type GuestsView struct {
 // be echoed back into the form untouched.
 type GuestForm struct {
 	Name     string
+	Account  string
 	Password string
 }
 
@@ -171,6 +212,38 @@ type GuestFormView struct {
 
 	// Error is an optional validation message shown above the fields.
 	Error string
+}
+
+// SeatedTable is one table on the seating page together with the guests
+// seated at it.
+type SeatedTable struct {
+	Table  model.Table
+	Guests []model.Guest
+
+	// Overfull is true when more guests are seated than the table has
+	// seats. Seat counts are advisory, so the page flags the table in
+	// red instead of the handler refusing the arrangement.
+	Overfull bool
+}
+
+// SeatingView is the data for one gathering's seating page.
+type SeatingView struct {
+	Nav
+
+	Gathering model.Gathering
+
+	// Tables holds every table of the gathering in seating order, seated
+	// guests grouped under each.
+	Tables []SeatedTable
+
+	// Unseated are the gathering's guests without a table, in entry
+	// order, pooled below the tables.
+	Unseated []model.Guest
+
+	// SeatedCount and GuestTotal drive the header summary
+	// "已入座 X / Y 位賓客".
+	SeatedCount int
+	GuestTotal  int
 }
 
 // DatetimeLocalLayout is the value format of <input type="datetime-local">

@@ -33,7 +33,7 @@ func TestGuestsRequireSignIn(t *testing.T) {
 	}
 }
 
-func TestGuestsListShowsPasswordsAndIsolated(t *testing.T) {
+func TestGuestsListShowsCredentialsAndIsolated(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -48,9 +48,9 @@ func TestGuestsListShowsPasswordsAndIsolated(t *testing.T) {
 		}
 	}
 	for _, guest := range []model.Guest{
-		{GatheringID: banquet.ID, Name: "王小明", Password: "AAAAAA"},
-		{GatheringID: banquet.ID, Name: "李小美", Password: "BBBBBB"},
-		{GatheringID: foreign.ID, Name: "外人的賓客", Password: "CCCCCC"},
+		{GatheringID: banquet.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA"},
+		{GatheringID: banquet.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB"},
+		{GatheringID: foreign.ID, Name: "外人的賓客", Account: "OUTSIDER", Password: "CCCCCC"},
 	} {
 		if err := db.Create(&guest).Error; err != nil {
 			t.Fatalf("create guest %q: %v", guest.Name, err)
@@ -65,8 +65,8 @@ func TestGuestsListShowsPasswordsAndIsolated(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"主人的婚宴", "共 2 位賓客",
-		"王小明", "AAAAAA", // the password must be readable in the list
-		"李小美", "BBBBBB",
+		"王小明", "WANG01", "AAAAAA", // the credentials must be readable in the list
+		"李小美", "LEE02", "BBBBBB",
 		guestsBase(banquet.ID) + "/new",
 	} {
 		if !strings.Contains(body, want) {
@@ -78,7 +78,7 @@ func TestGuestsListShowsPasswordsAndIsolated(t *testing.T) {
 	}
 }
 
-func TestCreateGuestGeneratesPassword(t *testing.T) {
+func TestCreateGuestGeneratesAccountAndPassword(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -88,7 +88,7 @@ func TestCreateGuestGeneratesPassword(t *testing.T) {
 		t.Fatalf("create gathering: %v", err)
 	}
 
-	form := url.Values{"name": {"王小明"}, "password": {""}}
+	form := url.Values{"name": {"王小明"}, "account": {""}, "password": {""}}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, guestsBase(g.ID), form, ownerReq))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestsBase(g.ID) {
@@ -99,12 +99,14 @@ func TestCreateGuestGeneratesPassword(t *testing.T) {
 	if err := db.First(&got, "gathering_id = ? AND name = ?", g.ID, "王小明").Error; err != nil {
 		t.Fatalf("load created guest: %v", err)
 	}
-	if len(got.Password) != 6 {
-		t.Errorf("generated password = %q, want 6 characters", got.Password)
-	}
-	for _, c := range got.Password {
-		if !strings.ContainsRune("23456789ABCDEFGHJKMNPQRSTUVWXYZ", c) {
-			t.Errorf("generated password %q contains ambiguous character %q", got.Password, c)
+	for field, value := range map[string]string{"account": got.Account, "password": got.Password} {
+		if len(value) != 6 {
+			t.Errorf("generated %s = %q, want 6 characters", field, value)
+		}
+		for _, c := range value {
+			if !strings.ContainsRune("23456789ABCDEFGHJKMNPQRSTUVWXYZ", c) {
+				t.Errorf("generated %s %q contains ambiguous character %q", field, value, c)
+			}
 		}
 	}
 }
@@ -158,6 +160,56 @@ func TestCreateGuestWithHostPassword(t *testing.T) {
 	}
 }
 
+func TestCreateGuestWithHostAccount(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	// The host's own account is stored as-is; surrounding spaces are trimmed.
+	form := url.Values{"name": {"王小明"}, "account": {" wang01 "}, "password": {""}}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID), form, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want 303", rec.Code)
+	}
+	var got model.Guest
+	if err := db.First(&got, "gathering_id = ?", g.ID).Error; err != nil {
+		t.Fatalf("load created guest: %v", err)
+	}
+	if got.Account != "wang01" {
+		t.Errorf("Account = %q, want %q", got.Account, "wang01")
+	}
+
+	// An account already claimed in this gathering re-renders the form
+	// with a message instead of storing a second guest — even with a
+	// different password.
+	dup := url.Values{"name": {"李小美"}, "account": {"wang01"}, "password": {""}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID), dup, ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate status = %d, want 422", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "此帳號已經被這場活動的其他賓客使用") {
+		t.Error("duplicate submission missing the friendly message")
+	}
+
+	// The same account is fine under another gathering.
+	other := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatalf("create other gathering: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(other.ID), url.Values{"name": {"陳大同"}, "account": {"wang01"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("cross-gathering create status = %d, want 303", rec.Code)
+	}
+}
+
 func TestCreateGuestValidation(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -182,6 +234,11 @@ func TestCreateGuestValidation(t *testing.T) {
 			name:  "name too long",
 			form:  url.Values{"name": {strings.Repeat("賓", 256)}, "password": {"105"}},
 			error: "賓客姓名不得超過 255 字",
+		},
+		{
+			name:  "account too long",
+			form:  url.Values{"name": {"王小明"}, "account": {strings.Repeat("號", 256)}, "password": {"105"}},
+			error: "簽到帳號不得超過 255 字",
 		},
 		{
 			name:  "password too long",
@@ -223,12 +280,13 @@ func TestEditAndUpdateGuest(t *testing.T) {
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
-	guest := model.Guest{GatheringID: g.ID, Name: "王小明", Password: "AAAAAA"}
+	guest := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA"}
 	if err := db.Create(&guest).Error; err != nil {
 		t.Fatalf("create guest: %v", err)
 	}
 
-	// The edit form is prefilled with the stored values, password included.
+	// The edit form is prefilled with the stored values, account and
+	// password included.
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, get(guestsBase(g.ID)+"/"+guest.ID.String()+"/edit", ownerReq))
 	if rec.Code != http.StatusOK {
@@ -236,7 +294,7 @@ func TestEditAndUpdateGuest(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"value=\"王小明\"", "value=\"AAAAAA\"",
+		"value=\"王小明\"", "value=\"WANG01\"", "value=\"AAAAAA\"",
 		"/guests/" + guest.ID.String() + "/delete",
 		"刪除賓客", "登出",
 	} {
@@ -245,8 +303,8 @@ func TestEditAndUpdateGuest(t *testing.T) {
 		}
 	}
 
-	// A blank password keeps the stored one.
-	form := url.Values{"name": {"王大明"}, "password": {""}}
+	// A blank account or password keeps the stored one.
+	form := url.Values{"name": {"王大明"}, "account": {""}, "password": {""}}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+guest.ID.String(), form, ownerReq))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestsBase(g.ID) {
@@ -259,37 +317,59 @@ func TestEditAndUpdateGuest(t *testing.T) {
 	if got.Name != "王大明" {
 		t.Errorf("Name = %q, want 王大明", got.Name)
 	}
+	if got.Account != "WANG01" {
+		t.Errorf("blank-account update Account = %q, want kept WANG01", got.Account)
+	}
 	if got.Password != "AAAAAA" {
 		t.Errorf("blank-password update Password = %q, want kept AAAAAA", got.Password)
 	}
 
-	// An explicit new password is saved.
-	form = url.Values{"name": {"王大明"}, "password": {"ZZZZ99"}}
+	// An explicit new account and password are saved.
+	form = url.Values{"name": {"王大明"}, "account": {"WMING"}, "password": {"ZZZZ99"}}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+guest.ID.String(), form, ownerReq))
 	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("repassword status = %d, want 303", rec.Code)
+		t.Fatalf("recredential status = %d, want 303", rec.Code)
 	}
 	if err := db.First(&got, guest.ID).Error; err != nil {
 		t.Fatalf("reload guest: %v", err)
+	}
+	if got.Account != "WMING" {
+		t.Errorf("Account = %q, want WMING", got.Account)
 	}
 	if got.Password != "ZZZZ99" {
 		t.Errorf("Password = %q, want ZZZZ99", got.Password)
 	}
 
-	// Changing it onto another guest's code re-renders the form.
-	other := model.Guest{GatheringID: g.ID, Name: "李小美", Password: "BBBBBB"}
+	// Changing onto another guest's credentials re-renders the form.
+	other := model.Guest{GatheringID: g.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB"}
 	if err := db.Create(&other).Error; err != nil {
 		t.Fatalf("create other guest: %v", err)
 	}
-	form = url.Values{"name": {"王大明"}, "password": {"BBBBBB"}}
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+guest.ID.String(), form, ownerReq))
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("colliding update status = %d, want 422", rec.Code)
-	}
-	if body := rec.Body.String(); !strings.Contains(body, "此密碼已經被這場活動的其他賓客使用") {
-		t.Error("colliding update missing the friendly message")
+	for _, tc := range []struct {
+		name   string
+		form   url.Values
+		errMsg string
+	}{
+		{
+			name:   "duplicate password",
+			form:   url.Values{"name": {"王大明"}, "password": {"BBBBBB"}},
+			errMsg: "此密碼已經被這場活動的其他賓客使用",
+		},
+		{
+			name:   "duplicate account",
+			form:   url.Values{"name": {"王大明"}, "account": {"LEE02"}},
+			errMsg: "此帳號已經被這場活動的其他賓客使用",
+		},
+	} {
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+guest.ID.String(), tc.form, ownerReq))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s: update status = %d, want 422", tc.name, rec.Code)
+		}
+		if body := rec.Body.String(); !strings.Contains(body, tc.errMsg) {
+			t.Errorf("%s: body missing friendly message %q", tc.name, tc.errMsg)
+		}
 	}
 }
 
@@ -306,8 +386,8 @@ func TestGuestOwnershipEnforced(t *testing.T) {
 			t.Fatalf("create gathering %s: %v", g.Name, err)
 		}
 	}
-	guest := model.Guest{GatheringID: banquet.ID, Name: "王小明", Password: "AAAAAA"}
-	elsewhere := model.Guest{GatheringID: other.ID, Name: "別場的賓客", Password: "BBBBBB"}
+	guest := model.Guest{GatheringID: banquet.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA"}
+	elsewhere := model.Guest{GatheringID: other.ID, Name: "別場的賓客", Account: "OTHER01", Password: "BBBBBB"}
 	for _, gu := range []*model.Guest{&guest, &elsewhere} {
 		if err := db.Create(gu).Error; err != nil {
 			t.Fatalf("create guest %q: %v", gu.Name, err)
@@ -366,8 +446,8 @@ func TestDeleteGuest(t *testing.T) {
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
-	doomed := model.Guest{GatheringID: g.ID, Name: "將被刪除", Password: "AAAAAA"}
-	keep := model.Guest{GatheringID: g.ID, Name: "保留賓客", Password: "BBBBBB"}
+	doomed := model.Guest{GatheringID: g.ID, Name: "將被刪除", Account: "DOOMED", Password: "AAAAAA"}
+	keep := model.Guest{GatheringID: g.ID, Name: "保留賓客", Account: "KEEPER", Password: "BBBBBB"}
 	for _, guest := range []*model.Guest{&doomed, &keep} {
 		if err := db.Create(guest).Error; err != nil {
 			t.Fatalf("create guest %q: %v", guest.Name, err)

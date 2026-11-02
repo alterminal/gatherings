@@ -130,6 +130,7 @@
   }
   .card.wide { max-width: 560px; }
   .card.wider { max-width: 680px; }
+  .card.widest { max-width: 860px; }
 
   .list-head {
     display: flex;
@@ -173,6 +174,50 @@
   .empty-title { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
   .empty .sub { margin-bottom: 20px; }
 
+  .seating-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 16px;
+    margin: 0 0 24px;
+  }
+  .table-card { border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .table-card.over { border-color: var(--danger-border); }
+  .table-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .table-name { font-size: 15px; font-weight: 700; }
+  .seat-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .table-card.over .seat-count { color: var(--danger-text); font-weight: 600; }
+  .seat-list { list-style: none; margin: 0; padding: 0; }
+  .seat-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+  .seat-list li + li { border-top: 1px solid var(--border); }
+  .seat-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .seat-form { display: flex; align-items: center; gap: 6px; margin: 0; }
+  .seat-form select {
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+    color: var(--text);
+    font-size: 13px;
+    font-family: inherit;
+    max-width: 132px;
+  }
+  .btn.inline.compact { padding: 6px 12px; font-size: 13px; }
+  .unseated { margin-top: 8px; }
+  .unseated h2 { font-size: 16px; margin: 0 0 8px; }
+
   .form { margin: 0; }
   .field { margin-bottom: 16px; }
   .field label {
@@ -203,6 +248,7 @@
   @media (max-width: 520px) {
     .field-row { grid-template-columns: 1fr; }
     .list-head { flex-direction: column; }
+    .seat-list li { flex-wrap: wrap; }
   }
  }
 </style>

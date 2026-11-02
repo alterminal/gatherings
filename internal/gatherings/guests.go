@@ -20,15 +20,25 @@ import (
 )
 
 const (
-	// guestPasswordLength is how many characters a generated check-in
-	// code counts. Six leaves 31^6 ≈ 887 million combinations — far
-	// beyond any real guest list — while staying easy to read and type.
-	guestPasswordLength = 6
+	// guestCodeLength is how many characters a generated account or
+	// check-in code counts. Six leaves 31^6 ≈ 887 million combinations —
+	// far beyond any real guest list — while staying easy to read and type.
+	guestCodeLength = 6
 
-	// guestPasswordCharset is the alphabet generated codes draw from:
-	// digits and uppercase letters minus the look-alike pairs 0/O, 1/I
-	// and 1/L, so a code survives being read aloud or typed on a phone.
-	guestPasswordCharset = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+	// guestCodeCharset is the alphabet generated accounts and codes draw
+	// from: digits and uppercase letters minus the look-alike pairs 0/O,
+	// 1/I and 1/L, so a code survives being read aloud or typed on a phone.
+	guestCodeCharset = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+	// guestCreateAttempts bounds how often createGuest redraws a blank
+	// account or password after colliding with a guest already on the
+	// gathering's list.
+	guestCreateAttempts = 5
+
+	// The unique indexes a guest write can violate; matching PostgreSQL's
+	// constraint name tells a duplicate account from a duplicate password.
+	accountUniqueIndex  = "uq_gathering_guests_gathering_id_account"
+	passwordUniqueIndex = "uq_gathering_guests_gathering_id_password"
 )
 
 // registerGuestRoutes mounts the guest routes on mux. They nest under
@@ -43,9 +53,9 @@ func (h *Handler) registerGuestRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}/delete", h.deleteGuest)
 }
 
-// listGuests renders the gathering's guests in entry order, passwords
-// included: reading a code back to hand it out is the point of storing
-// it in plaintext.
+// listGuests renders the gathering's guests in entry order, accounts and
+// passwords included: reading a code back to hand it out is the point of
+// storing it in plaintext.
 func (h *Handler) listGuests(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -87,8 +97,8 @@ func (h *Handler) newGuestForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // createGuest stores a guest submitted from the create form. A blank
-// password gets a generated code; a host-supplied one that collides with
-// another guest of the same gathering re-renders the form.
+// account or password gets a generated code; a host-supplied value that
+// collides with another guest of the same gathering re-renders the form.
 func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -104,38 +114,46 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if f.Password != "" {
-		guest := model.Guest{GatheringID: g.ID, Name: f.Name, Password: f.Password}
+	// A blank account or password is redrawn past the rare collision with
+	// a guest already on this gathering's list; a host-supplied value that
+	// collides re-renders the form instead, because redrawing it would
+	// silently discard what the host chose.
+	for attempt := 0; attempt < guestCreateAttempts; attempt++ {
+		guest := model.Guest{GatheringID: g.ID, Name: f.Name, Account: f.Account, Password: f.Password}
+		if guest.Account == "" {
+			code, err := randomCode()
+			if err != nil {
+				h.serverError(w, r, acc)
+				return
+			}
+			guest.Account = code
+		}
+		if guest.Password == "" {
+			code, err := randomCode()
+			if err != nil {
+				h.serverError(w, r, acc)
+				return
+			}
+			guest.Password = code
+		}
 		err := h.db.WithContext(r.Context()).Create(&guest).Error
-		switch {
-		case err == nil:
-		case isUniqueViolation(err):
-			h.renderGuestFormError(w, acc, createGuestView(g.ID, f), dupPasswordMsg)
-			return
-		default:
-			h.serverError(w, r, acc)
-			return
-		}
-		http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
-		return
-	}
-
-	// Blank password: draw a code, retrying past the rare collision with
-	// a guest already on this gathering's list.
-	for attempt := 0; attempt < 5; attempt++ {
-		code, err := randomPassword()
-		if err != nil {
-			h.serverError(w, r, acc)
-			return
-		}
-		guest := model.Guest{GatheringID: g.ID, Name: f.Name, Password: code}
-		err = h.db.WithContext(r.Context()).Create(&guest).Error
-		switch {
-		case err == nil:
+		if err == nil {
 			http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
 			return
-		case isUniqueViolation(err):
-			continue
+		}
+		switch uniqueConstraint(err) {
+		case accountUniqueIndex:
+			if f.Account == "" {
+				continue
+			}
+			h.renderGuestFormError(w, acc, createGuestView(g.ID, f), dupAccountMsg)
+			return
+		case passwordUniqueIndex:
+			if f.Password == "" {
+				continue
+			}
+			h.renderGuestFormError(w, acc, createGuestView(g.ID, f), dupPasswordMsg)
+			return
 		default:
 			h.serverError(w, r, acc)
 			return
@@ -164,7 +182,7 @@ func (h *Handler) editGuestForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateGuest saves the edit form over an existing guest. A blank
-// password keeps the stored one.
+// account or password keeps the stored one.
 func (h *Handler) updateGuest(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -184,20 +202,25 @@ func (h *Handler) updateGuest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	guest.Name = f.Name
+	if f.Account != "" {
+		guest.Account = f.Account
+	}
 	if f.Password != "" {
 		guest.Password = f.Password
 	}
 	err := h.db.WithContext(r.Context()).Save(guest).Error
-	switch {
-	case err == nil:
-	case isUniqueViolation(err):
-		h.renderGuestFormError(w, acc, editGuestView(g.ID, guest.ID, f), dupPasswordMsg)
-		return
-	default:
-		h.serverError(w, r, acc)
+	if err == nil {
+		http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+	switch uniqueConstraint(err) {
+	case accountUniqueIndex:
+		h.renderGuestFormError(w, acc, editGuestView(g.ID, guest.ID, f), dupAccountMsg)
+	case passwordUniqueIndex:
+		h.renderGuestFormError(w, acc, editGuestView(g.ID, guest.ID, f), dupPasswordMsg)
+	default:
+		h.serverError(w, r, acc)
+	}
 }
 
 // deleteGuest removes one of the gathering's guests.
@@ -244,25 +267,33 @@ func (h *Handler) ownedGuest(w http.ResponseWriter, r *http.Request, acc *model.
 	}
 }
 
-// dupPasswordMsg is the message for a password already claimed by
-// another guest of the same gathering.
-const dupPasswordMsg = "此密碼已經被這場活動的其他賓客使用，請換一組。"
+// dupAccountMsg and dupPasswordMsg are the messages for an account or
+// password already claimed by another guest of the same gathering.
+const (
+	dupAccountMsg  = "此帳號已經被這場活動的其他賓客使用，請換一組。"
+	dupPasswordMsg = "此密碼已經被這場活動的其他賓客使用，請換一組。"
+)
 
-// isUniqueViolation reports whether err is PostgreSQL's unique-violation
-// error (23505). The guests' (gathering_id, password) index is the only
-// unique constraint guest writes can hit.
-func isUniqueViolation(err error) bool {
+// uniqueConstraint returns the name of the unique constraint err
+// violated, or "" when err is nil or not PostgreSQL's unique-violation
+// error (23505). Guest writes can hit the (gathering_id, account) and
+// (gathering_id, password) indexes.
+func uniqueConstraint(err error) string {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return pgErr.ConstraintName
+	}
+	return ""
 }
 
 // parseGuestForm reads and validates the create/edit form. It returns
 // the form (always, for re-rendering) and a user-facing error message,
-// empty when the submission is valid. A blank password is valid: create
-// generates a code, edit keeps the stored one.
+// empty when the submission is valid. A blank account or password is
+// valid: create generates codes, edit keeps the stored ones.
 func parseGuestForm(r *http.Request) (web.GuestForm, string) {
 	var f web.GuestForm
 	f.Name = strings.TrimSpace(r.FormValue("name"))
+	f.Account = strings.TrimSpace(r.FormValue("account"))
 	f.Password = strings.TrimSpace(r.FormValue("password"))
 
 	if f.Name == "" {
@@ -271,19 +302,22 @@ func parseGuestForm(r *http.Request) (web.GuestForm, string) {
 	if utf8.RuneCountInString(f.Name) > maxNameRunes {
 		return f, "賓客姓名不得超過 255 字。"
 	}
+	if utf8.RuneCountInString(f.Account) > maxNameRunes {
+		return f, "簽到帳號不得超過 255 字。"
+	}
 	if utf8.RuneCountInString(f.Password) > maxNameRunes {
 		return f, "簽到密碼不得超過 255 字。"
 	}
 	return f, ""
 }
 
-// randomPassword draws one generated check-in code. Bytes at or above
-// the largest multiple of the charset size are rejected so the modulo
-// mapping stays uniform.
-func randomPassword() (string, error) {
-	limit := 256 - 256%len(guestPasswordCharset)
-	code := make([]byte, guestPasswordLength)
-	buf := make([]byte, guestPasswordLength)
+// randomCode draws one generated account or check-in code. Bytes at or
+// above the largest multiple of the charset size are rejected so the
+// modulo mapping stays uniform.
+func randomCode() (string, error) {
+	limit := 256 - 256%len(guestCodeCharset)
+	code := make([]byte, guestCodeLength)
+	buf := make([]byte, guestCodeLength)
 	for {
 		if _, err := rand.Read(buf); err != nil {
 			return "", err
@@ -294,7 +328,7 @@ func randomPassword() (string, error) {
 				uniform = false
 				break
 			}
-			code[i] = guestPasswordCharset[int(b)%len(guestPasswordCharset)]
+			code[i] = guestCodeCharset[int(b)%len(guestCodeCharset)]
 		}
 		if uniform {
 			return string(code), nil
@@ -335,6 +369,7 @@ func editGuestView(gatheringID, guestID uuid.UUID, f web.GuestForm) web.GuestFor
 func formFromGuest(guest *model.Guest) web.GuestForm {
 	return web.GuestForm{
 		Name:     guest.Name,
+		Account:  guest.Account,
 		Password: guest.Password,
 	}
 }

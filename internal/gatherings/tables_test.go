@@ -25,7 +25,7 @@ func TestTablesRequireSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
 	base := tablesBase(uuid.New())
 
-	for _, path := range []string{base, base + "/new"} {
+	for _, path := range []string{base, base + "/new", base + "/batch"} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
@@ -229,6 +229,193 @@ func TestCreateTableValidation(t *testing.T) {
 	}
 }
 
+func TestBatchCreateTables(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	banquet := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	fresh := model.Gathering{OwnerID: owner.ID, Name: "新活動"}
+	for _, g := range []*model.Gathering{&banquet, &fresh} {
+		if err := db.Create(g).Error; err != nil {
+			t.Fatalf("create gathering %s: %v", g.Name, err)
+		}
+	}
+	head := model.Table{GatheringID: banquet.ID, Name: "主桌", Seats: 12, Position: 1}
+	if err := db.Create(&head).Error; err != nil {
+		t.Fatalf("seed head table: %v", err)
+	}
+
+	// The blank form prefills the common name template.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(tablesBase(banquet.ID)+"/batch", ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("batch form status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, `value="第{n}桌"`) {
+		t.Errorf("batch form missing prefilled template")
+	}
+
+	// A batch appends after the gathering's last position and renders {n}
+	// to consecutive ordinals from the start number.
+	form := url.Values{"template": {"第{n}桌"}, "start": {"2"}, "count": {"3"}, "seats": {"10"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, tablesBase(banquet.ID)+"/batch", form, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tablesBase(banquet.ID) {
+		t.Fatalf("batch create status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), tablesBase(banquet.ID))
+	}
+	var tables []model.Table
+	if err := db.Where("gathering_id = ?", banquet.ID).Order("position ASC").Find(&tables).Error; err != nil {
+		t.Fatalf("load tables: %v", err)
+	}
+	want := []struct {
+		name     string
+		seats    int
+		position int
+	}{
+		{"主桌", 12, 1},
+		{"第2桌", 10, 2},
+		{"第3桌", 10, 3},
+		{"第4桌", 10, 4},
+	}
+	if len(tables) != len(want) {
+		t.Fatalf("tables after batch = %d, want %d", len(tables), len(want))
+	}
+	for i, w := range want {
+		if tables[i].Name != w.name || tables[i].Seats != w.seats || tables[i].Position != w.position {
+			t.Errorf("table %d = %q %d seats position %d, want %q %d seats position %d",
+				i, tables[i].Name, tables[i].Seats, tables[i].Position, w.name, w.seats, w.position)
+		}
+	}
+
+	// A blank start number begins at 1, and a table-less gathering starts
+	// at position 1. A bare {n} template works too.
+	form = url.Values{"template": {"{n} 號桌"}, "start": {""}, "count": {"2"}, "seats": {"8"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, tablesBase(fresh.ID)+"/batch", form, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("fresh batch status = %d, want 303", rec.Code)
+	}
+	var freshTables []model.Table
+	if err := db.Where("gathering_id = ?", fresh.ID).Order("position ASC").Find(&freshTables).Error; err != nil {
+		t.Fatalf("load fresh tables: %v", err)
+	}
+	if len(freshTables) != 2 {
+		t.Fatalf("fresh tables = %d, want 2", len(freshTables))
+	}
+	for i, wantName := range []string{"1 號桌", "2 號桌"} {
+		if freshTables[i].Name != wantName || freshTables[i].Position != i+1 || freshTables[i].Seats != 8 {
+			t.Errorf("fresh table %d = %q position %d seats %d, want %q position %d seats 8",
+				i, freshTables[i].Name, freshTables[i].Position, freshTables[i].Seats, wantName, i+1)
+		}
+	}
+}
+
+func TestBatchCreateTableValidation(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	// 255 runes as a template; a 4-digit ordinal pushes the rendered name
+	// past the cap.
+	longTemplate := strings.Repeat("桌", 252) + "{n}"
+
+	cases := []struct {
+		name  string
+		form  url.Values
+		error string // expected message snippet
+	}{
+		{
+			name:  "missing template",
+			form:  url.Values{"template": {"  "}, "count": {"3"}, "seats": {"10"}},
+			error: "請輸入名稱範本",
+		},
+		{
+			name:  "template too long",
+			form:  url.Values{"template": {strings.Repeat("桌", 253) + "{n}"}, "count": {"1"}, "seats": {"10"}},
+			error: "名稱範本不得超過 255 字",
+		},
+		{
+			name:  "template without number",
+			form:  url.Values{"template": {"主桌"}, "count": {"3"}, "seats": {"10"}},
+			error: "名稱範本需包含 {n}",
+		},
+		{
+			name:  "missing count",
+			form:  url.Values{"template": {"第{n}桌"}, "count": {""}, "seats": {"10"}},
+			error: "請輸入桌數",
+		},
+		{
+			name:  "zero count",
+			form:  url.Values{"template": {"第{n}桌"}, "count": {"0"}, "seats": {"10"}},
+			error: "桌數必須是 1 以上的整數",
+		},
+		{
+			name:  "count over cap",
+			form:  url.Values{"template": {"第{n}桌"}, "count": {"101"}, "seats": {"10"}},
+			error: "單次最多建立 100 桌",
+		},
+		{
+			name:  "missing seats",
+			form:  url.Values{"template": {"第{n}桌"}, "count": {"3"}, "seats": {""}},
+			error: "請輸入每桌座位數",
+		},
+		{
+			name:  "zero seats",
+			form:  url.Values{"template": {"第{n}桌"}, "count": {"3"}, "seats": {"0"}},
+			error: "座位數必須是 1 以上的整數",
+		},
+		{
+			name:  "seats over cap",
+			form:  url.Values{"template": {"第{n}桌"}, "count": {"3"}, "seats": {"10000"}},
+			error: "座位數不得超過 9999",
+		},
+		{
+			name:  "zero start",
+			form:  url.Values{"template": {"第{n}桌"}, "count": {"3"}, "seats": {"10"}, "start": {"0"}},
+			error: "起始編號必須是 1 以上的整數",
+		},
+		{
+			name:  "non-numeric start",
+			form:  url.Values{"template": {"第{n}桌"}, "count": {"3"}, "seats": {"10"}, "start": {"一"}},
+			error: "起始編號必須是 1 以上的整數",
+		},
+		{
+			name:  "rendered name too long",
+			form:  url.Values{"template": {longTemplate}, "count": {"1"}, "seats": {"10"}, "start": {"1000"}},
+			error: "產生的桌次名稱不得超過 255 字",
+		},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, tablesBase(g.ID)+"/batch", tc.form, ownerReq))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, tc.error) {
+			t.Errorf("%s: body missing error %q", tc.name, tc.error)
+		}
+		// The submitted template is echoed back so the user does not retype it.
+		if tmpl := tc.form.Get("template"); utf8.RuneCountInString(tmpl) <= 255 && !strings.Contains(body, tmpl) {
+			t.Errorf("%s: body missing echoed template %q", tc.name, tmpl)
+		}
+	}
+
+	var count int64
+	if err := db.Model(&model.Table{}).Count(&count).Error; err != nil {
+		t.Fatalf("count tables: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("tables stored after invalid submissions = %d, want 0", count)
+	}
+}
+
 func TestEditAndUpdateTable(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -321,6 +508,8 @@ func TestTableOwnershipEnforced(t *testing.T) {
 		get(base, intruderReq),
 		get(base+"/new", intruderReq),
 		post(t, base, url.Values{"name": {"搶來的"}, "seats": {"10"}}, intruderReq),
+		get(base+"/batch", intruderReq),
+		post(t, base+"/batch", url.Values{"template": {"第{n}桌"}, "count": {"3"}, "seats": {"10"}}, intruderReq),
 		get(base+"/"+tbl.ID.String()+"/edit", intruderReq),
 		post(t, base+"/"+tbl.ID.String(), url.Values{"name": {"搶來的"}, "seats": {"10"}}, intruderReq),
 		post(t, base+"/"+tbl.ID.String()+"/delete", url.Values{}, intruderReq),

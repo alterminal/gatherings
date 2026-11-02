@@ -23,6 +23,17 @@ import (
 // overflow at the database and surface as a 500.
 const maxSeats = 9999
 
+// numberToken marks where a table's ordinal goes in the batch name
+// template: "第{n}桌" renders as 第1桌, 第2桌, …
+const numberToken = "{n}"
+
+// defaultTableTemplate prefills the batch form with the common shape.
+const defaultTableTemplate = "第{n}桌"
+
+// maxBatchTables bounds one batch submission so a mistyped 桌數 cannot
+// mint thousands of rows in a single request.
+const maxBatchTables = 100
+
 // registerTableRoutes mounts the table routes on mux. They nest under
 // /gatherings/{id} and reuse the {id} segment name the gathering routes
 // already registered; the table's own segment is {tid}.
@@ -30,6 +41,10 @@ func (h *Handler) registerTableRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/tables", h.listTables)
 	mux.HandleFunc("GET /gatherings/{id}/tables/new", h.newTableForm)
 	mux.HandleFunc("POST /gatherings/{id}/tables", h.createTable)
+	// The literal "batch" segment outranks the {tid} wildcard of the
+	// update/delete routes, so these two take precedence for it.
+	mux.HandleFunc("GET /gatherings/{id}/tables/batch", h.batchTablesForm)
+	mux.HandleFunc("POST /gatherings/{id}/tables/batch", h.createTables)
 	mux.HandleFunc("GET /gatherings/{id}/tables/{tid}/edit", h.editTableForm)
 	mux.HandleFunc("POST /gatherings/{id}/tables/{tid}", h.updateTable)
 	mux.HandleFunc("POST /gatherings/{id}/tables/{tid}/delete", h.deleteTable)
@@ -118,6 +133,66 @@ func (h *Handler) createTable(w http.ResponseWriter, r *http.Request) {
 		Position:    *position,
 	}
 	if err := h.db.WithContext(r.Context()).Create(&tbl).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, tablesPath(g.ID), http.StatusSeeOther)
+}
+
+// batchTablesForm renders the blank batch create form, prefilled with
+// the common 第{n}桌 name template.
+func (h *Handler) batchTablesForm(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	view := batchTableView(g.ID, web.TableBatchForm{Template: defaultTableTemplate})
+	view.Nav = h.nav(acc)
+	h.render.Render(w, http.StatusOK, "table_batch", view)
+}
+
+// createTables stores the batch submitted from the batch form. Positions
+// run consecutively after the gathering's current last table, like a
+// blank position on the single-create form.
+func (h *Handler) createTables(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	f, msg := parseBatchTableForm(r)
+	if msg != "" {
+		h.renderTableBatchFormError(w, acc, batchTableView(g.ID, f.TableBatchForm), msg)
+		return
+	}
+	var maxPos int
+	err := h.db.WithContext(r.Context()).Model(&model.Table{}).
+		Where("gathering_id = ?", g.ID).
+		Select("COALESCE(MAX(position), 0)").
+		Scan(&maxPos).Error
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	tables := make([]model.Table, f.count)
+	for i := range tables {
+		tables[i] = model.Table{
+			GatheringID: g.ID,
+			Name:        batchTableName(f.Template, f.start+i),
+			Seats:       f.seats,
+			Position:    maxPos + 1 + i,
+		}
+	}
+	// One Create call inserts the whole batch atomically; a failure
+	// leaves none of it behind.
+	if err := h.db.WithContext(r.Context()).Create(&tables).Error; err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
@@ -265,6 +340,78 @@ func parseTableForm(r *http.Request) (tableForm, string) {
 	return f, ""
 }
 
+// batchTableForm is one parsed batch table submission. Invalid
+// submissions keep their raw field strings so the form can be re-rendered
+// with the user's input.
+type batchTableForm struct {
+	web.TableBatchForm
+	count int
+	seats int
+	start int
+}
+
+// parseBatchTableForm reads and validates the batch create form. It
+// returns the form (always, for re-rendering) and a user-facing error
+// message, empty when the submission is valid.
+func parseBatchTableForm(r *http.Request) (batchTableForm, string) {
+	var f batchTableForm
+	f.Template = strings.TrimSpace(r.FormValue("template"))
+	f.Count = strings.TrimSpace(r.FormValue("count"))
+	f.Seats = strings.TrimSpace(r.FormValue("seats"))
+	f.Start = strings.TrimSpace(r.FormValue("start"))
+
+	if f.Template == "" {
+		return f, "請輸入名稱範本。"
+	}
+	if utf8.RuneCountInString(f.Template) > maxNameRunes {
+		return f, "名稱範本不得超過 255 字。"
+	}
+	if !strings.Contains(f.Template, numberToken) {
+		return f, "名稱範本需包含 {n}（會替換為桌次編號），例如：第{n}桌。"
+	}
+	if f.Count == "" {
+		return f, "請輸入桌數。"
+	}
+	count, err := strconv.Atoi(f.Count)
+	if err != nil || count < 1 {
+		return f, "桌數必須是 1 以上的整數。"
+	}
+	if count > maxBatchTables {
+		return f, "單次最多建立 100 桌。"
+	}
+	f.count = count
+	if f.Seats == "" {
+		return f, "請輸入每桌座位數。"
+	}
+	seats, err := strconv.Atoi(f.Seats)
+	if err != nil || seats < 1 {
+		return f, "座位數必須是 1 以上的整數。"
+	}
+	if seats > maxSeats {
+		return f, "座位數不得超過 9999。"
+	}
+	f.seats = seats
+	start := 1
+	if f.Start != "" {
+		start, err = strconv.Atoi(f.Start)
+		if err != nil || start < 1 {
+			return f, "起始編號必須是 1 以上的整數。"
+		}
+	}
+	f.start = start
+	// The largest ordinal renders the longest name (its digits only
+	// grow), so checking it covers the whole batch.
+	if utf8.RuneCountInString(batchTableName(f.Template, start+count-1)) > maxNameRunes {
+		return f, "產生的桌次名稱不得超過 255 字。"
+	}
+	return f, ""
+}
+
+// batchTableName renders the batch name template for one ordinal.
+func batchTableName(template string, n int) string {
+	return strings.ReplaceAll(template, numberToken, strconv.Itoa(n))
+}
+
 // tablesPath is the table management page of one gathering.
 func tablesPath(gatheringID uuid.UUID) string {
 	return "/gatherings/" + gatheringID.String() + "/tables"
@@ -308,4 +455,21 @@ func (h *Handler) renderTableFormError(w http.ResponseWriter, acc *model.Account
 	view.Nav = h.nav(acc)
 	view.Error = msg
 	h.render.Render(w, http.StatusUnprocessableEntity, "table_form", view)
+}
+
+// batchTableView builds the view for the batch create form.
+func batchTableView(gatheringID uuid.UUID, f web.TableBatchForm) web.TableBatchFormView {
+	return web.TableBatchFormView{
+		GatheringID: gatheringID,
+		Form:        f,
+		Action:      tablesPath(gatheringID) + "/batch",
+	}
+}
+
+// renderTableBatchFormError re-renders the batch form with a validation
+// message.
+func (h *Handler) renderTableBatchFormError(w http.ResponseWriter, acc *model.Account, view web.TableBatchFormView, msg string) {
+	view.Nav = h.nav(acc)
+	view.Error = msg
+	h.render.Render(w, http.StatusUnprocessableEntity, "table_batch", view)
 }

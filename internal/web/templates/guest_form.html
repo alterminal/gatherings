@@ -2,13 +2,18 @@
 {{define "content"}}
 <div class="card wide">
   <h1>{{.Title}}</h1>
-  <p class="sub">姓名必填；簽到密碼留空時，新增會自動產生一組，編輯則保留原本密碼。密碼會顯示在賓客列表上，方便交給賓客。</p>
+  <p class="sub">姓名必填；簽到帳號與密碼留空時，新增會自動產生，編輯則保留原本。帳號和密碼會顯示在賓客列表上，方便交給賓客。</p>
   {{with .Error}}<div class="alert">{{.}}</div>{{end}}
   <form class="form" method="post" action="{{.Action}}">
     <div class="field">
       <label for="name">賓客姓名</label>
       <input id="name" name="name" type="text" value="{{.Form.Name}}"
              maxlength="255" required placeholder="例如：王小明">
+    </div>
+    <div class="field">
+      <label for="account">簽到帳號（可留空）</label>
+      <input id="account" name="account" type="text" value="{{.Form.Account}}"
+             maxlength="255" autocomplete="off" spellcheck="false" placeholder="留空自動產生">
     </div>
     <div class="field">
       <label for="password">簽到密碼（可留空）</label>

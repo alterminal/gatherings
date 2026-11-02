@@ -1,0 +1,37 @@
+{{define "title"}}批量新增桌次 · Gatherings{{end}}
+{{define "content"}}
+<div class="card wide">
+  <h1>批量新增桌次</h1>
+  <p class="sub">以名稱範本一次建立多桌，範本中的 {n} 會依序替換為編號；新桌自動接在現有桌次之後。</p>
+  {{with .Error}}<div class="alert">{{.}}</div>{{end}}
+  <form class="form" method="post" action="{{.Action}}">
+    <div class="field">
+      <label for="template">名稱範本</label>
+      <input id="template" name="template" type="text" value="{{.Form.Template}}"
+             maxlength="255" required placeholder="例如：第{n}桌">
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="count">桌數</label>
+        <input id="count" name="count" type="number" value="{{.Form.Count}}"
+               min="1" max="100" required inputmode="numeric" placeholder="例如：12">
+      </div>
+      <div class="field">
+        <label for="seats">每桌座位數</label>
+        <input id="seats" name="seats" type="number" value="{{.Form.Seats}}"
+               min="1" max="9999" required inputmode="numeric" placeholder="例如：10">
+      </div>
+    </div>
+    <div class="field">
+      <label for="start">起始編號（可選）</label>
+      <input id="start" name="start" type="number" value="{{.Form.Start}}"
+             min="1" inputmode="numeric" placeholder="預設 1">
+    </div>
+    <div class="form-actions">
+      <span class="spacer"></span>
+      <a class="btn-ghost" href="/gatherings/{{.GatheringID}}/tables">取消</a>
+      <button class="btn inline" type="submit">批量新增</button>
+    </div>
+  </form>
+</div>
+{{end}}

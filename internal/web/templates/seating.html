@@ -1,0 +1,84 @@
+{{define "title"}}座位安排 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card widest">
+  <div class="list-head">
+    <div>
+      <h1>座位安排</h1>
+      <p class="sub">{{.Gathering.Name}}{{if .GuestTotal}} · 已入座 {{.SeatedCount}} / {{.GuestTotal}} 位賓客{{end}}</p>
+    </div>
+  </div>
+  {{if .Tables}}
+  <p class="sub">座位數僅供參考：入座超過座位數時會以紅字提示，不會擋儲存。</p>
+  <div class="seating-grid">
+    {{range .Tables}}
+    <section class="table-card{{if .Overfull}} over{{end}}">
+      <div class="table-head">
+        <span class="table-name">{{.Table.Name}}</span>
+        <span class="seat-count">{{len .Guests}}/{{.Table.Seats}} 座{{if .Overfull}} · 超額{{end}}</span>
+      </div>
+      {{if .Guests}}
+      <ul class="seat-list">
+        {{range $guest := .Guests}}
+        <li>
+          <span class="seat-name">{{$guest.Name}}</span>
+          <form class="seat-form" method="post" action="/gatherings/{{$.Gathering.ID}}/seating/{{$guest.ID}}">
+            <select name="table_id" aria-label="移動 {{$guest.Name}} 到其他桌次">
+              <option value="">未入座</option>
+              {{range $table := $.Tables}}
+              <option value="{{$table.Table.ID}}"{{if eq $table.Table.ID.String (uuidString $guest.TableID)}} selected{{end}}>{{$table.Table.Name}}</option>
+              {{end}}
+            </select>
+            <button class="btn-ghost compact" type="submit">移桌</button>
+          </form>
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="sub">尚無賓客入座</p>
+      {{end}}
+    </section>
+    {{end}}
+  </div>
+  {{if and (eq .SeatedCount 0) (not .Unseated)}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何賓客</p>
+    <p class="sub">新增賓客後，即可在此安排座位。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">新增第一位賓客</a>
+  </div>
+  {{end}}
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何桌次</p>
+    <p class="sub">先建立桌次，才能安排賓客座位。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/tables/new">新增第一桌</a>
+  </div>
+  {{end}}
+  {{if .Unseated}}
+  <div class="unseated">
+    <h2>未入座（{{len .Unseated}}）</h2>
+    <ul class="seat-list pool">
+      {{range .Unseated}}
+      <li>
+        <span class="seat-name">{{.Name}}</span>
+        <form class="seat-form" method="post" action="/gatherings/{{$.Gathering.ID}}/seating/{{.ID}}">
+          <select name="table_id" aria-label="安排 {{.Name}} 入座">
+            <option value="">選擇桌次</option>
+            {{range $table := $.Tables}}
+            <option value="{{$table.Table.ID}}">{{$table.Table.Name}}</option>
+            {{end}}
+          </select>
+          <button class="btn inline compact" type="submit">入座</button>
+        </form>
+      </li>
+      {{end}}
+    </ul>
+  </div>
+  {{end}}
+  <div class="form-actions">
+    <a class="btn-ghost" href="/gatherings">← 回我的活動</a>
+    <span class="spacer"></span>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/tables">桌次管理</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/guests">賓客管理</a>
+  </div>
+</div>
+{{end}}

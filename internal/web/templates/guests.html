@@ -15,7 +15,7 @@
       <div class="list-row">
         <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/edit">
           <span class="gathering-name">{{.Name}}</span>
-          <span class="gathering-meta">簽到密碼 <span class="code">{{.Password}}</span></span>
+          <span class="gathering-meta">帳號 <span class="code">{{.Account}}</span> · 密碼 <span class="code">{{.Password}}</span></span>
         </a>
         <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/delete">
           <button class="btn-danger compact" type="submit"
@@ -28,7 +28,7 @@
   {{else}}
   <div class="empty">
     <p class="empty-title">還沒有任何賓客</p>
-    <p class="sub">新增賓客即可產生簽到密碼；賓客報到與抽獎功能將陸續加入。</p>
+    <p class="sub">新增賓客即可產生簽到帳號與密碼；賓客報到與抽獎功能將陸續加入。</p>
     <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">新增第一位賓客</a>
   </div>
   {{end}}
