@@ -30,6 +30,15 @@ type Account struct {
 	Identities []OIDCIdentity `gorm:"constraint:OnDelete:CASCADE" json:"identities,omitempty"`
 }
 
+// Label picks what to call the account in the UI: the profile name when
+// set, otherwise the email.
+func (a Account) Label() string {
+	if a.Name != nil && *a.Name != "" {
+		return *a.Name
+	}
+	return a.Email
+}
+
 // OIDCIdentity links an Account to one subject at one OIDC provider.
 //
 // The (Issuer, Subject) pair mirrors the "iss" and "sub" claims of the ID

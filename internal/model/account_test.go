@@ -34,10 +34,10 @@ func testDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { sqlDB.Close() })
 
 	// Drop children before parents so the reset works on every run.
-	if err := db.Migrator().DropTable(&Gathering{}, &OIDCIdentity{}, &Account{}); err != nil {
+	if err := db.Migrator().DropTable(&Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
 	}
-	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}); err != nil {
+	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db
@@ -158,3 +158,20 @@ func TestDeleteAccountCascadesIdentities(t *testing.T) {
 }
 
 func strptr(s string) *string { return &s }
+
+func TestAccountLabel(t *testing.T) {
+	cases := []struct {
+		acc  Account
+		want string
+	}{
+		{Account{Email: "dan@example.com", Name: strptr("王小明")}, "王小明"},
+		{Account{Email: "dan@example.com"}, "dan@example.com"},
+		{Account{Email: "dan@example.com", Name: strptr("")}, "dan@example.com"},
+		{Account{Email: "dan@example.com", Name: nil}, "dan@example.com"},
+	}
+	for _, tc := range cases {
+		if got := tc.acc.Label(); got != tc.want {
+			t.Errorf("Label(%+v) = %q, want %q", tc.acc, got, tc.want)
+		}
+	}
+}

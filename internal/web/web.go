@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"time"
 
 	"gatherings/internal/model"
 )
@@ -15,7 +16,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "index", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -36,14 +37,73 @@ func NewRenderer() (*Renderer, error) {
 	return r, nil
 }
 
+// Nav is the navigation bar state shown by layout.html on every page.
+type Nav struct {
+	SignedIn bool   // true when the request carries a valid session
+	Label    string // display name (or email) of the signed-in account
+}
+
 // LoginView is the data for the login page.
 type LoginView struct {
+	Nav // always the zero value: signed-in visitors are redirected away
+
 	Error string // optional, a message key explaining a failed sign-in
 }
 
-// IndexView is the data for the signed-in home page.
-type IndexView struct {
-	Account *model.Account
+// GatheringsView is the data for the signed-in home page: the account's
+// own gatherings.
+type GatheringsView struct {
+	Nav
+
+	Gatherings []model.Gathering
+}
+
+// GatheringForm carries the raw form values as strings so invalid input
+// can be echoed back into the form untouched. StartsAt and EndsAt use
+// the datetime-local value format (see datetimeLocal).
+type GatheringForm struct {
+	Name        string
+	Description string
+	StartsAt    string
+	EndsAt      string
+}
+
+// GatheringFormView drives the shared create/edit form template.
+type GatheringFormView struct {
+	Nav
+
+	Form GatheringForm
+
+	// Action is where the form posts to: /gatherings or /gatherings/{id}.
+	Action string
+	// Title and SubmitLabel differentiate create from edit.
+	Title       string
+	SubmitLabel string
+
+	// DeleteAction is set only when editing; the template renders a
+	// delete button posting there.
+	DeleteAction string
+
+	// Error is an optional validation message shown above the fields.
+	Error string
+}
+
+// DatetimeLocalLayout is the value format of <input type="datetime-local">
+// (YYYY-MM-DDTHH:MM), used both for parsing submissions and prefilling.
+const DatetimeLocalLayout = "2006-01-02T15:04"
+
+// FormatDatetimeLocal renders t for a datetime-local input; a nil or
+// zero time renders as empty.
+func FormatDatetimeLocal(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return ""
+	}
+	return t.Local().Format(DatetimeLocalLayout)
+}
+
+// ErrorView is the data for the generic error page.
+type ErrorView struct {
+	Nav
 }
 
 // Render writes the page as HTML with the given HTTP status.

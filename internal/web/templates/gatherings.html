@@ -1,0 +1,35 @@
+{{define "title"}}我的活動 · Gatherings{{end}}
+{{define "content"}}
+<div class="card wider">
+  <div class="list-head">
+    <div>
+      <h1>我的活動</h1>
+      <p class="sub">建立並管理你的活動；賓客簽到與抽獎功能將陸續加入。</p>
+    </div>
+    <a class="btn inline" href="/gatherings/new">+ 建立活動</a>
+  </div>
+  {{if .Gatherings}}
+  <ul class="gathering-list">
+    {{range .Gatherings}}
+    <li>
+      <a class="gathering-item" href="/gatherings/{{.ID}}/edit">
+        <span class="gathering-name">{{.Name}}</span>
+        <span class="gathering-meta">
+          {{if or .StartsAt .EndsAt}}
+            {{with .StartsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}～{{with .EndsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}
+          {{else}}時間未定{{end}}
+        </span>
+        {{with .Description}}<span class="gathering-desc">{{.}}</span>{{end}}
+      </a>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何活動</p>
+    <p class="sub">建立第一場活動，之後就能開放賓客簽到與抽獎。</p>
+    <a class="btn inline" href="/gatherings/new">建立第一場活動</a>
+  </div>
+  {{end}}
+</div>
+{{end}}

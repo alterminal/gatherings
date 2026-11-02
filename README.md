@@ -11,9 +11,9 @@
 | 功能 | 狀態 | 說明 |
 |---|---|---|
 | OIDC 單一登入 | ✅ 已完成 | Authorization Code Flow + PKCE (S256)，首次登入自動建立帳號 |
+| 活動管理 | ✅ 已完成 | 建立／編輯／刪除自己的活動，擁有權隔離；賓客名單匯入仍在規劃中 |
 | 簽到 | 🚧 規劃中 | 賓客報到、主辦方即時統計 |
 | 抽獎 | 🚧 規劃中 | 以簽到名單為獎池，現場抽出中獎者 |
-| 活動管理 | 🚧 規劃中 | 建立活動、賓客名單匯入 |
 
 ## 技術棧
 
@@ -68,7 +68,10 @@ go run ./cmd/server
 
 | 路由 | 行為 |
 |---|---|
-| `GET /` | 已登入顯示個人資料；未登入轉址到 `/login` |
+| `GET /` 、 `GET /gatherings` | 我的活動列表（未登入轉址到 `/login`） |
+| `GET /gatherings/new` 、 `POST /gatherings` | 建立／提交新活動 |
+| `GET /gatherings/{id}/edit` 、 `POST /gatherings/{id}` | 編輯／更新自己的活動（非本人或不存在回 404） |
+| `POST /gatherings/{id}/delete` | 刪除自己的活動 |
 | `GET /login` | 登入頁，支援 `?error=` 顯示失敗訊息 |
 | `GET /auth/start` | 產生 state / nonce / PKCE verifier，轉址到 OIDC provider |
 | `GET /callback` | 驗證 state 與 ID token、佈建帳號、建立 session |
@@ -88,6 +91,7 @@ go run ./cmd/server
 cmd/server/main.go            # 組裝 config、DB、handlers，啟動 HTTP server
 internal/config/              # .env 載入與環境變數驗證
 internal/auth/                # OIDC 流程、callback 處理、帳號佈建
+internal/gatherings/          # 活動管理（列表、建立、編輯、刪除）
 internal/session/             # gorilla CookieStore 包裝
 internal/model/               # GORM 資料模型（Account、OIDCIdentity、Gathering）
 internal/web/                 # 內嵌模板與 render helper

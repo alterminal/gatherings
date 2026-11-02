@@ -19,6 +19,7 @@ import (
 
 	"gatherings/internal/auth"
 	"gatherings/internal/config"
+	"gatherings/internal/gatherings"
 	"gatherings/internal/model"
 	"gatherings/internal/session"
 	"gatherings/internal/web"
@@ -46,7 +47,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("connect database: %w", err)
 	}
-	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
@@ -60,7 +61,9 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
-	auth.NewHandler(provider, db, session.New(cfg.SessionSecret), render).Register(mux)
+	sessions := session.New(cfg.SessionSecret)
+	auth.NewHandler(provider, db, sessions, render).Register(mux)
+	gatherings.NewHandler(db, sessions, render).Register(mux)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),

@@ -70,29 +70,10 @@ func NewHandler(p *Provider, db *gorm.DB, sessions *session.Store, render *web.R
 
 // Register mounts the routes on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", h.index)
 	mux.HandleFunc("GET /login", h.loginPage)
 	mux.HandleFunc("GET /auth/start", h.start)
 	mux.HandleFunc("GET /callback", h.callback)
 	mux.HandleFunc("POST /logout", h.logout)
-}
-
-// index shows the signed-in account, or redirects anonymous visitors to
-// the login page.
-func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
-	id := h.sessions.AccountID(r)
-	if id == uuid.Nil {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-	var acc model.Account
-	if err := h.db.WithContext(r.Context()).Preload("Identities").First(&acc, "id = ?", id).Error; err != nil {
-		// The account was deleted after the session was issued.
-		_ = h.sessions.SignOut(w, r)
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-	h.render.Render(w, http.StatusOK, "index", web.IndexView{Account: &acc})
 }
 
 // loginPage renders the sign-in page, optionally explaining a failure
@@ -116,12 +97,12 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := newFlow()
 	if err != nil {
-		h.render.Render(w, http.StatusInternalServerError, "error", nil)
+		h.render.Render(w, http.StatusInternalServerError, "error", web.ErrorView{Nav: h.nav(r)})
 		return
 	}
 	b, err := json.Marshal(f)
 	if err != nil {
-		h.render.Render(w, http.StatusInternalServerError, "error", nil)
+		h.render.Render(w, http.StatusInternalServerError, "error", web.ErrorView{Nav: h.nav(r)})
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -296,6 +277,21 @@ func (h *Handler) provisionOnce(ctx context.Context, issuer, subject string, cla
 
 func (h *Handler) loginFail(w http.ResponseWriter, r *http.Request, key string) {
 	http.Redirect(w, r, "/login?error="+key, http.StatusSeeOther)
+}
+
+// nav builds the navigation bar state for the request. A missing or
+// deleted account falls back to the signed-out state rather than
+// erroring; the page-level handlers re-read the account anyway.
+func (h *Handler) nav(r *http.Request) web.Nav {
+	id := h.sessions.AccountID(r)
+	if id == uuid.Nil {
+		return web.Nav{}
+	}
+	var acc model.Account
+	if err := h.db.WithContext(r.Context()).First(&acc, "id = ?", id).Error; err != nil {
+		return web.Nav{}
+	}
+	return web.Nav{SignedIn: true, Label: acc.Label()}
 }
 
 func clearFlowCookie(w http.ResponseWriter) {

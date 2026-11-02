@@ -1,0 +1,397 @@
+package gatherings
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"gatherings/internal/model"
+	"gatherings/internal/session"
+	"gatherings/internal/web"
+)
+
+// testDB connects to the local test database and resets the schema,
+// mirroring internal/model's test setup.
+func testDB(t *testing.T) *gorm.DB {
+	t.Helper()
+
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://postgres:postgres@127.0.0.1:5432/gatherings_test"
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Skipf("skipping: test database unavailable: %v", err)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get underlying sql.DB: %v", err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+
+	if err := db.Migrator().DropTable(&model.Gathering{}, &model.OIDCIdentity{}, &model.Account{}); err != nil {
+		t.Fatalf("drop tables: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+	return db
+}
+
+// newServer builds the handler stack over the test database.
+func newServer(t *testing.T, db *gorm.DB) http.Handler {
+	t.Helper()
+	render, err := web.NewRenderer()
+	if err != nil {
+		t.Fatalf("renderer: %v", err)
+	}
+	mux := http.NewServeMux()
+	NewHandler(db, session.New("test-secret"), render).Register(mux)
+	return mux
+}
+
+// signIn creates an account and returns both it and a request carrying a
+// valid session cookie for it.
+func signIn(t *testing.T, db *gorm.DB, email string) (*model.Account, *http.Request) {
+	t.Helper()
+	acc := model.Account{Email: email}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatalf("create account %s: %v", email, err)
+	}
+	store := session.New("test-secret")
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	if err := store.SignIn(w, r, acc.ID); err != nil {
+		t.Fatalf("sign in %s: %v", email, err)
+	}
+	signed := httptest.NewRequest(http.MethodGet, "/", nil)
+	signed.Header.Set("Cookie", w.Header().Get("Set-Cookie"))
+	return &acc, signed
+}
+
+// post builds a form POST to path with the session cookie from base.
+func post(t *testing.T, path string, form url.Values, base *http.Request) *http.Request {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if base != nil {
+		r.Header.Set("Cookie", base.Header.Get("Cookie"))
+	}
+	return r
+}
+
+// get builds a GET to path with the session cookie from base.
+func get(path string, base *http.Request) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	if base != nil {
+		r.Header.Set("Cookie", base.Header.Get("Cookie"))
+	}
+	return r
+}
+
+func TestListRequiresSignIn(t *testing.T) {
+	srv := newServer(t, testDB(t))
+
+	for _, path := range []string{"/", "/gatherings"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+			t.Errorf("GET %s anonymous = %d %q, want 303 /login", path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}
+
+func TestListShowsOnlyOwnGatherings(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	other, _ := signIn(t, db, "other@example.com")
+	for _, g := range []model.Gathering{
+		{OwnerID: owner.ID, Name: "主人的婚宴"},
+		{OwnerID: other.ID, Name: "別人的尾牙"},
+	} {
+		if err := db.Create(&g).Error; err != nil {
+			t.Fatalf("create gathering: %v", err)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "主人的婚宴") {
+		t.Error("list missing the owner's gathering")
+	}
+	if strings.Contains(body, "別人的尾牙") {
+		t.Error("list leaked another owner's gathering")
+	}
+}
+
+func TestCreateGathering(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	form := url.Values{
+		"name":        {"王小明與李小美的婚宴"},
+		"description": {"台北文華東方"},
+		"starts_at":   {"2026-12-24T18:00"},
+		"ends_at":     {"2026-12-24T21:30"},
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings", form, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/gatherings" {
+		t.Fatalf("status = %d %q, want 303 /gatherings", rec.Code, rec.Header().Get("Location"))
+	}
+
+	var g model.Gathering
+	if err := db.First(&g, "owner_id = ?", owner.ID).Error; err != nil {
+		t.Fatalf("load created gathering: %v", err)
+	}
+	if g.Name != form.Get("name") {
+		t.Errorf("Name = %q, want %q", g.Name, form.Get("name"))
+	}
+	if g.Description == nil || *g.Description != "台北文華東方" {
+		t.Errorf("Description = %v, want the submitted note", g.Description)
+	}
+	wantStart, _ := time.ParseInLocation(web.DatetimeLocalLayout, "2026-12-24T18:00", time.Local)
+	wantEnd, _ := time.ParseInLocation(web.DatetimeLocalLayout, "2026-12-24T21:30", time.Local)
+	if !g.StartsAt.Local().Equal(wantStart) || !g.EndsAt.Local().Equal(wantEnd) {
+		t.Errorf("times = %v..%v, want %v..%v", g.StartsAt, g.EndsAt, wantStart, wantEnd)
+	}
+
+	// An empty optional description stays NULL, not an empty string.
+	empty := url.Values{"name": {"純名稱活動"}, "description": {"  "}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings", empty, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("bare create status = %d, want 303", rec.Code)
+	}
+	var bare model.Gathering
+	if err := db.First(&bare, "name = ?", "純名稱活動").Error; err != nil {
+		t.Fatalf("load bare gathering: %v", err)
+	}
+	if bare.Description != nil || bare.StartsAt != nil || bare.EndsAt != nil {
+		t.Errorf("optional fields = %v %v %v, want all NULL", bare.Description, bare.StartsAt, bare.EndsAt)
+	}
+}
+
+func TestCreateValidation(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	_, req := signIn(t, db, "owner@example.com")
+	cases := []struct {
+		name  string
+		form  url.Values
+		error string // expected message snippet
+	}{
+		{
+			name:  "missing name",
+			form:  url.Values{"name": {"   "}, "starts_at": {"2026-12-24T18:00"}},
+			error: "請輸入活動名稱",
+		},
+		{
+			name:  "bad start format",
+			form:  url.Values{"name": {"活動"}, "starts_at": {"2026/12/24 18:00"}},
+			error: "開始時間格式不正確",
+		},
+		{
+			name:  "bad end format",
+			form:  url.Values{"name": {"活動"}, "ends_at": {"not-a-date"}},
+			error: "結束時間格式不正確",
+		},
+		{
+			name:  "end before start",
+			form:  url.Values{"name": {"活動"}, "starts_at": {"2026-12-24T18:00"}, "ends_at": {"2026-12-24T17:00"}},
+			error: "結束時間必須晚於開始時間",
+		},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, "/gatherings", tc.form, req))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, tc.error) {
+			t.Errorf("%s: body missing error %q", tc.name, tc.error)
+		}
+		// The submitted name is echoed back so the user does not retype it.
+		if name := tc.form.Get("name"); name != "" && !strings.Contains(body, name) {
+			t.Errorf("%s: body missing echoed name %q", tc.name, name)
+		}
+	}
+
+	var count int64
+	if err := db.Model(&model.Gathering{}).Count(&count).Error; err != nil {
+		t.Fatalf("count gatherings: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("gatherings stored after invalid submissions = %d, want 0", count)
+	}
+}
+
+func TestNewForm(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	_, req := signIn(t, db, "owner@example.com")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings/new", req))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"建立活動", `action="/gatherings"`, `type="datetime-local"`, "登出"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("create form missing %q", want)
+		}
+	}
+	if strings.Contains(body, "刪除活動") {
+		t.Error("create form must not render the delete button")
+	}
+}
+
+func TestEditAndUpdate(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, req := signIn(t, db, "owner@example.com")
+	starts := time.Date(2026, 12, 24, 18, 0, 0, 0, time.Local)
+	g := model.Gathering{OwnerID: owner.ID, Name: "舊名稱", StartsAt: &starts}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	// The edit form is prefilled with the stored values.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/edit", req))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("edit form status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"舊名稱", `value="2026-12-24T18:00"`, "/gatherings/" + g.ID.String() + "/delete"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("edit form missing %q", want)
+		}
+	}
+	// The form page keeps the signed-in nav state (the layout renders a
+	// signed-out bar when Nav is left zero).
+	if !strings.Contains(body, "登出") || !strings.Contains(body, "owner@example.com") {
+		t.Error("edit form rendered a signed-out navigation bar")
+	}
+
+	// Update renames and clears the schedule.
+	form := url.Values{"name": {"新名稱"}, "starts_at": {""}, "ends_at": {""}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), form, req))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/gatherings" {
+		t.Fatalf("update status = %d %q, want 303 /gatherings", rec.Code, rec.Header().Get("Location"))
+	}
+	var got model.Gathering
+	if err := db.First(&got, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	if got.Name != "新名稱" {
+		t.Errorf("Name = %q, want 新名稱", got.Name)
+	}
+	if got.StartsAt != nil {
+		t.Errorf("StartsAt = %v, want cleared", got.StartsAt)
+	}
+}
+
+func TestOwnershipEnforced(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, _ := signIn(t, db, "owner@example.com")
+	_, intruderReq := signIn(t, db, "intruder@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "主人的活動"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	base := "/gatherings/" + g.ID.String()
+
+	requests := []*http.Request{
+		get(base+"/edit", intruderReq),
+		post(t, base, url.Values{"name": {"搶來的"}}, intruderReq),
+		post(t, base+"/delete", url.Values{}, intruderReq),
+		get("/gatherings/"+uuid.New().String()+"/edit", intruderReq),
+		get("/gatherings/not-a-uuid/edit", intruderReq),
+	}
+	for i, r := range requests {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("request %d (%v %s): status = %d, want 404", i, r.Method, r.URL.Path, rec.Code)
+		}
+	}
+
+	var count int64
+	if err := db.Model(&model.Gathering{}).Where("id = ?", g.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count gatherings: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("gathering after foreign access = %d rows, want 1", count)
+	}
+}
+
+func TestDeleteGathering(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, req := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "將被刪除"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String()+"/delete", url.Values{}, req))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/gatherings" {
+		t.Fatalf("delete status = %d %q, want 303 /gatherings", rec.Code, rec.Header().Get("Location"))
+	}
+
+	var count int64
+	if err := db.Model(&model.Gathering{}).Where("id = ?", g.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count gatherings: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("gathering rows after delete = %d, want 0", count)
+	}
+}
+
+func TestDeletedAccountSignedOut(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	acc, req := signIn(t, db, "deleted@example.com")
+	if err := db.Delete(acc).Error; err != nil {
+		t.Fatalf("delete account: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings", req))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("status = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec.Header().Get("Set-Cookie") == "" {
+		t.Error("expected the stale session cookie to be cleared on the response")
+	}
+}

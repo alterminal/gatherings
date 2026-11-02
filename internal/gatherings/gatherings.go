@@ -1,0 +1,328 @@
+// Package gatherings serves the signed-in gathering management pages:
+// listing, creating, editing and deleting the account's own gatherings.
+package gatherings
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"gatherings/internal/model"
+	"gatherings/internal/session"
+	"gatherings/internal/web"
+)
+
+// Field length limits mirroring the model's column sizes. Browsers get
+// maxlength attributes as a hint; the server enforces the real limit in
+// runes (PostgreSQL varchar counts characters, not bytes).
+const (
+	maxNameRunes = 255
+	maxDescRunes = 1024
+)
+
+// Handler serves the gathering management routes.
+type Handler struct {
+	db       *gorm.DB
+	sessions *session.Store
+	render   *web.Renderer
+}
+
+// NewHandler wires the gathering routes' dependencies.
+func NewHandler(db *gorm.DB, sessions *session.Store, render *web.Renderer) *Handler {
+	return &Handler{db: db, sessions: sessions, render: render}
+}
+
+// Register mounts the routes on mux. The list lives at both / and
+// /gatherings so the home page is the list itself.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /{$}", h.list)
+	mux.HandleFunc("GET /gatherings", h.list)
+	mux.HandleFunc("GET /gatherings/new", h.newForm)
+	mux.HandleFunc("POST /gatherings", h.create)
+	mux.HandleFunc("GET /gatherings/{id}/edit", h.editForm)
+	mux.HandleFunc("POST /gatherings/{id}", h.update)
+	mux.HandleFunc("POST /gatherings/{id}/delete", h.delete)
+}
+
+// requireAccount resolves the signed-in account or redirects to the
+// login page; the caller must stop when it returns nil.
+func (h *Handler) requireAccount(w http.ResponseWriter, r *http.Request) *model.Account {
+	id := h.sessions.AccountID(r)
+	if id == uuid.Nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return nil
+	}
+	var acc model.Account
+	if err := h.db.WithContext(r.Context()).First(&acc, "id = ?", id).Error; err != nil {
+		// The account was deleted after the session was issued.
+		_ = h.sessions.SignOut(w, r)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return nil
+	}
+	return &acc
+}
+
+// nav builds the navigation bar state for the account.
+func (h *Handler) nav(acc *model.Account) web.Nav {
+	if acc == nil {
+		return web.Nav{}
+	}
+	return web.Nav{SignedIn: true, Label: acc.Label()}
+}
+
+// list renders the account's gatherings, newest first.
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	var gs []model.Gathering
+	err := h.db.WithContext(r.Context()).
+		Where("owner_id = ?", acc.ID).
+		Order("created_at DESC").
+		Find(&gs).Error
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	h.render.Render(w, http.StatusOK, "gatherings", web.GatheringsView{
+		Nav:        h.nav(acc),
+		Gatherings: gs,
+	})
+}
+
+// newForm renders the blank create form.
+func (h *Handler) newForm(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	view := createView(web.GatheringForm{})
+	view.Nav = h.nav(acc)
+	h.render.Render(w, http.StatusOK, "gathering_form", view)
+}
+
+// create stores a gathering submitted from the create form.
+func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	f, msg := parseForm(r)
+	if msg != "" {
+		h.renderFormError(w, acc, createView(f.GatheringForm), msg)
+		return
+	}
+	g := model.Gathering{
+		OwnerID:     acc.ID,
+		Name:        f.Name,
+		Description: descPtr(f.Description),
+		StartsAt:    f.startsAt,
+		EndsAt:      f.endsAt,
+	}
+	if err := h.db.WithContext(r.Context()).Create(&g).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, "/gatherings", http.StatusSeeOther)
+}
+
+// editForm renders the edit form pre-filled with the gathering.
+func (h *Handler) editForm(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	view := editView(formFromGathering(g), g.ID)
+	view.Nav = h.nav(acc)
+	h.render.Render(w, http.StatusOK, "gathering_form", view)
+}
+
+// update saves the edit form over an existing gathering.
+func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	f, msg := parseForm(r)
+	if msg != "" {
+		h.renderFormError(w, acc, editView(f.GatheringForm, g.ID), msg)
+		return
+	}
+	g.Name = f.Name
+	g.Description = descPtr(f.Description)
+	g.StartsAt = f.startsAt
+	g.EndsAt = f.endsAt
+	if err := h.db.WithContext(r.Context()).Save(g).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, "/gatherings", http.StatusSeeOther)
+}
+
+// delete removes one of the account's gatherings.
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	if err := h.db.WithContext(r.Context()).Delete(&model.Gathering{}, g.ID).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, "/gatherings", http.StatusSeeOther)
+}
+
+// ownedGathering loads the gathering addressed by the route, provided it
+// belongs to the account. A missing or foreign ID is an plain 404 so the
+// response does not reveal whether the gathering exists.
+func (h *Handler) ownedGathering(w http.ResponseWriter, r *http.Request, acc *model.Account) (*model.Gathering, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return nil, false
+	}
+	var g model.Gathering
+	err = h.db.WithContext(r.Context()).First(&g, "id = ? AND owner_id = ?", id, acc.ID).Error
+	switch {
+	case err == nil:
+		return &g, true
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		http.NotFound(w, r)
+		return nil, false
+	default:
+		h.serverError(w, r, acc)
+		return nil, false
+	}
+}
+
+// form is one parsed gathering submission. Invalid submissions keep their
+// raw field strings so the form can be re-rendered with the user's input.
+type form struct {
+	web.GatheringForm
+	startsAt *time.Time
+	endsAt   *time.Time
+}
+
+// parseForm reads and validates the create/edit form. It returns the
+// form (always, for re-rendering) and a user-facing error message, empty
+// when the submission is valid.
+func parseForm(r *http.Request) (form, string) {
+	var f form
+	f.Name = strings.TrimSpace(r.FormValue("name"))
+	f.Description = strings.TrimSpace(r.FormValue("description"))
+	f.StartsAt = strings.TrimSpace(r.FormValue("starts_at"))
+	f.EndsAt = strings.TrimSpace(r.FormValue("ends_at"))
+
+	if f.Name == "" {
+		return f, "請輸入活動名稱。"
+	}
+	if utf8.RuneCountInString(f.Name) > maxNameRunes {
+		return f, "活動名稱不得超過 255 字。"
+	}
+	if utf8.RuneCountInString(f.Description) > maxDescRunes {
+		return f, "描述不得超過 1024 字。"
+	}
+
+	var err error
+	if f.StartsAt != "" {
+		f.startsAt, err = parseDatetimeLocal(f.StartsAt)
+		if err != nil {
+			return f, "開始時間格式不正確。"
+		}
+	}
+	if f.EndsAt != "" {
+		f.endsAt, err = parseDatetimeLocal(f.EndsAt)
+		if err != nil {
+			return f, "結束時間格式不正確。"
+		}
+	}
+	if f.startsAt != nil && f.endsAt != nil && !f.endsAt.After(*f.startsAt) {
+		return f, "結束時間必須晚於開始時間。"
+	}
+	return f, ""
+}
+
+// parseDatetimeLocal accepts the browser's datetime-local value with or
+// without seconds and interprets it in the server's local timezone.
+func parseDatetimeLocal(s string) (*time.Time, error) {
+	for _, layout := range []string{web.DatetimeLocalLayout, web.DatetimeLocalLayout + ":05"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return &t, nil
+		}
+	}
+	return nil, errors.New("not a datetime-local value: " + s)
+}
+
+// createView builds the view for the create form.
+func createView(f web.GatheringForm) web.GatheringFormView {
+	return web.GatheringFormView{
+		Form:        f,
+		Action:      "/gatherings",
+		Title:       "建立活動",
+		SubmitLabel: "建立活動",
+	}
+}
+
+// editView builds the view for the edit form of one gathering.
+func editView(f web.GatheringForm, id uuid.UUID) web.GatheringFormView {
+	action := "/gatherings/" + id.String()
+	return web.GatheringFormView{
+		Form:         f,
+		Action:       action,
+		Title:        "編輯活動",
+		SubmitLabel:  "儲存變更",
+		DeleteAction: action + "/delete",
+	}
+}
+
+// formFromGathering prefills the edit form's raw field values.
+func formFromGathering(g *model.Gathering) web.GatheringForm {
+	var desc string
+	if g.Description != nil {
+		desc = *g.Description
+	}
+	return web.GatheringForm{
+		Name:        g.Name,
+		Description: desc,
+		StartsAt:    web.FormatDatetimeLocal(g.StartsAt),
+		EndsAt:      web.FormatDatetimeLocal(g.EndsAt),
+	}
+}
+
+// renderFormError re-renders the form with a validation message.
+func (h *Handler) renderFormError(w http.ResponseWriter, acc *model.Account, view web.GatheringFormView, msg string) {
+	view.Nav = h.nav(acc)
+	view.Error = msg
+	h.render.Render(w, http.StatusUnprocessableEntity, "gathering_form", view)
+}
+
+// serverError renders the generic error page.
+func (h *Handler) serverError(w http.ResponseWriter, r *http.Request, acc *model.Account) {
+	h.render.Render(w, http.StatusInternalServerError, "error", web.ErrorView{Nav: h.nav(acc)})
+}
+
+// descPtr maps an empty description back to a NULL column.
+func descPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
