@@ -1,0 +1,39 @@
+{{define "title"}}桌次管理 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card wider">
+  <div class="list-head">
+    <div>
+      <h1>桌次管理</h1>
+      <p class="sub">{{.Gathering.Name}}{{if .Tables}} · 共 {{len .Tables}} 桌 · 總座位數 {{.TotalSeats}} 座{{end}}</p>
+    </div>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/tables/new">+ 新增桌次</a>
+  </div>
+  {{if .Tables}}
+  <ul class="gathering-list">
+    {{range .Tables}}
+    <li>
+      <div class="list-row">
+        <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/tables/{{.ID}}/edit">
+          <span class="gathering-name">{{.Name}}</span>
+          <span class="gathering-meta">{{.Seats}} 座 · 順序 {{.Position}}</span>
+        </a>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/tables/{{.ID}}/delete">
+          <button class="btn-danger compact" type="submit"
+                  onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
+        </form>
+      </div>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何桌次</p>
+    <p class="sub">新增第一桌（例如主桌），之後就能安排賓客座位與簽到。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/tables/new">新增第一桌</a>
+  </div>
+  {{end}}
+  <div class="form-actions">
+    <a class="btn-ghost" href="/gatherings">← 回我的活動</a>
+  </div>
+</div>
+{{end}}

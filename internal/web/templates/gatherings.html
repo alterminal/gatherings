@@ -12,15 +12,18 @@
   <ul class="gathering-list">
     {{range .Gatherings}}
     <li>
-      <a class="gathering-item" href="/gatherings/{{.ID}}/edit">
-        <span class="gathering-name">{{.Name}}</span>
-        <span class="gathering-meta">
-          {{if or .StartsAt .EndsAt}}
-            {{with .StartsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}～{{with .EndsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}
-          {{else}}時間未定{{end}}
-        </span>
-        {{with .Description}}<span class="gathering-desc">{{.}}</span>{{end}}
-      </a>
+      <div class="list-row">
+        <a class="gathering-item" href="/gatherings/{{.ID}}/edit">
+          <span class="gathering-name">{{.Name}}</span>
+          <span class="gathering-meta">
+            {{if or .StartsAt .EndsAt}}
+              {{with .StartsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}～{{with .EndsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}
+            {{else}}時間未定{{end}}
+          </span>
+          {{with .Description}}<span class="gathering-desc">{{.}}</span>{{end}}
+        </a>
+        <a class="btn-ghost compact" href="/gatherings/{{.ID}}/tables">桌次管理</a>
+      </div>
     </li>
     {{end}}
   </ul>

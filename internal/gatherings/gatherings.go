@@ -38,7 +38,8 @@ func NewHandler(db *gorm.DB, sessions *session.Store, render *web.Renderer) *Han
 }
 
 // Register mounts the routes on mux. The list lives at both / and
-// /gatherings so the home page is the list itself.
+// /gatherings so the home page is the list itself. Table management
+// nests under each gathering's own path.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", h.list)
 	mux.HandleFunc("GET /gatherings", h.list)
@@ -47,6 +48,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/edit", h.editForm)
 	mux.HandleFunc("POST /gatherings/{id}", h.update)
 	mux.HandleFunc("POST /gatherings/{id}/delete", h.delete)
+	h.registerTableRoutes(mux)
 }
 
 // requireAccount resolves the signed-in account or redirects to the

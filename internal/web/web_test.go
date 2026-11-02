@@ -7,7 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"gatherings/internal/model"
+)
+
+// gid and tid are stable IDs for building expected hrefs.
+var (
+	gid = uuid.MustParse("08ecb7d8-92b1-4c69-a5c5-93a0959e6f82")
+	tid = uuid.MustParse("11111111-1111-1111-1111-111111111111")
 )
 
 // TestRenderNav renders every page with representative view data and
@@ -70,6 +78,48 @@ func TestRenderNav(t *testing.T) {
 				Error:        "結束時間必須晚於開始時間。",
 			},
 			want: []string{"編輯活動", "儲存變更", "刪除活動", "/delete", "結束時間必須晚於開始時間。"},
+		},
+		{
+			page: "tables",
+			data: TablesView{
+				Nav:        Nav{SignedIn: true, Label: "王小明"},
+				Gathering:  model.Gathering{ID: gid, Name: "年終尾牙"},
+				Tables:     []model.Table{{ID: tid, Name: "主桌", Seats: 12, Position: 1}},
+				TotalSeats: 12,
+			},
+			want: []string{`<header class="nav">`, "年終尾牙", "主桌", "12 座", "總座位數 12 座", `/gatherings/` + gid.String() + `/tables/new`, `/gatherings/` + gid.String() + `/tables/` + tid.String() + `/delete`, ">刪除</button>"},
+		},
+		{
+			page: "tables",
+			data: TablesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
+			want: []string{`<header class="nav">`, "還沒有任何桌次", `/gatherings/` + gid.String() + `/tables/new`},
+		},
+		{
+			page: "table_form",
+			data: TableFormView{
+				Nav:         Nav{SignedIn: true, Label: "王小明"},
+				GatheringID: gid,
+				Form:        TableForm{Name: "主桌", Seats: "12", Position: "1"},
+				Action:      "/gatherings/" + gid.String() + "/tables",
+				Title:       "新增桌次",
+				SubmitLabel: "新增桌次",
+			},
+			want: []string{`<header class="nav">`, "新增桌次", `action="/gatherings/` + gid.String() + `/tables"`, `value="主桌"`, `value="12"`, `type="number"`},
+			// Delete is only rendered when editing.
+			notWant: []string{"刪除桌次"},
+		},
+		{
+			page: "table_form",
+			data: TableFormView{
+				Nav:          Nav{SignedIn: true, Label: "王小明"},
+				GatheringID:  gid,
+				Action:       "/gatherings/" + gid.String() + "/tables/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b",
+				Title:        "編輯桌次",
+				SubmitLabel:  "儲存變更",
+				DeleteAction: "/gatherings/" + gid.String() + "/tables/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b/delete",
+				Error:        "座位數必須是 1 以上的整數。",
+			},
+			want: []string{"編輯桌次", "儲存變更", "刪除桌次", "/delete", "座位數必須是 1 以上的整數。"},
 		},
 		{
 			page: "error",
