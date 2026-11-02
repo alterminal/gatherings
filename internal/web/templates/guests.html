@@ -1,0 +1,39 @@
+{{define "title"}}賓客管理 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card wider">
+  <div class="list-head">
+    <div>
+      <h1>賓客管理</h1>
+      <p class="sub">{{.Gathering.Name}}{{if .Guests}} · 共 {{len .Guests}} 位賓客{{end}}</p>
+    </div>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">+ 新增賓客</a>
+  </div>
+  {{if .Guests}}
+  <ul class="gathering-list">
+    {{range .Guests}}
+    <li>
+      <div class="list-row">
+        <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/edit">
+          <span class="gathering-name">{{.Name}}</span>
+          <span class="gathering-meta">簽到密碼 <span class="code">{{.Password}}</span></span>
+        </a>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/delete">
+          <button class="btn-danger compact" type="submit"
+                  onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
+        </form>
+      </div>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何賓客</p>
+    <p class="sub">新增賓客即可產生簽到密碼；賓客報到與抽獎功能將陸續加入。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">新增第一位賓客</a>
+  </div>
+  {{end}}
+  <div class="form-actions">
+    <a class="btn-ghost" href="/gatherings">← 回我的活動</a>
+  </div>
+</div>
+{{end}}

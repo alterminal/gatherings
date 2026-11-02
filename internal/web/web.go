@@ -18,7 +18,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "guests", "guest_form", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -121,6 +121,45 @@ type TableFormView struct {
 
 	// Action is where the form posts to: /gatherings/{gid}/tables or
 	// /gatherings/{gid}/tables/{tid}.
+	Action string
+	// Title and SubmitLabel differentiate create from edit.
+	Title       string
+	SubmitLabel string
+
+	// DeleteAction is set only when editing; the template renders a
+	// delete button posting there.
+	DeleteAction string
+
+	// Error is an optional validation message shown above the fields.
+	Error string
+}
+
+// GuestsView is the data for one gathering's guest management page.
+type GuestsView struct {
+	Nav
+
+	Gathering model.Gathering
+	Guests    []model.Guest
+}
+
+// GuestForm carries the raw form values as strings so invalid input can
+// be echoed back into the form untouched.
+type GuestForm struct {
+	Name     string
+	Password string
+}
+
+// GuestFormView drives the shared create/edit guest form template.
+type GuestFormView struct {
+	Nav
+
+	// GatheringID scopes the form; the cancel link returns to the
+	// gathering's guest list.
+	GatheringID uuid.UUID
+	Form        GuestForm
+
+	// Action is where the form posts to: /gatherings/{gid}/guests or
+	// /gatherings/{gid}/guests/{guestID}.
 	Action string
 	// Title and SubmitLabel differentiate create from edit.
 	Title       string

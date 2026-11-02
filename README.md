@@ -11,8 +11,9 @@
 | 功能 | 狀態 | 說明 |
 |---|---|---|
 | OIDC 單一登入 | ✅ 已完成 | Authorization Code Flow + PKCE (S256)，首次登入自動建立帳號 |
-| 活動管理 | ✅ 已完成 | 建立／編輯／刪除自己的活動，擁有權隔離；賓客名單匯入仍在規劃中 |
+| 活動管理 | ✅ 已完成 | 建立／編輯／刪除自己的活動，擁有權隔離 |
 | 桌次管理 | ✅ 已完成 | 每場活動可建立桌次（名稱、座位數、順序），依順序排列、總座位數統計 |
+| 賓客管理 | ✅ 已完成 | 每場活動可建立賓客與明文簽到密碼（可留空自動產生），密碼顯示於列表供主辦方發放；名單批量匯入仍在規劃中 |
 | 簽到 | 🚧 規劃中 | 賓客報到、主辦方即時統計 |
 | 抽獎 | 🚧 規劃中 | 以簽到名單為獎池，現場抽出中獎者 |
 
@@ -73,6 +74,8 @@ go run ./cmd/server
 | `GET /gatherings/new` 、 `POST /gatherings` | 建立／提交新活動 |
 | `GET /gatherings/{id}/edit` 、 `POST /gatherings/{id}` | 編輯／更新自己的活動（非本人或不存在回 404） |
 | `POST /gatherings/{id}/delete` | 刪除自己的活動 |
+| `GET /gatherings/{id}/tables` 等 | 桌次管理：列表、新增、編輯、刪除（非本人或不存在回 404） |
+| `GET /gatherings/{id}/guests` 等 | 賓客管理：列表（含明文簽到密碼）、新增（密碼可留空自動產生）、編輯、刪除（非本人或不存在回 404） |
 | `GET /login` | 登入頁，支援 `?error=` 顯示失敗訊息 |
 | `GET /auth/start` | 產生 state / nonce / PKCE verifier，轉址到 OIDC provider |
 | `GET /callback` | 驗證 state 與 ID token、佈建帳號、建立 session |
@@ -85,6 +88,7 @@ go run ./cmd/server
 - **`Account`**：應用程式使用者，以 email 為唯一鍵
 - **`OIDCIdentity`**：以 `(issuer, subject)` 為登入查找鍵，連結到某個 `Account`；首次登入時依 email 自動建立或綁定帳號
 - **`Gathering`**：一場實體活動（婚宴、尾牙等），由建立者（`Owner`）管理，是後續簽到與抽獎功能的掛勾點；名稱必填，時間與描述可選，刪除帳號時連帶刪除其活動
+- **`Guest`**：活動賓客名單上的一位賓客（人或一家人），不擁有帳號；帶有主辦方發放的**明文**簽到密碼——必須能讀回原文才能印在喜帖、現場告知，且僅授權「報到」這一件事——同一場活動內密碼唯一（一組密碼對應一位賓客），不同活動可重複使用，刪除活動時連帶刪除賓客
 
 ## 專案結構
 
@@ -92,9 +96,9 @@ go run ./cmd/server
 cmd/server/main.go            # 組裝 config、DB、handlers，啟動 HTTP server
 internal/config/              # .env 載入與環境變數驗證
 internal/auth/                # OIDC 流程、callback 處理、帳號佈建
-internal/gatherings/          # 活動管理（列表、建立、編輯、刪除）
+internal/gatherings/          # 活動、桌次與賓客管理頁面（列表、建立、編輯、刪除）
 internal/session/             # gorilla CookieStore 包裝
-internal/model/               # GORM 資料模型（Account、OIDCIdentity、Gathering）
+internal/model/               # GORM 資料模型（Account、OIDCIdentity、Gathering、Table、Guest）
 internal/web/                 # 內嵌模板與 render helper
 ```
 

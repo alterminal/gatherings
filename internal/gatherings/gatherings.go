@@ -49,6 +49,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gatherings/{id}", h.update)
 	mux.HandleFunc("POST /gatherings/{id}/delete", h.delete)
 	h.registerTableRoutes(mux)
+	h.registerGuestRoutes(mux)
 }
 
 // requireAccount resolves the signed-in account or redirects to the

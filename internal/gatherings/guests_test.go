@@ -1,0 +1,413 @@
+package gatherings
+
+// Tests for the guest management pages; they reuse the helpers from
+// gatherings_test.go within the same package.
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"gatherings/internal/model"
+)
+
+// guestsBase is the guest management path of one gathering.
+func guestsBase(gatheringID uuid.UUID) string {
+	return "/gatherings/" + gatheringID.String() + "/guests"
+}
+
+func TestGuestsRequireSignIn(t *testing.T) {
+	srv := newServer(t, testDB(t))
+	base := guestsBase(uuid.New())
+
+	for _, path := range []string{base, base + "/new"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+			t.Errorf("GET %s anonymous = %d %q, want 303 /login", path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}
+
+func TestGuestsListShowsPasswordsAndIsolated(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	other, _ := signIn(t, db, "other@example.com")
+
+	banquet := model.Gathering{OwnerID: owner.ID, Name: "主人的婚宴"}
+	foreign := model.Gathering{OwnerID: other.ID, Name: "別人的活動"}
+	for _, g := range []*model.Gathering{&banquet, &foreign} {
+		if err := db.Create(g).Error; err != nil {
+			t.Fatalf("create gathering %s: %v", g.Name, err)
+		}
+	}
+	for _, guest := range []model.Guest{
+		{GatheringID: banquet.ID, Name: "王小明", Password: "AAAAAA"},
+		{GatheringID: banquet.ID, Name: "李小美", Password: "BBBBBB"},
+		{GatheringID: foreign.ID, Name: "外人的賓客", Password: "CCCCCC"},
+	} {
+		if err := db.Create(&guest).Error; err != nil {
+			t.Fatalf("create guest %q: %v", guest.Name, err)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(guestsBase(banquet.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"主人的婚宴", "共 2 位賓客",
+		"王小明", "AAAAAA", // the password must be readable in the list
+		"李小美", "BBBBBB",
+		guestsBase(banquet.ID) + "/new",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("guest list missing %q", want)
+		}
+	}
+	if strings.Contains(body, "外人的賓客") || strings.Contains(body, "CCCCCC") {
+		t.Error("guest list leaked another gathering's guest")
+	}
+}
+
+func TestCreateGuestGeneratesPassword(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	form := url.Values{"name": {"王小明"}, "password": {""}}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID), form, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestsBase(g.ID) {
+		t.Fatalf("create status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), guestsBase(g.ID))
+	}
+
+	var got model.Guest
+	if err := db.First(&got, "gathering_id = ? AND name = ?", g.ID, "王小明").Error; err != nil {
+		t.Fatalf("load created guest: %v", err)
+	}
+	if len(got.Password) != 6 {
+		t.Errorf("generated password = %q, want 6 characters", got.Password)
+	}
+	for _, c := range got.Password {
+		if !strings.ContainsRune("23456789ABCDEFGHJKMNPQRSTUVWXYZ", c) {
+			t.Errorf("generated password %q contains ambiguous character %q", got.Password, c)
+		}
+	}
+}
+
+func TestCreateGuestWithHostPassword(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	// The host's own code is stored as-is; surrounding spaces are trimmed.
+	form := url.Values{"name": {"王小明"}, "password": {" 105 "}}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID), form, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want 303", rec.Code)
+	}
+	var got model.Guest
+	if err := db.First(&got, "gathering_id = ?", g.ID).Error; err != nil {
+		t.Fatalf("load created guest: %v", err)
+	}
+	if got.Password != "105" {
+		t.Errorf("Password = %q, want %q", got.Password, "105")
+	}
+
+	// A code already claimed in this gathering re-renders the form with a
+	// message instead of storing a second guest.
+	dup := url.Values{"name": {"李小美"}, "password": {"105"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID), dup, ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate status = %d, want 422", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "此密碼已經被這場活動的其他賓客使用") {
+		t.Error("duplicate submission missing the friendly message")
+	}
+
+	// The same code is fine under another gathering.
+	other := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatalf("create other gathering: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(other.ID), url.Values{"name": {"陳大同"}, "password": {"105"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("cross-gathering create status = %d, want 303", rec.Code)
+	}
+}
+
+func TestCreateGuestValidation(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	cases := []struct {
+		name  string
+		form  url.Values
+		error string // expected message snippet
+	}{
+		{
+			name:  "missing name",
+			form:  url.Values{"name": {"  "}, "password": {"105"}},
+			error: "請輸入賓客姓名",
+		},
+		{
+			name:  "name too long",
+			form:  url.Values{"name": {strings.Repeat("賓", 256)}, "password": {"105"}},
+			error: "賓客姓名不得超過 255 字",
+		},
+		{
+			name:  "password too long",
+			form:  url.Values{"name": {"王小明"}, "password": {strings.Repeat("碼", 256)}},
+			error: "簽到密碼不得超過 255 字",
+		},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, guestsBase(g.ID), tc.form, ownerReq))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, tc.error) {
+			t.Errorf("%s: body missing error %q", tc.name, tc.error)
+		}
+		// The submitted name is echoed back so the user does not retype it.
+		if name := tc.form.Get("name"); name != "" && len([]rune(name)) <= 255 && !strings.Contains(body, name) {
+			t.Errorf("%s: body missing echoed name %q", tc.name, name)
+		}
+	}
+
+	var count int64
+	if err := db.Model(&model.Guest{}).Count(&count).Error; err != nil {
+		t.Fatalf("count guests: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("guests stored after invalid submissions = %d, want 0", count)
+	}
+}
+
+func TestEditAndUpdateGuest(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	guest := model.Guest{GatheringID: g.ID, Name: "王小明", Password: "AAAAAA"}
+	if err := db.Create(&guest).Error; err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+
+	// The edit form is prefilled with the stored values, password included.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(guestsBase(g.ID)+"/"+guest.ID.String()+"/edit", ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("edit form status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"value=\"王小明\"", "value=\"AAAAAA\"",
+		"/guests/" + guest.ID.String() + "/delete",
+		"刪除賓客", "登出",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("edit form missing %q", want)
+		}
+	}
+
+	// A blank password keeps the stored one.
+	form := url.Values{"name": {"王大明"}, "password": {""}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+guest.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestsBase(g.ID) {
+		t.Fatalf("update status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), guestsBase(g.ID))
+	}
+	var got model.Guest
+	if err := db.First(&got, guest.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.Name != "王大明" {
+		t.Errorf("Name = %q, want 王大明", got.Name)
+	}
+	if got.Password != "AAAAAA" {
+		t.Errorf("blank-password update Password = %q, want kept AAAAAA", got.Password)
+	}
+
+	// An explicit new password is saved.
+	form = url.Values{"name": {"王大明"}, "password": {"ZZZZ99"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+guest.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("repassword status = %d, want 303", rec.Code)
+	}
+	if err := db.First(&got, guest.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.Password != "ZZZZ99" {
+		t.Errorf("Password = %q, want ZZZZ99", got.Password)
+	}
+
+	// Changing it onto another guest's code re-renders the form.
+	other := model.Guest{GatheringID: g.ID, Name: "李小美", Password: "BBBBBB"}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatalf("create other guest: %v", err)
+	}
+	form = url.Values{"name": {"王大明"}, "password": {"BBBBBB"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+guest.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("colliding update status = %d, want 422", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "此密碼已經被這場活動的其他賓客使用") {
+		t.Error("colliding update missing the friendly message")
+	}
+}
+
+func TestGuestOwnershipEnforced(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	_, intruderReq := signIn(t, db, "intruder@example.com")
+	banquet := model.Gathering{OwnerID: owner.ID, Name: "主人的婚宴"}
+	other := model.Gathering{OwnerID: owner.ID, Name: "主人的尾牙"}
+	for _, g := range []*model.Gathering{&banquet, &other} {
+		if err := db.Create(g).Error; err != nil {
+			t.Fatalf("create gathering %s: %v", g.Name, err)
+		}
+	}
+	guest := model.Guest{GatheringID: banquet.ID, Name: "王小明", Password: "AAAAAA"}
+	elsewhere := model.Guest{GatheringID: other.ID, Name: "別場的賓客", Password: "BBBBBB"}
+	for _, gu := range []*model.Guest{&guest, &elsewhere} {
+		if err := db.Create(gu).Error; err != nil {
+			t.Fatalf("create guest %q: %v", gu.Name, err)
+		}
+	}
+	base := guestsBase(banquet.ID)
+
+	// A foreign account gets plain 404s on every guest route, including
+	// the whole gathering being unknown to it.
+	requests := []*http.Request{
+		get(base, intruderReq),
+		get(base+"/new", intruderReq),
+		post(t, base, url.Values{"name": {"搶來的"}}, intruderReq),
+		get(base+"/"+guest.ID.String()+"/edit", intruderReq),
+		post(t, base+"/"+guest.ID.String(), url.Values{"name": {"搶來的"}}, intruderReq),
+		post(t, base+"/"+guest.ID.String()+"/delete", url.Values{}, intruderReq),
+		get(guestsBase(uuid.New())+"/new", intruderReq),
+	}
+	for i, r := range requests {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("request %d (%v %s): status = %d, want 404", i, r.Method, r.URL.Path, rec.Code)
+		}
+	}
+
+	// Even the owner cannot address another gathering's guest through
+	// this gathering's path, and a malformed guest ID is a 404.
+	for _, r := range []*http.Request{
+		get(base+"/"+elsewhere.ID.String()+"/edit", ownerReq),
+		post(t, base+"/"+elsewhere.ID.String()+"/delete", url.Values{}, ownerReq),
+		get(base+"/not-a-uuid/edit", ownerReq),
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", r.URL.Path, rec.Code)
+		}
+	}
+
+	var count int64
+	if err := db.Model(&model.Guest{}).Where("gathering_id = ?", banquet.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count guests: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("banquet guests after foreign access = %d rows, want 1", count)
+	}
+}
+
+func TestDeleteGuest(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	doomed := model.Guest{GatheringID: g.ID, Name: "將被刪除", Password: "AAAAAA"}
+	keep := model.Guest{GatheringID: g.ID, Name: "保留賓客", Password: "BBBBBB"}
+	for _, guest := range []*model.Guest{&doomed, &keep} {
+		if err := db.Create(guest).Error; err != nil {
+			t.Fatalf("create guest %q: %v", guest.Name, err)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+doomed.ID.String()+"/delete", url.Values{}, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestsBase(g.ID) {
+		t.Fatalf("delete status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), guestsBase(g.ID))
+	}
+
+	var count int64
+	if err := db.Model(&model.Guest{}).Where("gathering_id = ?", g.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count guests: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("guests after delete = %d, want 1", count)
+	}
+	if err := db.First(&model.Guest{}, "gathering_id = ? AND name = ?", g.ID, "保留賓客").Error; err != nil {
+		t.Errorf("surviving guest missing: %v", err)
+	}
+}
+
+func TestGatheringListLinksToGuests(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if want := "href=\"" + guestsBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("gathering list missing guests link %q", want)
+	}
+}
