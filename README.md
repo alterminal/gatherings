@@ -1,0 +1,104 @@
+# gatherings
+
+活動現場工具系統 —— 為婚禮、年會、尾牙等實體活動提供簽到與抽獎等現場互動功能的 Web 應用程式。
+
+## 專案願景
+
+主辦方建立一場活動後，賓客可以透過手機完成簽到，主辦方能在現場大螢幕上即時掌握人數，並以已簽到名單為抽獎池進行抽獎。目標是單一自架服務、部署簡單，活動當天不依賴外部 SaaS。
+
+## 功能狀態
+
+| 功能 | 狀態 | 說明 |
+|---|---|---|
+| OIDC 單一登入 | ✅ 已完成 | Authorization Code Flow + PKCE (S256)，首次登入自動建立帳號 |
+| 簽到 | 🚧 規劃中 | 賓客報到、主辦方即時統計 |
+| 抽獎 | 🚧 規劃中 | 以簽到名單為獎池，現場抽出中獎者 |
+| 活動管理 | 🚧 規劃中 | 建立活動、賓客名單匯入 |
+
+## 技術棧
+
+- **語言**：Go 1.26（stdlib `net/http`，Go 1.22+ method routing，不使用框架）
+- **資料庫**：PostgreSQL + GORM（啟動時 AutoMigrate）
+- **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入
+- **Session**：[gorilla/sessions](https://github.com/gorilla/sessions) CookieStore（無 server 端狀態，重啟不失效）
+- **前端**：server-rendered HTML（`embed.FS` 內嵌模板）
+
+## 快速開始
+
+### 前置需求
+
+- Go 1.26+
+- PostgreSQL（本機開發使用 5432 port）
+
+### 設定
+
+```bash
+cp .env.example .env
+# 編輯 .env 填入 OIDC client 憑證，並產生 session secret：
+openssl rand -hex 32
+```
+
+先在 PostgreSQL 建立資料庫：
+
+```sql
+CREATE DATABASE gatherings_dev;
+```
+
+### 啟動
+
+```bash
+go run ./cmd/server
+```
+
+伺服器會啟動在 `http://localhost:3000`，並自動執行資料庫遷移。
+
+## 環境變數
+
+| 變數 | 說明 | 範例 |
+|---|---|---|
+| `PORT` | HTTP 監聽 port（預設 `3000`） | `3000` |
+| `DATABASE_URL` | PostgreSQL 連線字串 | `postgres://postgres:postgres@127.0.0.1:5432/gatherings_dev` |
+| `SESSION_SECRET` | Cookie session 加密金鑰（`openssl rand -hex 32`） | |
+| `OIDC_WELL_KNOWN` | OIDC discovery 文件 URL，須以 `/.well-known/openid-configuration` 結尾 | `https://example.com/.well-known/openid-configuration` |
+| `OIDC_CLIENT_ID` | OIDC client ID | |
+| `OIDC_CLIENT_SECRET` | OIDC client secret | |
+| `OIDC_REDIRECT_URL` | 登入回呼網址 | `http://localhost:3000/callback` |
+
+## 路由
+
+| 路由 | 行為 |
+|---|---|
+| `GET /` | 已登入顯示個人資料；未登入轉址到 `/login` |
+| `GET /login` | 登入頁，支援 `?error=` 顯示失敗訊息 |
+| `GET /auth/start` | 產生 state / nonce / PKCE verifier，轉址到 OIDC provider |
+| `GET /callback` | 驗證 state 與 ID token、佈建帳號、建立 session |
+| `POST /logout` | 清除 session |
+
+## 資料模型
+
+認證完全委派給 OIDC provider，帳號本身不儲存密碼：
+
+- **`Account`**：應用程式使用者，以 email 為唯一鍵
+- **`OIDCIdentity`**：以 `(issuer, subject)` 為登入查找鍵，連結到某個 `Account`；首次登入時依 email 自動建立或綁定帳號
+- **`Gathering`**：一場實體活動（婚宴、尾牙等），由建立者（`Owner`）管理，是後續簽到與抽獎功能的掛勾點；名稱必填，時間與描述可選，刪除帳號時連帶刪除其活動
+
+## 專案結構
+
+```
+cmd/server/main.go            # 組裝 config、DB、handlers，啟動 HTTP server
+internal/config/              # .env 載入與環境變數驗證
+internal/auth/                # OIDC 流程、callback 處理、帳號佈建
+internal/session/             # gorilla CookieStore 包裝
+internal/model/               # GORM 資料模型（Account、OIDCIdentity、Gathering）
+internal/web/                 # 內嵌模板與 render helper
+```
+
+## 開發
+
+```bash
+go build ./...
+go vet ./...
+go test ./...
+```
+
+資料庫相關測試需要本機 PostgreSQL 上的 `gatherings_test` 資料庫，沒有時會自動 skip。

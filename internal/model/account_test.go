@@ -1,0 +1,160 @@
+package model
+
+import (
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+// testDB connects to the local test database and resets the schema.
+// Set TEST_DATABASE_URL to override the default local development DSN.
+func testDB(t *testing.T) *gorm.DB {
+	t.Helper()
+
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://postgres:postgres@127.0.0.1:5432/gatherings_test"
+	}
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Skipf("skipping: test database unavailable: %v", err)
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get underlying sql.DB: %v", err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+
+	// Drop children before parents so the reset works on every run.
+	if err := db.Migrator().DropTable(&Gathering{}, &OIDCIdentity{}, &Account{}); err != nil {
+		t.Fatalf("drop tables: %v", err)
+	}
+	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+	return db
+}
+
+func TestCreateAccountWithIdentity(t *testing.T) {
+	db := testDB(t)
+
+	now := time.Now()
+	acc := Account{
+		Email: "dan@example.com",
+		Name:  strptr("Dan"),
+		Identities: []OIDCIdentity{{
+			Issuer:      "https://accounts.google.com",
+			Subject:     "1234567890",
+			Email:       strptr("dan@example.com"),
+			LastLoginAt: &now,
+		}},
+	}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatalf("create account: %v", err)
+	}
+	if acc.ID == uuid.Nil {
+		t.Fatal("expected database-generated ID to be backfilled after create")
+	}
+	if len(acc.Identities) != 1 || acc.Identities[0].ID == uuid.Nil {
+		t.Fatalf("expected identity to be created with its own ID, got %+v", acc.Identities)
+	}
+	if acc.Identities[0].AccountID != acc.ID {
+		t.Fatalf("identity AccountID = %v, want %v", acc.Identities[0].AccountID, acc.ID)
+	}
+
+	// Login lookup path: find the account by the (issuer, subject) pair.
+	var got Account
+	err := db.
+		Preload("Identities", "issuer = ? AND subject = ?", "https://accounts.google.com", "1234567890").
+		Where("id = (SELECT account_id FROM oidc_identities WHERE issuer = ? AND subject = ?)",
+			"https://accounts.google.com", "1234567890").
+		First(&got).Error
+	if err != nil {
+		t.Fatalf("find account by identity: %v", err)
+	}
+	if got.Email != acc.Email {
+		t.Errorf("Email = %q, want %q", got.Email, acc.Email)
+	}
+	if len(got.Identities) != 1 || got.Identities[0].Issuer != "https://accounts.google.com" {
+		t.Errorf("preloaded identities = %+v, want the linked google identity", got.Identities)
+	}
+}
+
+func TestDuplicateIssuerSubjectRejected(t *testing.T) {
+	db := testDB(t)
+
+	acc := Account{
+		Email:      "a@example.com",
+		Identities: []OIDCIdentity{{Issuer: "https://issuer.example.com", Subject: "sub-1"}},
+	}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatalf("create first account: %v", err)
+	}
+
+	// A second account claiming the same (issuer, subject) must fail,
+	// no matter which account it belongs to.
+	dup := Account{
+		Email:      "b@example.com",
+		Identities: []OIDCIdentity{{Issuer: "https://issuer.example.com", Subject: "sub-1"}},
+	}
+	if err := db.Create(&dup).Error; err == nil {
+		t.Fatal("expected duplicate (issuer, subject) to be rejected")
+	}
+
+	// Same subject under a different issuer is a different identity and is fine.
+	other := Account{
+		Email:      "c@example.com",
+		Identities: []OIDCIdentity{{Issuer: "https://other.example.com", Subject: "sub-1"}},
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatalf("create account with same subject under other issuer: %v", err)
+	}
+}
+
+func TestDuplicateEmailRejected(t *testing.T) {
+	db := testDB(t)
+
+	if err := db.Create(&Account{Email: "dup@example.com"}).Error; err != nil {
+		t.Fatalf("create first account: %v", err)
+	}
+	if err := db.Create(&Account{Email: "dup@example.com"}).Error; err == nil {
+		t.Fatal("expected duplicate email to be rejected")
+	}
+}
+
+func TestDeleteAccountCascadesIdentities(t *testing.T) {
+	db := testDB(t)
+
+	acc := Account{
+		Email: "gone@example.com",
+		Identities: []OIDCIdentity{
+			{Issuer: "https://a.example.com", Subject: "sub-a"},
+			{Issuer: "https://b.example.com", Subject: "sub-b"},
+		},
+	}
+	if err := db.Create(&acc).Error; err != nil {
+		t.Fatalf("create account: %v", err)
+	}
+
+	if err := db.Delete(&acc).Error; err != nil {
+		t.Fatalf("delete account: %v", err)
+	}
+
+	var count int64
+	if err := db.Model(&OIDCIdentity{}).Where("account_id = ?", acc.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count identities: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("orphaned identities after account delete = %d, want 0", count)
+	}
+}
+
+func strptr(s string) *string { return &s }

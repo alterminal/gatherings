@@ -1,0 +1,9 @@
+{{define "title"}}登入 · Gatherings{{end}}
+{{define "content"}}
+<div class="card">
+  <h1>登入</h1>
+  <p class="sub">使用你的 SSO 帳號繼續，將前往身份提供者完成登入後回到本站。</p>
+  {{with .Error}}<div class="alert">{{.}}</div>{{end}}
+  <a class="btn" href="/auth/start">使用 SSO 帳號登入</a>
+</div>
+{{end}}

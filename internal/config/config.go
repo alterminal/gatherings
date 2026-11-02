@@ -1,0 +1,102 @@
+// Package config loads application settings from the environment.
+//
+// Values come from process environment variables; a .env file in the working
+// directory is loaded first (if present) so local development keeps all
+// connection settings in one place. Real environment variables win over
+// .env entries.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/joho/godotenv"
+)
+
+// wellKnownSuffix is appended to an issuer to form the standard OIDC
+// discovery document URL.
+const wellKnownSuffix = "/.well-known/openid-configuration"
+
+// Config is the fully validated application configuration.
+type Config struct {
+	// Port the HTTP server listens on.
+	Port int
+
+	// DatabaseURL is the PostgreSQL DSN used by GORM.
+	DatabaseURL string
+
+	// SessionSecret keys the cookie session store (hex or raw bytes).
+	SessionSecret string
+
+	// OIDC settings for the single sign-on provider.
+	OIDCWellKnown  string // discovery document URL
+	OIDCIssuer     string // derived from WellKnown by trimming the suffix
+	OIDCClientID   string
+	OIDCSecret     string
+	OIDCRedirectURL string
+}
+
+// Load reads the environment (after an optional .env file) and validates it.
+func Load() (*Config, error) {
+	// Ignore a missing .env; environment variables alone are also fine.
+	_ = godotenv.Load()
+
+	cfg := &Config{
+		DatabaseURL:    os.Getenv("DATABASE_URL"),
+		SessionSecret:  os.Getenv("SESSION_SECRET"),
+		OIDCWellKnown:  strings.TrimRight(os.Getenv("OIDC_WELL_KNOWN"), "/"),
+		OIDCClientID:   os.Getenv("OIDC_CLIENT_ID"),
+		OIDCSecret:     os.Getenv("OIDC_CLIENT_SECRET"),
+		OIDCRedirectURL: os.Getenv("OIDC_REDIRECT_URL"),
+	}
+
+	var errs []error
+	if cfg.DatabaseURL == "" {
+		errs = append(errs, errors.New("DATABASE_URL is required"))
+	}
+	if cfg.SessionSecret == "" {
+		errs = append(errs, errors.New("SESSION_SECRET is required"))
+	}
+	if cfg.OIDCWellKnown == "" {
+		errs = append(errs, errors.New("OIDC_WELL_KNOWN is required"))
+	}
+	if cfg.OIDCClientID == "" {
+		errs = append(errs, errors.New("OIDC_CLIENT_ID is required"))
+	}
+	if cfg.OIDCSecret == "" {
+		errs = append(errs, errors.New("OIDC_CLIENT_SECRET is required"))
+	}
+	if cfg.OIDCRedirectURL == "" {
+		errs = append(errs, errors.New("OIDC_REDIRECT_URL is required"))
+	}
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		cfg.Port = 3000
+	} else {
+		p, err := strconv.Atoi(port)
+		if err != nil || p <= 0 || p > 65535 {
+			errs = append(errs, fmt.Errorf("PORT must be a number between 1 and 65535, got %q", port))
+		} else {
+			cfg.Port = p
+		}
+	}
+
+	// The issuer is the discovery URL without the standard suffix, e.g.
+	// "https://alterminal.com". go-oidc re-derives the discovery URL from
+	// the issuer and checks it against the document's own "issuer" claim.
+	issuer := strings.TrimSuffix(cfg.OIDCWellKnown, wellKnownSuffix)
+	if issuer == "" || issuer == cfg.OIDCWellKnown {
+		errs = append(errs, fmt.Errorf(
+			"OIDC_WELL_KNOWN must end with %q (got %q)", wellKnownSuffix, cfg.OIDCWellKnown))
+	}
+	cfg.OIDCIssuer = issuer
+
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return cfg, nil
+}

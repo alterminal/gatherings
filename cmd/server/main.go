@@ -1,0 +1,88 @@
+// Command server runs the gatherings web application: OIDC sign-in backed
+// by PostgreSQL, configured entirely through environment variables
+// (see .env.example).
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"gatherings/internal/auth"
+	"gatherings/internal/config"
+	"gatherings/internal/model"
+	"gatherings/internal/session"
+	"gatherings/internal/web"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	// Cancelled by Ctrl-C; also bounds the startup network calls.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Warn),
+	})
+	if err != nil {
+		return fmt.Errorf("connect database: %w", err)
+	}
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+
+	provider, err := auth.NewProvider(ctx, cfg.OIDCIssuer, cfg.OIDCClientID, cfg.OIDCSecret, cfg.OIDCRedirectURL)
+	if err != nil {
+		return fmt.Errorf("init OIDC provider: %w", err)
+	}
+	render, err := web.NewRenderer()
+	if err != nil {
+		return err
+	}
+
+	mux := http.NewServeMux()
+	auth.NewHandler(provider, db, session.New(cfg.SessionSecret), render).Register(mux)
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", cfg.Port),
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("gatherings listening on http://localhost:%d", cfg.Port)
+		errCh <- srv.ListenAndServe()
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdownCtx)
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}
