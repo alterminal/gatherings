@@ -48,6 +48,11 @@ func (h *Handler) registerGuestRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/guests", h.listGuests)
 	mux.HandleFunc("GET /gatherings/{id}/guests/new", h.newGuestForm)
 	mux.HandleFunc("POST /gatherings/{id}/guests", h.createGuest)
+	// The literal "import" segments outrank the {guestID} wildcard of the
+	// update route, so these take precedence for them.
+	mux.HandleFunc("GET /gatherings/{id}/guests/import", h.importGuestsForm)
+	mux.HandleFunc("POST /gatherings/{id}/guests/import", h.importGuests)
+	mux.HandleFunc("GET /gatherings/{id}/guests/import/template", h.guestsImportTemplate)
 	mux.HandleFunc("GET /gatherings/{id}/guests/{guestID}/edit", h.editGuestForm)
 	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}", h.updateGuest)
 	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}/delete", h.deleteGuest)

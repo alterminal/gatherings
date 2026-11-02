@@ -18,7 +18,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "table_batch", "guests", "guest_form", "seating", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -212,6 +212,25 @@ type GuestFormView struct {
 
 	// Error is an optional validation message shown above the fields.
 	Error string
+}
+
+// GuestImportView drives the guest list import form template.
+type GuestImportView struct {
+	Nav
+
+	// GatheringID scopes the form; the cancel link returns to the
+	// gathering's guest list.
+	GatheringID uuid.UUID
+
+	// Action is where the form posts: /gatherings/{gid}/guests/import.
+	Action string
+	// TemplateAction downloads the .xlsx template the upload must follow.
+	TemplateAction string
+
+	// Error is an optional whole-file message shown above the fields.
+	Error string
+	// RowErrors are per-row validation messages, e.g. "第 5 列：…".
+	RowErrors []string
 }
 
 // SeatedTable is one table on the seating page together with the guests
