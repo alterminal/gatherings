@@ -42,12 +42,13 @@ type Prize struct {
 	Position int `gorm:"not null;index:idx_gathering_prizes_gathering_id_position,priority:2" json:"position"`
 
 	// Status is the tier's draw lifecycle stage. It starts at
-	// PrizePending, moves to PrizeDrawing while the tier is being drawn
-	// on stage and PrizeDrawn once its whole quota has been handed out.
-	// The database defaults new rows to PrizePending; the host switches it
-	// on the prize list, and the draw screen shows the tier while it is
-	// PrizeDrawing. Like the gathering status, transitions are
-	// unrestricted so a mistaken switch can be corrected.
+	// PrizePending, moves to PrizeWaiting to announce the upcoming tier on
+	// the draw screen (without rolling guest names), then to PrizeDrawing
+	// while the tier is being drawn on stage and PrizeDrawn once its whole
+	// quota has been handed out. The database defaults new rows to
+	// PrizePending; the host switches it on the prize list. Like the
+	// gathering status, transitions are unrestricted so a mistaken switch
+	// can be corrected.
 	Status PrizeStatus `gorm:"size:32;not null;default:pending" json:"status"`
 
 	CreatedAt time.Time `json:"created_at"`
@@ -58,8 +59,13 @@ type Prize struct {
 type PrizeStatus string
 
 const (
-	// PrizePending is the initial state before the tier's draw begins.
+	// PrizePending is the initial state before the tier's draw begins. The
+	// tier is not shown on the draw screen yet.
 	PrizePending PrizeStatus = "pending"
+
+	// PrizeWaiting announces the tier on the draw screen before its draw
+	// starts: the card is shown, but it does not roll guest names yet.
+	PrizeWaiting PrizeStatus = "waiting"
 
 	// PrizeDrawing marks the tier as currently being drawn.
 	PrizeDrawing PrizeStatus = "drawing"
@@ -71,6 +77,8 @@ const (
 // Label returns the status's display name in Chinese.
 func (s PrizeStatus) Label() string {
 	switch s {
+	case PrizeWaiting:
+		return "等待抽獎"
 	case PrizeDrawing:
 		return "正在抽獎"
 	case PrizeDrawn:

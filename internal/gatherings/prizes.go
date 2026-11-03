@@ -208,10 +208,10 @@ func (h *Handler) deletePrize(w http.ResponseWriter, r *http.Request) {
 }
 
 // updatePrizeStatus switches one prize tier's draw status from the
-// prize list's per-row controls. The posted value must be one of the
-// model's statuses; anything else is tampering and gets a plain 404,
-// like the gathering status route. Transitions are unrestricted so the
-// host can correct a mistaken switch.
+// prize list's per-row controls (等待／等待抽獎／正在抽獎／已抽完). The posted
+// value must be one of the model's statuses; anything else is tampering
+// and gets a plain 404, like the gathering status route. Transitions are
+// unrestricted so the host can correct a mistaken switch.
 func (h *Handler) updatePrizeStatus(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -227,7 +227,7 @@ func (h *Handler) updatePrizeStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	status := model.PrizeStatus(r.FormValue("status"))
 	switch status {
-	case model.PrizePending, model.PrizeDrawing, model.PrizeDrawn:
+	case model.PrizePending, model.PrizeWaiting, model.PrizeDrawing, model.PrizeDrawn:
 	default:
 		http.NotFound(w, r)
 		return
