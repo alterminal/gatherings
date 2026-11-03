@@ -59,6 +59,18 @@ func TestDrawScreenShowsOnlyDrawingPrizes(t *testing.T) {
 		}
 	}
 
+	// Only the guests who signed in at the door feed the rolling names.
+	arrived := time.Now().Truncate(time.Microsecond)
+	for _, guest := range []model.Guest{
+		{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived},
+		{GatheringID: g.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB"},
+		{GatheringID: foreign.ID, Name: "外人的賓客", Account: "OUTSIDER", Password: "DDDDDD", CheckinAt: &arrived},
+	} {
+		if err := db.Create(&guest).Error; err != nil {
+			t.Fatalf("create guest %q: %v", guest.Name, err)
+		}
+	}
+
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, get(drawPath(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
@@ -67,13 +79,15 @@ func TestDrawScreenShowsOnlyDrawingPrizes(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"年終尾牙", "抽獎進行中", "三獎：保溫杯", "名額 10 名", "加碼獎：耳機", "名額 2 名",
+		// The checked-in guest is the pool the prize cards roll through.
+		"王小明", `class="draw-roll"`, `class="draw-guests"`,
 		`data-events-url="` + drawPath(g.ID) + `/events"`, "EventSource",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("draw screen missing %q", want)
 		}
 	}
-	for _, notWant := range []string{"等待中的頭獎", "已抽完的獎", "別場進行中的獎"} {
+	for _, notWant := range []string{"等待中的頭獎", "已抽完的獎", "別場進行中的獎", "李小美", "外人的賓客"} {
 		if strings.Contains(body, notWant) {
 			t.Errorf("draw screen unexpectedly shows %q", notWant)
 		}
@@ -230,6 +244,11 @@ func TestDrawEventsPushStatusChanges(t *testing.T) {
 			t.Fatalf("create prize %q: %v", prize.Name, err)
 		}
 	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create checked-in guest: %v", err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -255,6 +274,9 @@ func TestDrawEventsPushStatusChanges(t *testing.T) {
 	if !strings.Contains(initial, "三獎：保溫杯") || !strings.Contains(initial, "名額 10 名") {
 		t.Errorf("initial event missing the drawing tier: %q", initial)
 	}
+	if !strings.Contains(initial, "王小明") {
+		t.Errorf("initial event missing the checked-in guest: %q", initial)
+	}
 	if strings.Contains(initial, "頭獎：iPhone") {
 		t.Errorf("initial event leaked a pending tier: %q", initial)
 	}
@@ -278,6 +300,17 @@ func TestDrawEventsPushStatusChanges(t *testing.T) {
 	}
 	if strings.Contains(updated, "三獎：保溫杯") {
 		t.Errorf("updated event still shows the drawn tier: %q", updated)
+	}
+
+	// A guest checking in at the door joins the pool the cards roll through,
+	// so the screen hears about it without a reload.
+	lee := model.Guest{GatheringID: g.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB", CheckinAt: &arrived}
+	if err := db.Create(&lee).Error; err != nil {
+		t.Fatalf("create checked-in guest: %v", err)
+	}
+	enlarged := readDrawEvent(t, reader)
+	if !strings.Contains(enlarged, "王小明") || !strings.Contains(enlarged, "李小美") {
+		t.Errorf("event after a check-in missing the guest pool: %q", enlarged)
 	}
 
 	if err := db.Model(&pending).Update("status", model.PrizeDrawn).Error; err != nil {

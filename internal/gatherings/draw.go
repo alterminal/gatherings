@@ -4,9 +4,11 @@ package gatherings
 // gatherings: the page the host projects during the lottery. It lists only
 // the prize tiers currently being drawn, with no navigation and no controls
 // — switching a tier to 正在抽獎 on the prize management page is what puts it
-// on the screen. The screen follows those switches on its own: an SSE
-// stream (/draw/events) pushes the current tiers whenever they change, so
-// nobody has to reload the projector.
+// on the screen. On stage each tier also rolls through the names of the
+// guests who have checked in, at random, so the room sees that the draw is
+// running and who is in it. The screen follows those switches on its own:
+// an SSE stream (/draw/events) pushes the current tiers and guest names
+// whenever they change, so nobody has to reload the projector.
 
 import (
 	"context"
@@ -38,6 +40,8 @@ func (h *Handler) registerDrawRoutes(mux *http.ServeMux) {
 // drawScreen renders the projected lottery view: the gathering's name and
 // the tiers whose status is 正在抽獎, in draw order. Pending and drawn tiers
 // stay off the screen so the audience only sees the prize being handed out.
+// While a tier is on stage its card rolls through the checked-in guests'
+// names, showing the audience that the draw is running.
 func (h *Handler) drawScreen(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -47,7 +51,7 @@ func (h *Handler) drawScreen(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	prizes, err := h.drawingPrizes(r.Context(), g.ID)
+	status, err := h.drawStatus(r.Context(), g.ID)
 	if err != nil {
 		h.serverError(w, r, acc)
 		return
@@ -57,15 +61,17 @@ func (h *Handler) drawScreen(w http.ResponseWriter, r *http.Request) {
 		// and no controls, only the prize being drawn.
 		Nav:       web.Nav{Hidden: true},
 		Gathering: *g,
-		Prizes:    prizes,
+		Prizes:    status.Prizes,
+		Guests:    status.Guests,
 		EventsURL: drawPath(g.ID) + "/events",
 	})
 }
 
 // drawEvents streams the draw screen's live part as Server-Sent Events: the
 // initial state right away, then a new "draw" event whenever the tiers
-// being drawn change. The browser page subscribes with EventSource, so a
-// projected screen follows the prize management page without a reload.
+// being drawn or the checked-in guest pool change. The browser page
+// subscribes with EventSource, so a projected screen follows the prize
+// management page and the door without a reload.
 func (h *Handler) drawEvents(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -92,14 +98,15 @@ func (h *Handler) drawEvents(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	last := ""
-	// update re-reads the tiers and pushes the status block only when it
-	// changed. It reports false once the stream can no longer continue.
+	// update re-reads the tiers and the guest pool and pushes the status
+	// block only when it changed. It reports false once the stream can no
+	// longer continue.
 	update := func() bool {
-		prizes, err := h.drawingPrizes(ctx, g.ID)
+		status, err := h.drawStatus(ctx, g.ID)
 		if err != nil {
 			return false
 		}
-		html, err := h.render.Fragment("draw", "draw-status", web.DrawStatusView{Prizes: prizes})
+		html, err := h.render.Fragment("draw", "draw-status", status)
 		if err != nil {
 			return false
 		}
@@ -152,6 +159,39 @@ func (h *Handler) drawingPrizes(ctx context.Context, gatheringID uuid.UUID) ([]m
 		Order("position ASC, created_at ASC").
 		Find(&prizes).Error
 	return prizes, err
+}
+
+// drawStatus assembles the live part of the draw screen: the tiers being
+// drawn and, while there are any, the names of the guests who have checked
+// in. The names are only loaded when a tier is on stage, since the empty
+// screen has no card to roll them in.
+func (h *Handler) drawStatus(ctx context.Context, gatheringID uuid.UUID) (web.DrawStatusView, error) {
+	prizes, err := h.drawingPrizes(ctx, gatheringID)
+	if err != nil {
+		return web.DrawStatusView{}, err
+	}
+	var guests []string
+	if len(prizes) > 0 {
+		guests, err = h.checkedInGuestNames(ctx, gatheringID)
+		if err != nil {
+			return web.DrawStatusView{}, err
+		}
+	}
+	return web.DrawStatusView{Prizes: prizes, Guests: guests}, nil
+}
+
+// checkedInGuestNames lists the names of the gathering's guests who have
+// signed in at the door, in check-in order. The draw screen rolls through
+// them at random to suggest who might be drawn next. Ties are broken by
+// name so the rendered fragment is stable and the SSE stream only pushes
+// when something really changed.
+func (h *Handler) checkedInGuestNames(ctx context.Context, gatheringID uuid.UUID) ([]string, error) {
+	var names []string
+	err := h.db.WithContext(ctx).Model(&model.Guest{}).
+		Where("gathering_id = ? AND checkin_at IS NOT NULL", gatheringID).
+		Order("checkin_at ASC, name ASC").
+		Pluck("name", &names).Error
+	return names, err
 }
 
 // drawPath is the draw screen of one gathering.

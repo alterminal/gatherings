@@ -412,17 +412,24 @@ type DrawView struct {
 	Gathering model.Gathering
 	Prizes    []model.Prize
 
+	// Guests holds the names of the guests who have checked in. Their cards
+	// roll through them at random under each prize being drawn, the stage's
+	// "who will it be" flicker.
+	Guests []string
+
 	// EventsURL is the Server-Sent Events stream that pushes the screen's
 	// live part when the host switches prize statuses.
 	EventsURL string
 }
 
 // DrawStatusView is the live part of the draw screen: the tiers being
-// drawn and their quotas. The draw page renders it inline for the initial
-// state and the SSE stream re-renders it as the "draw-status" fragment
-// after every change.
+// drawn, their quotas, and the checked-in guest names the cards roll
+// through. The draw page renders it inline for the initial state and the
+// SSE stream re-renders it as the "draw-status" fragment after every
+// change.
 type DrawStatusView struct {
 	Prizes []model.Prize
+	Guests []string
 }
 
 // PrizeForm carries the raw form values as strings so invalid input can

@@ -13,9 +13,65 @@
   // status switches over the SSE stream and swap in the server-rendered
   // status block. The fragment arrives escaped from html/template, so it is
   // safe to inject; on a dropped connection EventSource reconnects itself.
+  //
+  // While a tier is 正在抽獎 its card rolls through the checked-in guests'
+  // names at random, the stage's "who will it be" flicker. The names come
+  // with the fragment — the stream also re-renders when a guest checks in —
+  // so the roll is rebuilt from the freshly injected block each time.
   (function () {
     var status = document.getElementById("draw-status");
-    if (!status || !window.EventSource) {
+    if (!status) {
+      return;
+    }
+    var rollTimer = null;
+
+    // startRolls (re)builds the rolling display inside every prize card.
+    // The previous timer is stopped first: the block that named its pool
+    // may have just been replaced.
+    function startRolls() {
+      if (rollTimer !== null) {
+        clearInterval(rollTimer);
+        rollTimer = null;
+      }
+      var pool = status.querySelector(".draw-guests");
+      var rolls = status.querySelectorAll(".draw-roll");
+      if (!pool || rolls.length === 0) {
+        return;
+      }
+      var names = [];
+      for (var i = 0; i < pool.children.length; i++) {
+        names.push(pool.children[i].textContent);
+      }
+      if (names.length === 0) {
+        return;
+      }
+      // pick returns a random name, avoiding the one already shown so the
+      // flicker visibly changes even with a short guest list.
+      function pick(current) {
+        var name = names[Math.floor(Math.random() * names.length)];
+        for (var tries = 0; name === current && names.length > 1 && tries < 8; tries++) {
+          name = names[Math.floor(Math.random() * names.length)];
+        }
+        return name;
+      }
+      for (var j = 0; j < rolls.length; j++) {
+        rolls[j].textContent = pick("");
+      }
+      rollTimer = setInterval(function () {
+        for (var k = 0; k < rolls.length; k++) {
+          var roll = rolls[k];
+          roll.textContent = pick(roll.textContent);
+          // Restart the swap animation from the beginning.
+          roll.classList.remove("draw-roll-tick");
+          void roll.offsetWidth;
+          roll.classList.add("draw-roll-tick");
+        }
+        // Slow enough to read a name from across the room before it swaps.
+      }, 300);
+    }
+    startRolls();
+
+    if (!window.EventSource) {
       return;
     }
     var source = new EventSource(status.dataset.eventsUrl);
@@ -28,6 +84,7 @@
       }
       if (typeof update.html === "string") {
         status.innerHTML = update.html;
+        startRolls();
       }
     });
   })();
@@ -40,9 +97,13 @@
   <li class="draw-prize">
     <span class="draw-prize-name">{{.Name}}</span>
     <span class="draw-prize-quota">名額 {{.Quantity}} 名</span>
+    {{if $.Guests}}<span class="draw-roll" aria-hidden="true">{{index $.Guests 0}}</span>{{end}}
   </li>
   {{end}}
 </ul>
+{{if .Guests}}<ul class="draw-guests" hidden>
+  {{range .Guests}}<li>{{.}}</li>{{end}}
+</ul>{{end}}
 {{else}}
 <p class="draw-empty">目前沒有進行中的抽獎</p>
 {{end}}{{end}}
