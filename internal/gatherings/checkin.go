@@ -47,7 +47,10 @@ func (h *Handler) gatheringByKey(w http.ResponseWriter, r *http.Request) (*model
 	case err == nil:
 		return &ck.Gathering, true
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		h.render.Render(w, http.StatusNotFound, "checkin", web.CheckinView{NotFound: true})
+		h.render.Render(w, http.StatusNotFound, "checkin", web.CheckinView{
+			Nav:      web.Nav{Hidden: true},
+			NotFound: true,
+		})
 		return nil, false
 	default:
 		h.serverError(w, r, nil)
@@ -66,6 +69,7 @@ func (h *Handler) checkinForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render.Render(w, http.StatusOK, "checkin", web.CheckinView{
+		Nav:       web.Nav{Hidden: true},
 		Key:       r.PathValue("key"),
 		Gathering: *g,
 	})
@@ -82,7 +86,7 @@ func (h *Handler) checkinSubmit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view := web.CheckinView{Key: r.PathValue("key"), Gathering: *g}
+	view := web.CheckinView{Nav: web.Nav{Hidden: true}, Key: r.PathValue("key"), Gathering: *g}
 	view.Account = strings.TrimSpace(r.FormValue("account"))
 	password := strings.TrimSpace(r.FormValue("password"))
 	if view.Account == "" || password == "" {

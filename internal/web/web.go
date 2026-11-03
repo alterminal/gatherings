@@ -114,7 +114,9 @@ type LoginView struct {
 // three states renders: the unknown-key card, the credential form, or the
 // success card.
 type CheckinView struct {
-	Nav // always the zero value: guests never sign in
+	// Nav is always Nav{Hidden: true}: the page is a dead end for guests,
+	// so neither the sidebar nor the anonymous header frames it.
+	Nav
 
 	// NotFound renders the unknown-link card instead; an unrecognized key
 	// reveals neither a gathering nor its guests.

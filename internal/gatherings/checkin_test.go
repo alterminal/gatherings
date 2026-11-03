@@ -65,7 +65,8 @@ func newCheckinWorld(t *testing.T, db *gorm.DB) checkinWorld {
 // TestCheckinPageShowsGatheringNotGuests renders the page anonymously —
 // guests hold no session — and checks it names the event but none of the
 // people on its list: the shared key names the door, and who walked in
-// stays unknown until credentials say so.
+// stays unknown until credentials say so. The page also carries no
+// navigation: it is a dead end for guests, not a doorway into the app.
 func TestCheckinPageShowsGatheringNotGuests(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -93,6 +94,11 @@ func TestCheckinPageShowsGatheringNotGuests(t *testing.T) {
 	for _, leak := range []string{"王小明", "李小美", "WANG01", "LEE02", "AAAAAA", "BBBBBB"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("check-in page leaked %q before any credentials were entered", leak)
+		}
+	}
+	for _, nav := range []string{`class="nav"`, `class="brand"`, "登入"} {
+		if strings.Contains(body, nav) {
+			t.Errorf("check-in page showed navigation %q", nav)
 		}
 	}
 }
