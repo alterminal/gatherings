@@ -1,6 +1,7 @@
 package gatherings
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,12 @@ import (
 	"gatherings/internal/session"
 	"gatherings/internal/web"
 )
+
+// testSchemaLockKey serializes schema resets across test binaries. go
+// test runs package binaries in parallel, and every test below drops and
+// re-migrates the same shared database; the key must match the ones in
+// internal/model and internal/auth.
+const testSchemaLockKey = int64(918273645)
 
 // testDB connects to the local test database and resets the schema,
 // mirroring internal/model's test setup.
@@ -41,12 +48,29 @@ func testDB(t *testing.T) *gorm.DB {
 	}
 	t.Cleanup(func() { sqlDB.Close() })
 
-	// Prizes, gifts, tables and guests drop first and migrate last:
-	// they reference gatherings (gifts reference guests too).
-	if err := db.Migrator().DropTable(&model.Prize{}, &model.Gift{}, &model.Guest{}, &model.Table{}, &model.Gathering{}, &model.OIDCIdentity{}, &model.Account{}); err != nil {
+	// Hold a session-level advisory lock on a dedicated connection for
+	// the whole test: without it another package binary's DROP TABLE
+	// races this AutoMigrate and fails with "relation ... does not
+	// exist". Cleanup runs LIFO, so the lock releases before sqlDB.Close.
+	lockConn, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("schema lock connection: %v", err)
+	}
+	if _, err := lockConn.ExecContext(context.Background(), "SELECT pg_advisory_lock($1)", testSchemaLockKey); err != nil {
+		t.Fatalf("acquire schema lock: %v", err)
+	}
+	t.Cleanup(func() {
+		lockConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", testSchemaLockKey)
+		lockConn.Close()
+	})
+
+	// Check-in keys, prizes, gifts, tables and guests drop first and
+	// migrate last: they reference gatherings (gifts reference guests
+	// too, and check-in keys reference gatherings).
+	if err := db.Migrator().DropTable(&model.CheckinKey{}, &model.Prize{}, &model.Gift{}, &model.Guest{}, &model.Table{}, &model.Gathering{}, &model.OIDCIdentity{}, &model.Account{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.Gift{}, &model.Prize{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db

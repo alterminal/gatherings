@@ -326,6 +326,41 @@
   .feed-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .feed-time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
+  /* The success card of the guest self check-in page (/checkin/{key}):
+     the checked-in guest and their time, tinted like the started badge. */
+  .checkin-done {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 4px 0 16px;
+    padding: 14px 16px;
+    border: 1px solid #bbf7d0;
+    border-radius: 12px;
+    background: #ecfdf5;
+  }
+  .checkin-done .done-name { font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .checkin-done .done-time { color: var(--ok-text); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  /* The door check-in QR page (/gatherings/{id}/qrcodes): one shared,
+     printable poster card for the whole gathering. */
+  .qr-poster {
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px 20px;
+    margin: 8px 0 16px;
+    text-align: center;
+  }
+  .qr-poster img { width: 280px; height: 280px; max-width: 100%; }
+  .qr-poster-name { font-size: 20px; font-weight: 700; margin-top: 10px; }
+  .qr-poster-hint { font-size: 14px; color: var(--muted); margin-top: 4px; }
+  .qr-url {
+    font-size: 12px;
+    color: var(--muted);
+    word-break: break-all;
+    margin-top: 10px;
+  }
+
   .list-head {
     display: flex;
     align-items: flex-start;
@@ -448,11 +483,20 @@
        wrap under the name instead of overflowing the viewport. */
     .list-row { flex-wrap: wrap; }
   }
+
+  /* Printing drops the app chrome (sidebar, mobile bar) and lets the
+     content span the paper — the check-in QR sheet is the print target. */
+  @media print {
+    body.with-sidebar { flex-direction: column; }
+    .sidebar, .mobile-bar, .nav-scrim { display: none; }
+    .page { padding: 0; align-items: flex-start; }
+    .card { max-width: none; border: none; box-shadow: none; }
+  }
  }
 </style>
 </head>
-<body{{if .Nav.SignedIn}} class="with-sidebar"{{end}}>
-  {{if .Nav.SignedIn}}
+<body{{if and .Nav.SignedIn (not .Nav.Hidden)}} class="with-sidebar"{{end}}>
+  {{if and .Nav.SignedIn (not .Nav.Hidden)}}
     <input class="nav-toggle" id="nav-toggle" type="checkbox" aria-hidden="true">
     <div class="mobile-bar">
       <label class="burger" for="nav-toggle" aria-label="開啟導覽選單">☰</label>
@@ -485,7 +529,7 @@
         </form>
       </div>
     </aside>
-  {{else}}
+  {{else if not .Nav.Hidden}}
     <header class="nav">
       <div class="nav-inner">
         <a class="brand" href="/">Gatherings</a>

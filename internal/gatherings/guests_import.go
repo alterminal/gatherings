@@ -326,7 +326,7 @@ func (h *Handler) resolveImportCredentials(ctx context.Context, g *model.Gatheri
 // preloaded), so the bounded retries never realistically run out.
 func generateImportCode(taken map[string]int) (string, error) {
 	for attempt := 0; attempt < guestCreateAttempts; attempt++ {
-		code, err := randomCode()
+		code, err := randomCode(guestCodeLength)
 		if err != nil {
 			return "", err
 		}

@@ -137,7 +137,7 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 	for attempt := 0; attempt < guestCreateAttempts; attempt++ {
 		guest := model.Guest{GatheringID: g.ID, Name: f.Name, Account: f.Account, Password: f.Password}
 		if guest.Account == "" {
-			code, err := randomCode()
+			code, err := randomCode(guestCodeLength)
 			if err != nil {
 				h.serverError(w, r, acc)
 				return
@@ -145,7 +145,7 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 			guest.Account = code
 		}
 		if guest.Password == "" {
-			code, err := randomCode()
+			code, err := randomCode(guestCodeLength)
 			if err != nil {
 				h.serverError(w, r, acc)
 				return
@@ -379,13 +379,13 @@ func parseGuestForm(r *http.Request) (web.GuestForm, string) {
 	return f, ""
 }
 
-// randomCode draws one generated account or check-in code. Bytes at or
-// above the largest multiple of the charset size are rejected so the
-// modulo mapping stays uniform.
-func randomCode() (string, error) {
+// randomCode draws one generated account, check-in code or check-in
+// key of the given length. Bytes at or above the largest multiple of the
+// charset size are rejected so the modulo mapping stays uniform.
+func randomCode(length int) (string, error) {
 	limit := 256 - 256%len(guestCodeCharset)
-	code := make([]byte, guestCodeLength)
-	buf := make([]byte, guestCodeLength)
+	code := make([]byte, length)
+	buf := make([]byte, length)
 	for {
 		if _, err := rand.Read(buf); err != nil {
 			return "", err

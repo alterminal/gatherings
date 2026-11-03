@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"os"
 	"testing"
 	"time"
@@ -10,6 +11,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+// testSchemaLockKey serializes schema resets across test binaries; it
+// must match the ones in internal/gatherings and internal/auth. See
+// that package's testDB for the rationale.
+const testSchemaLockKey = int64(918273645)
 
 // testDB connects to the local test database and resets the schema.
 // Set TEST_DATABASE_URL to override the default local development DSN.
@@ -33,11 +39,27 @@ func testDB(t *testing.T) *gorm.DB {
 	}
 	t.Cleanup(func() { sqlDB.Close() })
 
+	// Hold a session-level advisory lock on a dedicated connection for
+	// the whole test so parallel package binaries reset the shared schema
+	// one at a time. Cleanup runs LIFO, so the lock releases before
+	// sqlDB.Close.
+	lockConn, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("schema lock connection: %v", err)
+	}
+	if _, err := lockConn.ExecContext(context.Background(), "SELECT pg_advisory_lock($1)", testSchemaLockKey); err != nil {
+		t.Fatalf("acquire schema lock: %v", err)
+	}
+	t.Cleanup(func() {
+		lockConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", testSchemaLockKey)
+		lockConn.Close()
+	})
+
 	// Drop children before parents so the reset works on every run.
-	if err := db.Migrator().DropTable(&Prize{}, &Gift{}, &Guest{}, &Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}); err != nil {
+	if err := db.Migrator().DropTable(&CheckinKey{}, &Prize{}, &Gift{}, &Guest{}, &Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
 	}
-	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &Guest{}, &Gift{}, &Prize{}); err != nil {
+	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &Guest{}, &CheckinKey{}, &Gift{}, &Prize{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db

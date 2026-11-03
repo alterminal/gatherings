@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -84,6 +84,12 @@ type Nav struct {
 	SignedIn bool   // true when the request carries a valid session
 	Label    string // display name (or email) of the signed-in account
 
+	// Hidden suppresses the whole navigation — neither the sidebar nor
+	// the anonymous header — for print-oriented pages like the door QR
+	// poster, which is meant to fill the window (and the sheet) on its
+	// own.
+	Hidden bool
+
 	// GatheringID and GatheringName scope the sidebar's section links to
 	// one gathering; both stay zero on pages outside a gathering, hiding
 	// the group.
@@ -101,6 +107,65 @@ type LoginView struct {
 	Nav // always the zero value: signed-in visitors are redirected away
 
 	Error string // optional, a message key explaining a failed sign-in
+}
+
+// CheckinView is the data for the guest self check-in page — the anonymous
+// page a check-in key's link (/checkin/{key}) opens. Exactly one of its
+// three states renders: the unknown-key card, the credential form, or the
+// success card.
+type CheckinView struct {
+	Nav // always the zero value: guests never sign in
+
+	// NotFound renders the unknown-link card instead; an unrecognized key
+	// reveals neither a gathering nor its guests.
+	NotFound bool
+
+	// Key is the check-in key from the URL; the form posts back to it.
+	Key string
+
+	// Gathering is the gathering the key resolves to, shown so the guest
+	// can confirm they are at the right event before typing credentials.
+	Gathering model.Gathering
+
+	// Guest is the guest the submitted credentials named; set only on the
+	// success card, so the page never leaks a guest name before the
+	// account and password prove who walked up.
+	Guest *model.Guest
+
+	// AlreadyCheckedIn is true when Guest was checked in before this
+	// submission; the card then shows the original time instead of
+	// claiming a fresh check-in.
+	AlreadyCheckedIn bool
+
+	// Error is an optional validation message shown above the fields.
+	Error string
+
+	// Account echoes the submitted account so a failed attempt does not
+	// force retyping; the password is never echoed.
+	Account string
+}
+
+// QRCodesView is the data for one gathering's door check-in QR page: the
+// single QR every guest scans. The page is print-oriented, so its Nav is
+// always Nav{Hidden: true} — no sidebar or header frames the poster.
+type QRCodesView struct {
+	Nav
+
+	Gathering model.Gathering
+
+	// URL is the absolute /checkin/{key} address the QR encodes, shown as
+	// text below the image as a fallback for unscannable prints.
+	URL string
+
+	// QR is the QR PNG as a data URI, so the page renders and prints from
+	// a single request. It carries template.URL because html/template
+	// otherwise filters data: URIs out of src attributes; the bytes come
+	// from the QR encoder in this process, never from user input.
+	QR template.URL
+
+	// BaseURL is the origin the QR link was built from, shown so the
+	// host notices before printing if they opened the page as localhost.
+	BaseURL string
 }
 
 // GatheringsView is the data for the signed-in home page: the account's

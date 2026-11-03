@@ -1,6 +1,7 @@
 package web
 
 import (
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -128,6 +129,55 @@ func TestRenderNav(t *testing.T) {
 			want: []string{"編輯桌次", "儲存變更", "刪除桌次", "/delete", "座位數必須是 1 以上的整數。"},
 		},
 		{
+			page: "checkin",
+			data: CheckinView{
+				Key:       "8XQ2M7KT",
+				Gathering: model.Gathering{ID: gid, Name: "文華婚宴", Status: model.GatheringStarted},
+			},
+			want: []string{`<header class="nav">`, "文華婚宴", "已開始", `action="/checkin/8XQ2M7KT"`, "簽到帳號", "簽到密碼", `type="password"`},
+			// The form names the event but never the guest behind the key,
+			// and guests never sign in.
+			notWant: []string{"登出", "簽到成功"},
+		},
+		{
+			page: "checkin",
+			data: CheckinView{
+				Gathering: model.Gathering{ID: gid, Name: "文華婚宴"},
+				Guest:     &model.Guest{Name: "王小明", CheckinAt: timePtr(time.Date(2026, 1, 2, 17, 5, 0, 0, time.Local))},
+			},
+			want:    []string{`<header class="nav">`, "簽到成功", "王小明", "17:05", "歡迎入場"},
+			notWant: []string{"name=\"account\""},
+		},
+		{
+			page: "checkin",
+			data: CheckinView{
+				Gathering:        model.Gathering{ID: gid, Name: "文華婚宴"},
+				Guest:            &model.Guest{Name: "王小明", CheckinAt: timePtr(time.Date(2026, 1, 2, 17, 5, 0, 0, time.Local))},
+				AlreadyCheckedIn: true,
+			},
+			want:    []string{"已完成簽到", "王小明", "17:05", "無需重複簽到"},
+			notWant: []string{"簽到成功"},
+		},
+		{
+			page:    "checkin",
+			data:    CheckinView{NotFound: true},
+			want:    []string{"找不到簽到連結", `href="/"`},
+			notWant: []string{"name=\"account\""},
+		},
+		{
+			page: "qrcodes",
+			data: QRCodesView{
+				// The poster page renders without any navigation.
+				Nav:       Nav{Hidden: true},
+				Gathering: model.Gathering{ID: gid, Name: "文華婚宴"},
+				URL:       "http://example.com/checkin/8XQ2M7KT",
+				QR:        template.URL("data:image/png;base64,AAAA"),
+				BaseURL:   "http://example.com",
+			},
+			want:    []string{"文華婚宴", "全場共用一張", "連結基底 http://example.com", `src="data:image/png;base64,AAAA"`, "http://example.com/checkin/8XQ2M7KT", "掃描後輸入您的簽到帳號與密碼", `href="/gatherings/` + gid.String() + `/dashboard"`},
+			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`, "登出"},
+		},
+		{
 			page:    "error",
 			data:    ErrorView{},
 			want:    []string{`<header class="nav">`, "發生錯誤"},
@@ -244,6 +294,9 @@ func TestRenderNav(t *testing.T) {
 func int64ptr(v int64) *int64 { return &v }
 
 func strptr(s string) *string { return &s }
+
+// timePtr seeds a check-in time in the view fixtures above.
+func timePtr(t time.Time) *time.Time { return &t }
 
 func TestCommaInt(t *testing.T) {
 	cases := []struct {

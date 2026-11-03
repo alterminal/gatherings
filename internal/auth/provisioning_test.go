@@ -15,6 +15,11 @@ import (
 	"gatherings/internal/web"
 )
 
+// testSchemaLockKey serializes schema resets across test binaries; it
+// must match the ones in internal/gatherings and internal/model. See
+// that package's testDB for the rationale.
+const testSchemaLockKey = int64(918273645)
+
 // testDB connects to the local test database and resets the schema,
 // mirroring internal/model's test setup.
 func testDB(t *testing.T) *gorm.DB {
@@ -36,6 +41,22 @@ func testDB(t *testing.T) *gorm.DB {
 		t.Fatalf("get underlying sql.DB: %v", err)
 	}
 	t.Cleanup(func() { sqlDB.Close() })
+
+	// Hold a session-level advisory lock on a dedicated connection for
+	// the whole test so parallel package binaries reset the shared schema
+	// one at a time. Cleanup runs LIFO, so the lock releases before
+	// sqlDB.Close.
+	lockConn, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("schema lock connection: %v", err)
+	}
+	if _, err := lockConn.ExecContext(context.Background(), "SELECT pg_advisory_lock($1)", testSchemaLockKey); err != nil {
+		t.Fatalf("acquire schema lock: %v", err)
+	}
+	t.Cleanup(func() {
+		lockConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", testSchemaLockKey)
+		lockConn.Close()
+	})
 
 	if err := db.Migrator().DropTable(&model.OIDCIdentity{}, &model.Account{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
@@ -160,9 +181,9 @@ func TestProvisionRejectsUnverifiedEmail(t *testing.T) {
 	ctx := context.Background()
 
 	for name, claims := range map[string]Claims{
-		"missing email":       {EmailVerified: true},
-		"unverified email":    {Email: "dan@example.com"},
-		"neither":             {},
+		"missing email":    {EmailVerified: true},
+		"unverified email": {Email: "dan@example.com"},
+		"neither":          {},
 	} {
 		_, err := h.provision(ctx, "https://alterminal.com", "sub-x", claims)
 		if err == nil {

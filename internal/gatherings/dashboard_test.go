@@ -111,6 +111,9 @@ func TestDashboardShowsStatistics(t *testing.T) {
 		"王小明", "李小美",
 		"action=\"/gatherings/" + banquet.ID.String() + "/status\"",
 		"<button class=\"btn-ghost compact\" type=\"submit\" disabled>未開始</button>",
+		// The QR sheet opens in its own tab so the dashboard stays on screen.
+		"href=\"/gatherings/" + banquet.ID.String() + "/qrcodes\" target=\"_blank\"",
+		"簽到 QRCode",
 		"登出", // the sidebar renders — a view without Nav truncates the page
 	} {
 		if !strings.Contains(body, want) {

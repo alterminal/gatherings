@@ -1,5 +1,6 @@
-// Package gatherings serves the signed-in gathering management pages:
-// listing, creating, editing and deleting the account's own gatherings.
+// Package gatherings serves the signed-in gathering management pages
+// (listing, creating, editing and deleting the account's own gatherings),
+// plus the anonymous guest self check-in page a check-in key opens.
 package gatherings
 
 import (
@@ -54,6 +55,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerSeatingRoutes(mux)
 	h.registerGiftRoutes(mux)
 	h.registerPrizeRoutes(mux)
+	h.registerCheckinRoutes(mux)
+	h.registerQRCodeRoutes(mux)
 }
 
 // requireAccount resolves the signed-in account or redirects to the
