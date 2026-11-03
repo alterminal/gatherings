@@ -58,6 +58,23 @@ go run ./cmd/server
 
 伺服器會啟動在 `http://localhost:3000`，並自動執行資料庫遷移。
 
+### Docker 部署
+
+```bash
+docker compose up -d --build
+```
+
+[`docker-compose.yml`](docker-compose.yml) 會一起啟動應用程式與 PostgreSQL（資料存於 named volume `db-data`）。環境變數寫在同目錄的 `.env`，compose 會自動讀取（缺漏時直接報錢提示）；`APP_PORT` 可改對外 port（預設 `3000`）。
+
+單獨建置／執行 image：
+
+```bash
+docker build -t gatherings .
+docker run --rm -p 3000:3000 --env-file .env \
+  -e DATABASE_URL=postgres://postgres:postgres@host.docker.internal:5432/gatherings_dev \
+  gatherings
+```
+
 ## 環境變數
 
 | 變數 | 說明 | 範例 |

@@ -1,0 +1,51 @@
+# 單機部署：應用程式 + PostgreSQL（資料存於 named volume db-data）。
+#
+# 必要環境變數寫在同目錄的 .env（compose 會自動讀取）：
+#   JWT_SECRET=$(openssl rand -hex 32)
+#   OIDC_WELL_KNOWN=https://example.com/.well-known/openid-configuration
+#   OIDC_CLIENT_ID=...
+#   OIDC_CLIENT_SECRET=...
+#   OIDC_REDIRECT_URL=http://localhost:3000/callback
+#
+# 啟動：docker compose up -d --build
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gatherings
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gatherings}
+      POSTGRES_DB: ${POSTGRES_DB:-gatherings}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gatherings -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: postgres://gatherings:${POSTGRES_PASSWORD:-gatherings}@db:5432/${POSTGRES_DB:-gatherings}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required (openssl rand -hex 32)}
+      OIDC_WELL_KNOWN: ${OIDC_WELL_KNOWN:?OIDC_WELL_KNOWN is required}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?OIDC_CLIENT_ID is required}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?OIDC_CLIENT_SECRET is required}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:?OIDC_REDIRECT_URL is required}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:3000/login || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  db-data:

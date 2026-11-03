@@ -1,0 +1,15 @@
+# Secrets must never enter the build context or the image;
+# configuration is injected at runtime via environment variables.
+.env
+.env.*
+
+# VCS and editor/tooling state
+.git
+.gitignore
+.zcode
+
+# Not needed inside the build context
+README.md
+Dockerfile
+docker-compose.yml
+.dockerignore
