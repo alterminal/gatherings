@@ -41,8 +41,43 @@ type Prize struct {
 	// to keep ties deterministic.
 	Position int `gorm:"not null;index:idx_gathering_prizes_gathering_id_position,priority:2" json:"position"`
 
+	// Status is the tier's draw lifecycle stage. It starts at
+	// PrizePending, moves to PrizeDrawing while the tier is being drawn
+	// on stage and PrizeDrawn once its whole quota has been handed out.
+	// The database defaults new rows to PrizePending; the draw pages to
+	// come advance it, until then the host switches it by hand on the
+	// prize list. Like the gathering status, transitions are
+	// unrestricted so a mistaken switch can be corrected.
+	Status PrizeStatus `gorm:"size:32;not null;default:pending" json:"status"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// PrizeStatus is the draw lifecycle stage of one prize tier.
+type PrizeStatus string
+
+const (
+	// PrizePending is the initial state before the tier's draw begins.
+	PrizePending PrizeStatus = "pending"
+
+	// PrizeDrawing marks the tier as currently being drawn.
+	PrizeDrawing PrizeStatus = "drawing"
+
+	// PrizeDrawn marks the tier as fully drawn.
+	PrizeDrawn PrizeStatus = "drawn"
+)
+
+// Label returns the status's display name in Chinese.
+func (s PrizeStatus) Label() string {
+	switch s {
+	case PrizeDrawing:
+		return "正在抽獎"
+	case PrizeDrawn:
+		return "已抽完"
+	default:
+		return "等待"
+	}
 }
 
 // TableName pins the name; "prizes" is needlessly generic and a prize row is

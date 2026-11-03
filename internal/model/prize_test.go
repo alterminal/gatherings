@@ -48,6 +48,9 @@ func TestCreatePrize(t *testing.T) {
 	if gotGrand.Position != 3 {
 		t.Errorf("Position = %d, want 3", gotGrand.Position)
 	}
+	if gotGrand.Status != PrizePending {
+		t.Errorf("Status = %q, want %q (database default)", gotGrand.Status, PrizePending)
+	}
 
 	var gotMugs Prize
 	if err := db.First(&gotMugs, mugs.ID).Error; err != nil {

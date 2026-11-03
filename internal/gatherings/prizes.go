@@ -2,7 +2,8 @@ package gatherings
 
 // This file serves the prize (獎品) management pages nested under one of
 // the account's gatherings: listing the lottery's prize tiers in draw
-// order, creating, editing and deleting them. The tiers define what a
+// order, creating, editing and deleting them, and switching each tier's
+// draw status (等待／正在抽獎／已抽完) by hand. The tiers define what a
 // draw will hand out — see model.Prize — but no winners are recorded
 // here yet; the draw pages come later, on top of check-in.
 
@@ -40,6 +41,7 @@ func (h *Handler) registerPrizeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/prizes/{prizeID}/edit", h.editPrizeForm)
 	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}", h.updatePrize)
 	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/delete", h.deletePrize)
+	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/status", h.updatePrizeStatus)
 }
 
 // listPrizes renders the gathering's prize tiers in draw order, the
@@ -201,6 +203,40 @@ func (h *Handler) deletePrize(w http.ResponseWriter, r *http.Request) {
 	if err := h.db.WithContext(r.Context()).Delete(&model.Prize{}, prize.ID).Error; err != nil {
 		h.serverError(w, r, acc)
 		return
+	}
+	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+}
+
+// updatePrizeStatus switches one prize tier's draw status from the
+// prize list's per-row controls. The posted value must be one of the
+// model's statuses; anything else is tampering and gets a plain 404,
+// like the gathering status route. Transitions are unrestricted so the
+// host can correct a mistaken switch.
+func (h *Handler) updatePrizeStatus(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	prize, ok := h.ownedPrize(w, r, acc, g)
+	if !ok {
+		return
+	}
+	status := model.PrizeStatus(r.FormValue("status"))
+	switch status {
+	case model.PrizePending, model.PrizeDrawing, model.PrizeDrawn:
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if prize.Status != status {
+		if err := h.db.WithContext(r.Context()).Model(prize).Update("status", status).Error; err != nil {
+			h.serverError(w, r, acc)
+			return
+		}
 	}
 	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
 }

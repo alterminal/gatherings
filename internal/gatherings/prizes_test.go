@@ -327,6 +327,7 @@ func TestPrizeOwnershipEnforced(t *testing.T) {
 		get(base+"/"+prize.ID.String()+"/edit", intruderReq),
 		post(t, base+"/"+prize.ID.String(), url.Values{"name": {"搶來的"}, "quantity": {"1"}}, intruderReq),
 		post(t, base+"/"+prize.ID.String()+"/delete", url.Values{}, intruderReq),
+		post(t, base+"/"+prize.ID.String()+"/status", url.Values{"status": {"drawn"}}, intruderReq),
 		get(prizesBase(uuid.New())+"/new", intruderReq),
 	}
 	for i, r := range requests {
@@ -357,6 +358,84 @@ func TestPrizeOwnershipEnforced(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("tailgate prizes after foreign access = %d rows, want 1", count)
+	}
+}
+
+func TestUpdatePrizeStatus(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	base := prizesBase(g.ID) + "/" + prize.ID.String() + "/status"
+
+	// A new tier waits for its draw; the list shows the badge and the
+	// switcher marks the current status selected.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"status-badge pending", "等待",
+		`<option value="pending" selected`, `action="` + base + `"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("prize list missing %q", want)
+		}
+	}
+
+	// Switching to drawing redirects back and persists.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, base, url.Values{"status": {"drawing"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
+		t.Fatalf("switch to drawing = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	}
+	var got model.Prize
+	if err := db.First(&got, prize.ID).Error; err != nil {
+		t.Fatalf("reload prize: %v", err)
+	}
+	if got.Status != model.PrizeDrawing {
+		t.Errorf("Status after switch = %q, want %q", got.Status, model.PrizeDrawing)
+	}
+
+	// A drawn tier renders the drawn badge and its selected option.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, base, url.Values{"status": {"drawn"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("switch to drawn status = %d, want 303", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
+	body = rec.Body.String()
+	for _, want := range []string{"status-badge drawn", "已抽完", `<option value="drawn" selected`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("prize list after drawing missing %q", want)
+		}
+	}
+
+	// Anything outside the model's statuses is tampering and gets a
+	// plain 404, like the gathering status route.
+	for _, value := range []string{"paused", "", "pending "} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, base, url.Values{"status": {value}}, ownerReq))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("switch to %q: status = %d, want 404", value, rec.Code)
+		}
+	}
+	if err := db.First(&got, prize.ID).Error; err != nil {
+		t.Fatalf("reload prize: %v", err)
+	}
+	if got.Status != model.PrizeDrawn {
+		t.Errorf("Status after invalid submissions = %q, want %q (unchanged)", got.Status, model.PrizeDrawn)
 	}
 }
 
