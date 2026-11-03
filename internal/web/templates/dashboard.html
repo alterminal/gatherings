@@ -1,0 +1,79 @@
+{{define "title"}}現場總覽 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card dashboard">
+  <div class="list-head">
+    <div>
+      <h1>現場總覽</h1>
+      <p class="sub">{{.Gathering.Name}} · 資料時間 {{.UpdatedAt.Format "15:04:05"}}</p>
+    </div>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/dashboard">重新整理</a>
+  </div>
+
+  <section class="status-bar">
+    <div class="status-current">
+      <span class="stat-label">活動狀態</span>
+      <span class="status-badge {{.Gathering.Status}}">{{.Gathering.Status.Label}}</span>
+    </div>
+    <div class="status-actions">
+      <form method="post" action="/gatherings/{{.Gathering.ID}}/status">
+        <input type="hidden" name="status" value="not_started">
+        <button class="btn-ghost compact" type="submit"{{if eq .Gathering.Status "not_started"}} disabled{{end}}>未開始</button>
+      </form>
+      <form method="post" action="/gatherings/{{.Gathering.ID}}/status">
+        <input type="hidden" name="status" value="started">
+        <button class="btn-ghost compact" type="submit"{{if eq .Gathering.Status "started"}} disabled{{end}}>已開始</button>
+      </form>
+      <form method="post" action="/gatherings/{{.Gathering.ID}}/status">
+        <input type="hidden" name="status" value="ended">
+        <button class="btn-ghost compact" type="submit"{{if eq .Gathering.Status "ended"}} disabled{{end}}>已結束</button>
+      </form>
+    </div>
+  </section>
+
+  <div class="stat-grid">
+    <section class="stat-card">
+      <span class="stat-label">簽到進度</span>
+      <span class="stat-value">{{.CheckedIn}}<span class="stat-unit"> / {{.GuestTotal}} 位</span></span>
+      <div class="progress" role="progressbar" aria-valuenow="{{.CheckinPercent}}" aria-valuemin="0" aria-valuemax="100">
+        <span style="width: {{.CheckinPercent}}%"></span>
+      </div>
+      <span class="stat-sub">已簽到 {{.CheckinPercent}}% · 未簽到 {{.NotCheckedIn}} 位</span>
+    </section>
+
+    <section class="stat-card">
+      <span class="stat-label">座位安排</span>
+      <span class="stat-value">{{.Seated}}<span class="stat-unit"> / {{.GuestTotal}} 位</span></span>
+      <span class="stat-sub">{{.TableCount}} 桌 · {{.TotalSeats}} 個座位 · 未入座 {{.Unseated}} 位</span>
+      {{if .OverfullTables}}<span class="stat-warn">{{.OverfullTables}} 桌超額</span>{{end}}
+    </section>
+
+    <section class="stat-card">
+      <span class="stat-label">禮金登記</span>
+      <span class="stat-value">{{commaInt .GiftTotal}}<span class="stat-unit"> 元</span></span>
+      <span class="stat-sub">{{.GiftCount}} 筆登記 · {{.CashGiftCount}} 筆禮金</span>
+    </section>
+
+    <section class="stat-card">
+      <span class="stat-label">抽獎名額</span>
+      <span class="stat-value">{{.PrizeQuantity}}<span class="stat-unit"> 個</span></span>
+      <span class="stat-sub">{{.PrizeCount}} 個獎項</span>
+    </section>
+  </div>
+
+  <section class="checkin-feed-block">
+    <h2 class="section-title">最新簽到</h2>
+    {{if .RecentCheckins}}
+    <ul class="checkin-feed">
+      {{range .RecentCheckins}}
+      <li>
+        <span class="feed-name">{{.Name}}</span>
+        <span class="feed-time">{{checkinTime .CheckinAt}}</span>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="sub">還沒有人簽到。</p>
+    {{end}}
+  </section>
+</div>
+{{end}}

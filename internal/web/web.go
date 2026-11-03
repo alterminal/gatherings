@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -90,9 +90,9 @@ type Nav struct {
 	GatheringID   uuid.UUID
 	GatheringName string
 
-	// Active names the sidebar link to highlight: one of "home", "edit",
-	// "tables", "guests", "seating", "gifts", "prizes"; "" highlights
-	// nothing.
+	// Active names the sidebar link to highlight: one of "home",
+	// "dashboard", "edit", "tables", "guests", "seating", "gifts",
+	// "prizes"; "" highlights nothing.
 	Active string
 }
 
@@ -399,6 +399,45 @@ type SeatingView struct {
 	// "已入座 X / Y 位賓客".
 	SeatedCount int
 	GuestTotal  int
+}
+
+// DashboardView is the data for one gathering's live dashboard: the
+// numbers the host watches at the venue.
+type DashboardView struct {
+	Nav
+
+	Gathering model.Gathering
+
+	// Guest totals and the check-in progress they imply.
+	GuestTotal     int64
+	CheckedIn      int64
+	NotCheckedIn   int64
+	CheckinPercent int64
+
+	// Seating: how many guests have a table, and how the tables are
+	// sized. OverfullTables counts tables seating more guests than seats.
+	Seated         int64
+	Unseated       int64
+	TableCount     int64
+	TotalSeats     int64
+	OverfullTables int64
+
+	// Gift ledger totals: all entries, how many carried cash, and the
+	// cash sum.
+	GiftCount     int64
+	CashGiftCount int64
+	GiftTotal     int64
+
+	// Prize tiers and the quota they add up to.
+	PrizeCount    int64
+	PrizeQuantity int64
+
+	// RecentCheckins are the most recently checked-in guests, newest
+	// first, for the dashboard's arrival feed.
+	RecentCheckins []model.Guest
+
+	// UpdatedAt is when the page was rendered, shown as data freshness.
+	UpdatedAt time.Time
 }
 
 // DatetimeLocalLayout is the value format of <input type="datetime-local">

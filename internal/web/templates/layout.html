@@ -250,6 +250,81 @@
   .card.wide { max-width: 560px; }
   .card.wider { max-width: 680px; }
   .card.widest { max-width: 860px; }
+  .card.dashboard { max-width: 960px; }
+
+  .status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 20px 0 4px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .status-current { display: flex; align-items: center; gap: 10px; }
+  .status-badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .status-badge.started { background: #ecfdf5; color: var(--ok-text); }
+  .status-badge.ended { background: var(--danger-bg); color: var(--danger-text); }
+  .status-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .status-actions form { margin: 0; }
+  .status-actions .btn-ghost[disabled] { opacity: 0.45; cursor: default; }
+  .status-actions .btn-ghost[disabled]:hover { background: transparent; }
+
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+    margin: 24px 0;
+  }
+  .stat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+  .stat-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+  .stat-value {
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .stat-unit { font-size: 14px; font-weight: 500; color: var(--muted); }
+  .stat-sub { font-size: 13px; color: var(--muted); }
+  .stat-warn { font-size: 13px; font-weight: 600; color: var(--danger-text); }
+  .progress {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .progress span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+  .section-title { font-size: 16px; margin: 0 0 8px; }
+  .checkin-feed { list-style: none; margin: 0; padding: 0; }
+  .checkin-feed li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    font-size: 14px;
+  }
+  .checkin-feed li + li { border-top: 1px solid var(--border); }
+  .feed-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .feed-time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
   .list-head {
     display: flex;
@@ -393,6 +468,7 @@
         {{if hasGathering .Nav.GatheringID}}
         <div class="side-group">
           <span class="side-title" title="{{.Nav.GatheringName}}">{{.Nav.GatheringName}}</span>
+          <a class="side-link{{if eq .Nav.Active "dashboard"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/dashboard">現場總覽</a>
           <a class="side-link{{if eq .Nav.Active "edit"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/edit">活動設定</a>
           <a class="side-link{{if eq .Nav.Active "tables"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/tables">桌次管理</a>
           <a class="side-link{{if eq .Nav.Active "guests"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/guests">賓客管理</a>

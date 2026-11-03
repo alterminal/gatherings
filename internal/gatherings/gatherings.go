@@ -48,6 +48,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/edit", h.editForm)
 	mux.HandleFunc("POST /gatherings/{id}", h.update)
 	mux.HandleFunc("POST /gatherings/{id}/delete", h.delete)
+	h.registerDashboardRoutes(mux)
 	h.registerTableRoutes(mux)
 	h.registerGuestRoutes(mux)
 	h.registerSeatingRoutes(mux)
