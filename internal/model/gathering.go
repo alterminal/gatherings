@@ -26,6 +26,12 @@ type Gathering struct {
 	// Description is an optional free-form note for the detail page.
 	Description *string `gorm:"size:1024" json:"description,omitempty"`
 
+	// Status is the gathering's lifecycle stage. It starts at
+	// GatheringNotStarted and is advanced to GatheringStarted while the
+	// event runs and GatheringEnded once it wraps up. The database defaults
+	// new rows to GatheringNotStarted.
+	Status GatheringStatus `gorm:"size:32;not null;default:not_started" json:"status"`
+
 	// StartsAt and EndsAt bracket when the gathering takes place. Both are
 	// optional so a gathering can be created before its schedule is settled.
 	StartsAt *time.Time `json:"starts_at,omitempty"`
@@ -33,4 +39,30 @@ type Gathering struct {
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// GatheringStatus is the lifecycle stage of a gathering.
+type GatheringStatus string
+
+const (
+	// GatheringNotStarted is the initial state before the event begins.
+	GatheringNotStarted GatheringStatus = "not_started"
+
+	// GatheringStarted marks the event as underway.
+	GatheringStarted GatheringStatus = "started"
+
+	// GatheringEnded marks the event as concluded.
+	GatheringEnded GatheringStatus = "ended"
+)
+
+// Label returns the status's display name in Chinese.
+func (s GatheringStatus) Label() string {
+	switch s {
+	case GatheringStarted:
+		return "已開始"
+	case GatheringEnded:
+		return "已結束"
+	default:
+		return "未開始"
+	}
 }

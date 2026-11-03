@@ -52,6 +52,9 @@ func TestCreateGathering(t *testing.T) {
 	if !got.EndsAt.Equal(endsAt) {
 		t.Errorf("EndsAt = %v, want %v", got.EndsAt, endsAt)
 	}
+	if got.Status != GatheringNotStarted {
+		t.Errorf("Status = %q, want %q", got.Status, GatheringNotStarted)
+	}
 
 	// A gathering with no schedule at all is also valid.
 	bare := Gathering{OwnerID: owner.ID, Name: "Untitled"}
