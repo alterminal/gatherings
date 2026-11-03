@@ -31,11 +31,21 @@ type Handler struct {
 	db       *gorm.DB
 	sessions *session.Store
 	render   *web.Renderer
+
+	// drawRefresh is how often an open draw screen re-reads the tiers
+	// being drawn; NewHandler sets the production interval and tests
+	// shorten it.
+	drawRefresh time.Duration
 }
 
 // NewHandler wires the gathering routes' dependencies.
 func NewHandler(db *gorm.DB, sessions *session.Store, render *web.Renderer) *Handler {
-	return &Handler{db: db, sessions: sessions, render: render}
+	return &Handler{
+		db:          db,
+		sessions:    sessions,
+		render:      render,
+		drawRefresh: defaultDrawRefresh,
+	}
 }
 
 // Register mounts the routes on mux. The list lives at both / and

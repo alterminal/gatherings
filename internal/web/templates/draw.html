@@ -3,19 +3,46 @@
 <div class="draw-screen">
   <header class="draw-head">
     <p class="draw-gathering">{{.Gathering.Name}}</p>
-    {{if .Prizes}}<h1 class="draw-heading">抽獎進行中</h1>{{end}}
   </header>
-  {{if .Prizes}}
-  <ul class="draw-prizes">
-    {{range .Prizes}}
-    <li class="draw-prize">
-      <span class="draw-prize-name">{{.Name}}</span>
-      <span class="draw-prize-quota">名額 {{.Quantity}} 名</span>
-    </li>
-    {{end}}
-  </ul>
-  {{else}}
-  <p class="draw-empty">目前沒有進行中的抽獎</p>
-  {{end}}
+  <div id="draw-status" data-events-url="{{.EventsURL}}">
+    {{template "draw-status" .}}
+  </div>
 </div>
+<script>
+  // The screen is projected and nobody operates it: follow the host's prize
+  // status switches over the SSE stream and swap in the server-rendered
+  // status block. The fragment arrives escaped from html/template, so it is
+  // safe to inject; on a dropped connection EventSource reconnects itself.
+  (function () {
+    var status = document.getElementById("draw-status");
+    if (!status || !window.EventSource) {
+      return;
+    }
+    var source = new EventSource(status.dataset.eventsUrl);
+    source.addEventListener("draw", function (event) {
+      var update;
+      try {
+        update = JSON.parse(event.data);
+      } catch (e) {
+        return;
+      }
+      if (typeof update.html === "string") {
+        status.innerHTML = update.html;
+      }
+    });
+  })();
+</script>
 {{end}}
+{{define "draw-status"}}{{if .Prizes}}
+<h1 class="draw-heading">抽獎進行中</h1>
+<ul class="draw-prizes">
+  {{range .Prizes}}
+  <li class="draw-prize">
+    <span class="draw-prize-name">{{.Name}}</span>
+    <span class="draw-prize-quota">名額 {{.Quantity}} 名</span>
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<p class="draw-empty">目前沒有進行中的抽獎</p>
+{{end}}{{end}}

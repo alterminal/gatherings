@@ -4,6 +4,9 @@ package gatherings
 // gatherings_test.go within the same package.
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,8 +14,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"gatherings/internal/model"
+	"gatherings/internal/session"
+	"gatherings/internal/web"
 )
 
 func TestDrawScreenRequiresSignIn(t *testing.T) {
@@ -59,7 +65,10 @@ func TestDrawScreenShowsOnlyDrawingPrizes(t *testing.T) {
 		t.Fatalf("draw screen status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"年終尾牙", "抽獎進行中", "三獎：保溫杯", "名額 10 名", "加碼獎：耳機", "名額 2 名"} {
+	for _, want := range []string{
+		"年終尾牙", "抽獎進行中", "三獎：保溫杯", "名額 10 名", "加碼獎：耳機", "名額 2 名",
+		`data-events-url="` + drawPath(g.ID) + `/events"`, "EventSource",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("draw screen missing %q", want)
 		}
@@ -128,5 +137,154 @@ func TestDrawScreenOwnershipEnforced(t *testing.T) {
 	srv.ServeHTTP(rec, get(drawPath(foreign.ID), ownerReq))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("foreign draw screen status = %d, want 404", rec.Code)
+	}
+}
+
+func TestDrawEventsRequiresSignIn(t *testing.T) {
+	srv := newServer(t, testDB(t))
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, drawPath(uuid.New())+"/events", nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Errorf("GET draw events anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestDrawEventsOwnershipEnforced(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	_, ownerReq := signIn(t, db, "owner@example.com")
+	other, _ := signIn(t, db, "other@example.com")
+	foreign := model.Gathering{OwnerID: other.ID, Name: "別人的活動"}
+	if err := db.Create(&foreign).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(drawPath(foreign.ID)+"/events", ownerReq))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("foreign draw events status = %d, want 404", rec.Code)
+	}
+}
+
+// newDrawStreamServer builds the handler stack with a short draw refresh so
+// stream tests do not wait for the production interval.
+func newDrawStreamServer(t *testing.T, db *gorm.DB, refresh time.Duration) *httptest.Server {
+	t.Helper()
+	render, err := web.NewRenderer()
+	if err != nil {
+		t.Fatalf("renderer: %v", err)
+	}
+	h := NewHandler(db, session.New("test-secret"), render)
+	h.drawRefresh = refresh
+	mux := http.NewServeMux()
+	h.Register(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// readDrawEvent reads the next draw event's HTML fragment, skipping the
+// retry/keep-alive blocks that carry no data.
+func readDrawEvent(t *testing.T, r *bufio.Reader) string {
+	t.Helper()
+	var data strings.Builder
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read draw event stream: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		switch {
+		case line == "":
+			if data.Len() == 0 {
+				continue
+			}
+			var update struct {
+				HTML string `json:"html"`
+			}
+			if err := json.Unmarshal([]byte(data.String()), &update); err != nil {
+				t.Fatalf("decode draw event %q: %v", data.String(), err)
+			}
+			return update.HTML
+		case strings.HasPrefix(line, "data: "):
+			data.WriteString(strings.TrimPrefix(line, "data: "))
+		}
+	}
+}
+
+func TestDrawEventsPushStatusChanges(t *testing.T) {
+	db := testDB(t)
+	srv := newDrawStreamServer(t, db, 20*time.Millisecond)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	drawing := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1, Status: model.PrizeDrawing}
+	pending := model.Prize{GatheringID: g.ID, Name: "頭獎：iPhone", Quantity: 1, Position: 2, Status: model.PrizePending}
+	for _, prize := range []*model.Prize{&drawing, &pending} {
+		if err := db.Create(prize).Error; err != nil {
+			t.Fatalf("create prize %q: %v", prize.Name, err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+drawPath(g.ID)+"/events", nil)
+	if err != nil {
+		t.Fatalf("build stream request: %v", err)
+	}
+	req.Header.Set("Cookie", ownerReq.Header.Get("Cookie"))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("open draw events: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("draw events status = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("draw events content type = %q, want text/event-stream", ct)
+	}
+	reader := bufio.NewReader(resp.Body)
+
+	initial := readDrawEvent(t, reader)
+	if !strings.Contains(initial, "三獎：保溫杯") || !strings.Contains(initial, "名額 10 名") {
+		t.Errorf("initial event missing the drawing tier: %q", initial)
+	}
+	if strings.Contains(initial, "頭獎：iPhone") {
+		t.Errorf("initial event leaked a pending tier: %q", initial)
+	}
+
+	// The host finishes this tier and puts the next one on stage. Both
+	// updates commit together so the stream never sees a half-switched
+	// state.
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&drawing).Update("status", model.PrizeDrawn).Error; err != nil {
+			return err
+		}
+		return tx.Model(&pending).Update("status", model.PrizeDrawing).Error
+	})
+	if err != nil {
+		t.Fatalf("switch drawing tier: %v", err)
+	}
+
+	updated := readDrawEvent(t, reader)
+	if !strings.Contains(updated, "頭獎：iPhone") || !strings.Contains(updated, "名額 1 名") {
+		t.Errorf("updated event missing the new drawing tier: %q", updated)
+	}
+	if strings.Contains(updated, "三獎：保溫杯") {
+		t.Errorf("updated event still shows the drawn tier: %q", updated)
+	}
+
+	if err := db.Model(&pending).Update("status", model.PrizeDrawn).Error; err != nil {
+		t.Fatalf("finish drawing tier: %v", err)
+	}
+	empty := readDrawEvent(t, reader)
+	if !strings.Contains(empty, "目前沒有進行中的抽獎") {
+		t.Errorf("empty event missing the empty message: %q", empty)
 	}
 }

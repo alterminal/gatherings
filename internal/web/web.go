@@ -411,6 +411,18 @@ type DrawView struct {
 
 	Gathering model.Gathering
 	Prizes    []model.Prize
+
+	// EventsURL is the Server-Sent Events stream that pushes the screen's
+	// live part when the host switches prize statuses.
+	EventsURL string
+}
+
+// DrawStatusView is the live part of the draw screen: the tiers being
+// drawn and their quotas. The draw page renders it inline for the initial
+// state and the SSE stream re-renders it as the "draw-status" fragment
+// after every change.
+type DrawStatusView struct {
+	Prizes []model.Prize
 }
 
 // PrizeForm carries the raw form values as strings so invalid input can
@@ -599,4 +611,19 @@ func (r *Renderer) Render(w http.ResponseWriter, status int, page string, data a
 		// The response has started; nothing to do but log-less fail.
 		_ = err
 	}
+}
+
+// Fragment renders one named block of a page template into a string, for
+// responses that update part of a page instead of replacing it — the draw
+// screen's SSE stream sends such a fragment with every change.
+func (r *Renderer) Fragment(page, name string, data any) (string, error) {
+	t, ok := r.templates[page]
+	if !ok {
+		return "", fmt.Errorf("unknown page %s", page)
+	}
+	var b strings.Builder
+	if err := t.ExecuteTemplate(&b, name, data); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
