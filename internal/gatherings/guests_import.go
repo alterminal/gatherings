@@ -183,45 +183,11 @@ func (h *Handler) guestsImportTemplate(w http.ResponseWriter, r *http.Request) {
 // checks the candidate count: too few and too many rows are file-level
 // problems, not any single row's fault.
 func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg string) {
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return nil, nil, "檔案大小超過上限，請縮小後重試。"
-		}
-		return nil, nil, "請選擇要上傳的 Excel 檔案。"
+	sheetRows, msg := readImportSheet(r)
+	if msg != "" {
+		return nil, nil, msg
 	}
-	defer file.Close()
-	if !strings.HasSuffix(strings.ToLower(header.Filename), ".xlsx") {
-		return nil, nil, "請上傳 .xlsx 格式的 Excel 檔案。"
-	}
-	data, err := io.ReadAll(file)
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return nil, nil, "檔案大小超過上限，請縮小後重試。"
-		}
-		return nil, nil, "無法讀取上傳的檔案，請重試。"
-	}
-	book, err := excelize.OpenReader(bytes.NewReader(data))
-	if err != nil {
-		// Anything from a renamed .csv to a corrupted zip fails here.
-		return nil, nil, "無法解析 Excel 檔案，請確認檔案內容未損毀。"
-	}
-	defer book.Close()
-
-	sheets := book.GetSheetList()
-	if len(sheets) == 0 {
-		return nil, nil, "Excel 檔案中沒有工作表。"
-	}
-	// RawCellValue returns stored values instead of display formatting,
-	// which keeps a numeric account like 0123 from coming back as
-	// whatever number format the cell happens to carry.
-	sheetRows, err := book.GetRows(sheets[0], excelize.Options{RawCellValue: true})
-	if err != nil {
-		return nil, nil, "無法解析 Excel 檔案，請確認檔案內容未損毀。"
-	}
-	if len(sheetRows) == 0 || !importHeaderMatches(sheetRows[0]) {
+	if len(sheetRows) == 0 || !importHeaderMatches(sheetRows[0], importHeaders) {
 		return nil, nil, "第一列欄位須為「姓名、帳號、密碼」，建議先下載範本填寫。"
 	}
 
@@ -337,10 +303,57 @@ func generateImportCode(taken map[string]int) (string, error) {
 	return "", errors.New("import code generation exhausted")
 }
 
+// readImportSheet reads the uploaded workbook and returns the rows of
+// its first sheet, header included. It carries the checks every Excel
+// import shares: a file must be present, named .xlsx, parseable, and
+// have at least one sheet. msg holds the user-facing problem, empty
+// when the sheet was read.
+func readImportSheet(r *http.Request) ([][]string, string) {
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, "檔案大小超過上限，請縮小後重試。"
+		}
+		return nil, "請選擇要上傳的 Excel 檔案。"
+	}
+	defer file.Close()
+	if !strings.HasSuffix(strings.ToLower(header.Filename), ".xlsx") {
+		return nil, "請上傳 .xlsx 格式的 Excel 檔案。"
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, "檔案大小超過上限，請縮小後重試。"
+		}
+		return nil, "無法讀取上傳的檔案，請重試。"
+	}
+	book, err := excelize.OpenReader(bytes.NewReader(data))
+	if err != nil {
+		// Anything from a renamed .csv to a corrupted zip fails here.
+		return nil, "無法解析 Excel 檔案，請確認檔案內容未損毀。"
+	}
+	defer book.Close()
+
+	sheets := book.GetSheetList()
+	if len(sheets) == 0 {
+		return nil, "Excel 檔案中沒有工作表。"
+	}
+	// RawCellValue returns stored values instead of display formatting,
+	// which keeps a numeric account like 0123 from coming back as
+	// whatever number format the cell happens to carry.
+	sheetRows, err := book.GetRows(sheets[0], excelize.Options{RawCellValue: true})
+	if err != nil {
+		return nil, "無法解析 Excel 檔案，請確認檔案內容未損毀。"
+	}
+	return sheetRows, ""
+}
+
 // importHeaderMatches reports whether the workbook's first row is the
-// template's header.
-func importHeaderMatches(cells []string) bool {
-	for i, want := range importHeaders {
+// given import template's header.
+func importHeaderMatches(cells []string, headers []string) bool {
+	for i, want := range headers {
 		if importCell(cells, i) != want {
 			return false
 		}

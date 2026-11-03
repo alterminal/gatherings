@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -434,6 +434,25 @@ type PrizeFormView struct {
 
 	// Error is an optional validation message shown above the fields.
 	Error string
+}
+
+// PrizeImportView is the data for the prize import page.
+type PrizeImportView struct {
+	Nav
+
+	// GatheringID scopes the form; the cancel link returns to the
+	// gathering's prize list.
+	GatheringID uuid.UUID
+
+	// Action is where the form posts: /gatherings/{gid}/prizes/import.
+	Action string
+	// TemplateAction downloads the .xlsx template the upload must follow.
+	TemplateAction string
+
+	// Error is an optional whole-file message shown above the fields.
+	Error string
+	// RowErrors are per-row validation messages, e.g. "第 5 列：…".
+	RowErrors []string
 }
 
 // SeatedTable is one table on the seating page together with the guests
