@@ -4,7 +4,7 @@
   <div class="list-head">
     <div>
       <h1>賓客管理</h1>
-      <p class="sub">{{.Gathering.Name}}{{if .Guests}} · 共 {{len .Guests}} 位賓客{{end}}</p>
+      <p class="sub">{{.Gathering.Name}}{{if .Guests}} · 共 {{len .Guests}} 位賓客 · 已簽到 {{.CheckedInCount}}{{end}}</p>
     </div>
     <div class="row-actions">
       <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/guests/import">匯入賓客</a>
@@ -18,8 +18,17 @@
       <div class="list-row">
         <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/edit">
           <span class="gathering-name">{{.Name}}</span>
-          <span class="gathering-meta">帳號 <span class="code">{{.Account}}</span> · 密碼 <span class="code">{{.Password}}</span></span>
+          <span class="gathering-meta">帳號 <span class="code">{{.Account}}</span> · 密碼 <span class="code">{{.Password}}</span>{{with checkinTime .CheckinAt}} · <span class="checkin">已簽到 {{.}}</span>{{else}} · 未簽到{{end}}</span>
         </a>
+        {{if .CheckinAt}}
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/uncheckin">
+          <button class="btn-ghost compact" type="submit">取消簽到</button>
+        </form>
+        {{else}}
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/checkin">
+          <button class="btn inline compact" type="submit">簽到</button>
+        </form>
+        {{end}}
         <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/delete">
           <button class="btn-danger compact" type="submit"
                   onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
@@ -35,13 +44,5 @@
     <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">新增第一位賓客</a>
   </div>
   {{end}}
-  <div class="form-actions">
-    <a class="btn-ghost" href="/gatherings">← 回我的活動</a>
-    <span class="spacer"></span>
-    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/tables">桌次管理</a>
-    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/seating">座位安排</a>
-    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/gifts">禮物登記</a>
-    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/prizes">獎品管理</a>
-  </div>
 </div>
 {{end}}

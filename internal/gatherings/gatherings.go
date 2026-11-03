@@ -81,6 +81,27 @@ func (h *Handler) nav(acc *model.Account) web.Nav {
 	return web.Nav{SignedIn: true, Label: acc.Label()}
 }
 
+// navHome builds the sidebar state for pages outside any gathering, with
+// the 我的活動 link highlighted.
+func (h *Handler) navHome(acc *model.Account) web.Nav {
+	n := h.nav(acc)
+	n.Active = "home"
+	return n
+}
+
+// navGathering builds the sidebar state for a page scoped to one
+// gathering, adding the gathering's section links to the sidebar; active
+// names the section link to highlight.
+func (h *Handler) navGathering(acc *model.Account, g *model.Gathering, active string) web.Nav {
+	n := h.nav(acc)
+	if g != nil {
+		n.GatheringID = g.ID
+		n.GatheringName = g.Name
+	}
+	n.Active = active
+	return n
+}
+
 // list renders the account's gatherings, newest first.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
@@ -97,7 +118,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render.Render(w, http.StatusOK, "gatherings", web.GatheringsView{
-		Nav:        h.nav(acc),
+		Nav:        h.navHome(acc),
 		Gatherings: gs,
 	})
 }
@@ -109,7 +130,7 @@ func (h *Handler) newForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := createView(web.GatheringForm{})
-	view.Nav = h.nav(acc)
+	view.Nav = h.navHome(acc)
 	h.render.Render(w, http.StatusOK, "gathering_form", view)
 }
 
@@ -121,7 +142,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseForm(r)
 	if msg != "" {
-		h.renderFormError(w, acc, createView(f.GatheringForm), msg)
+		h.renderFormError(w, acc, nil, createView(f.GatheringForm), msg)
 		return
 	}
 	g := model.Gathering{
@@ -149,7 +170,7 @@ func (h *Handler) editForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := editView(formFromGathering(g), g.ID)
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "edit")
 	h.render.Render(w, http.StatusOK, "gathering_form", view)
 }
 
@@ -165,7 +186,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseForm(r)
 	if msg != "" {
-		h.renderFormError(w, acc, editView(f.GatheringForm, g.ID), msg)
+		h.renderFormError(w, acc, g, editView(f.GatheringForm, g.ID), msg)
 		return
 	}
 	g.Name = f.Name
@@ -313,9 +334,14 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 	}
 }
 
-// renderFormError re-renders the form with a validation message.
-func (h *Handler) renderFormError(w http.ResponseWriter, acc *model.Account, view web.GatheringFormView, msg string) {
-	view.Nav = h.nav(acc)
+// renderFormError re-renders the form with a validation message. g is the
+// gathering being edited, nil when a create submission failed validation.
+func (h *Handler) renderFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.GatheringFormView, msg string) {
+	if g != nil {
+		view.Nav = h.navGathering(acc, g, "edit")
+	} else {
+		view.Nav = h.navHome(acc)
+	}
 	view.Error = msg
 	h.render.Render(w, http.StatusUnprocessableEntity, "gathering_form", view)
 }

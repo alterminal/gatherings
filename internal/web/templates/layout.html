@@ -16,6 +16,7 @@
     --danger-bg: #fef2f2;
     --danger-border: #fecaca;
     --danger-text: #991b1b;
+    --ok-text: #15803d;
   }
   * { box-sizing: border-box; }
   body {
@@ -73,6 +74,123 @@
     cursor: pointer;
   }
   .btn-ghost:hover { background: var(--bg); }
+
+  /* Signed-in pages replace the top bar with a sidebar; the checkbox
+     behind the burger label holds the drawer's open state so no script
+     is needed (see the ≤720px block below). */
+  .nav-toggle { display: none; }
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    background: var(--card);
+  }
+  .side-top { padding: 4px 8px 16px; }
+  .side-nav {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .side-link {
+    display: block;
+    padding: 9px 12px;
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .side-link:hover { background: var(--bg); }
+  .side-link.active { background: #eef2ff; color: var(--accent); font-weight: 600; }
+  .side-group { margin-top: 16px; display: flex; flex-direction: column; gap: 2px; }
+  .side-title {
+    display: block;
+    padding: 0 12px 6px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .side-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .side-foot .nav-user { max-width: 130px; font-size: 13px; }
+  .burger {
+    display: none;
+    padding: 4px 10px;
+    font-size: 20px;
+    line-height: 1;
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+  }
+  .mobile-bar {
+    display: none;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-scrim {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    background: rgba(0, 0, 0, 0.4);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+    cursor: pointer;
+  }
+  @media (min-width: 721px) {
+    body.with-sidebar { flex-direction: row; }
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      width: 240px;
+      flex-shrink: 0;
+      padding: 20px 16px;
+      border-right: 1px solid var(--border);
+    }
+  }
+  @media (max-width: 720px) {
+    .mobile-bar { display: flex; }
+    .burger { display: block; }
+    .sidebar {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 30;
+      width: min(280px, 84vw);
+      height: auto;
+      padding: 20px 16px;
+      border-right: 1px solid var(--border);
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.12);
+      transform: translateX(-100%);
+      transition: transform 0.25s ease;
+    }
+    .nav-toggle:checked ~ .sidebar { transform: translateX(0); }
+    .nav-toggle:checked ~ .nav-scrim { display: block; opacity: 1; pointer-events: auto; }
+  }
   .page {
     flex: 1;
     width: 100%;
@@ -169,6 +287,7 @@
     font-size: 13px;
     letter-spacing: 0.08em;
   }
+  .checkin { color: var(--ok-text); font-weight: 500; }
   .btn-ghost.compact { padding: 6px 12px; font-size: 13px; white-space: nowrap; }
   .btn-danger.compact { padding: 6px 12px; font-size: 13px; white-space: nowrap; }
   .empty { text-align: center; padding: 24px 0 8px; }
@@ -257,22 +376,49 @@
  }
 </style>
 </head>
-<body>
-  <header class="nav">
-    <div class="nav-inner">
+<body{{if .Nav.SignedIn}} class="with-sidebar"{{end}}>
+  {{if .Nav.SignedIn}}
+    <input class="nav-toggle" id="nav-toggle" type="checkbox" aria-hidden="true">
+    <div class="mobile-bar">
+      <label class="burger" for="nav-toggle" aria-label="開啟導覽選單">☰</label>
       <a class="brand" href="/">Gatherings</a>
-      <div class="nav-side">
-        {{if .Nav.SignedIn}}
-          <span class="nav-user">{{.Nav.Label}}</span>
-          <form method="post" action="/logout">
-            <button class="btn-ghost" type="submit">登出</button>
-          </form>
-        {{else}}
-          <a class="btn-ghost" href="/login">登入</a>
-        {{end}}
-      </div>
     </div>
-  </header>
+    <label class="nav-scrim" for="nav-toggle" aria-hidden="true"></label>
+    <aside class="sidebar">
+      <div class="side-top">
+        <a class="brand" href="/">Gatherings</a>
+      </div>
+      <nav class="side-nav">
+        <a class="side-link{{if eq .Nav.Active "home"}} active{{end}}" href="/gatherings">我的活動</a>
+        {{if hasGathering .Nav.GatheringID}}
+        <div class="side-group">
+          <span class="side-title" title="{{.Nav.GatheringName}}">{{.Nav.GatheringName}}</span>
+          <a class="side-link{{if eq .Nav.Active "edit"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/edit">活動設定</a>
+          <a class="side-link{{if eq .Nav.Active "tables"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/tables">桌次管理</a>
+          <a class="side-link{{if eq .Nav.Active "guests"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/guests">賓客管理</a>
+          <a class="side-link{{if eq .Nav.Active "seating"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/seating">座位安排</a>
+          <a class="side-link{{if eq .Nav.Active "gifts"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/gifts">禮物登記</a>
+          <a class="side-link{{if eq .Nav.Active "prizes"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/prizes">獎品管理</a>
+        </div>
+        {{end}}
+      </nav>
+      <div class="side-foot">
+        <span class="nav-user" title="{{.Nav.Label}}">{{.Nav.Label}}</span>
+        <form method="post" action="/logout">
+          <button class="btn-ghost compact" type="submit">登出</button>
+        </form>
+      </div>
+    </aside>
+  {{else}}
+    <header class="nav">
+      <div class="nav-inner">
+        <a class="brand" href="/">Gatherings</a>
+        <div class="nav-side">
+          <a class="btn-ghost" href="/login">登入</a>
+        </div>
+      </div>
+    </header>
+  {{end}}
   <main class="page">
     {{block "content" .}}{{end}}
   </main>

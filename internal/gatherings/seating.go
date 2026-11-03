@@ -67,7 +67,7 @@ func (h *Handler) seating(w http.ResponseWriter, r *http.Request) {
 		byTable[*guest.TableID] = append(byTable[*guest.TableID], guest)
 	}
 	view := web.SeatingView{
-		Nav:        h.nav(acc),
+		Nav:        h.navGathering(acc, g, "seating"),
 		Gathering:  *g,
 		Unseated:   unseated,
 		GuestTotal: len(guests),

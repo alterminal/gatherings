@@ -38,9 +38,20 @@ var funcs = template.FuncMap{
 		}
 		return p.String()
 	},
+	// hasGathering reports whether the sidebar's gathering context is
+	// set. Templates must branch through it: a uuid.UUID is a [16]byte
+	// array, which {{if}} always counts as true, nil UUID included.
+	"hasGathering": func(id uuid.UUID) bool {
+		return id != uuid.Nil
+	},
 	// commaInt renders i with thousands separators, e.g. 12000 → "12,000",
 	// for ledger amounts.
 	"commaInt": commaInt,
+	// checkinTime renders a guest's check-in time for the list: just the
+	// clock time when it falls on today's local date (the usual door
+	// case), the date and clock time otherwise; a nil pointer (guest not
+	// checked in) renders as "", letting templates branch with {{with}}.
+	"checkinTime": checkinTime,
 	// amountText renders a gift's cash amount, "" when the gift carried
 	// no cash; the empty string lets templates branch with {{with}} or
 	// {{if}} on it.
@@ -67,10 +78,22 @@ func NewRenderer() (*Renderer, error) {
 	return r, nil
 }
 
-// Nav is the navigation bar state shown by layout.html on every page.
+// Nav is the navigation state shown by layout.html on every page:
+// a top bar when signed out, a sidebar when signed in.
 type Nav struct {
 	SignedIn bool   // true when the request carries a valid session
 	Label    string // display name (or email) of the signed-in account
+
+	// GatheringID and GatheringName scope the sidebar's section links to
+	// one gathering; both stay zero on pages outside a gathering, hiding
+	// the group.
+	GatheringID   uuid.UUID
+	GatheringName string
+
+	// Active names the sidebar link to highlight: one of "home", "edit",
+	// "tables", "guests", "seating", "gifts", "prizes"; "" highlights
+	// nothing.
+	Active string
 }
 
 // LoginView is the data for the login page.
@@ -194,6 +217,10 @@ type GuestsView struct {
 
 	Gathering model.Gathering
 	Guests    []model.Guest
+
+	// CheckedInCount sums the guests with a check-in time for the header
+	// summary "已簽到 X".
+	CheckedInCount int
 }
 
 // GuestForm carries the raw form values as strings so invalid input can
@@ -391,6 +418,23 @@ func commaInt(i int64) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// checkinTime renders t for the guest list, relative to the moment of
+// rendering; checkinTimeAt is the same against a fixed now, for tests.
+func checkinTime(t *time.Time) string {
+	return checkinTimeAt(t, time.Now())
+}
+
+func checkinTimeAt(t *time.Time, now time.Time) string {
+	if t == nil {
+		return ""
+	}
+	local := t.Local()
+	if y, m, d := local.Date(); y == now.Year() && m == now.Month() && d == now.Day() {
+		return local.Format("15:04")
+	}
+	return local.Format("2006-01-02 15:04")
 }
 
 // FormatDatetimeLocal renders t for a datetime-local input; a nil or

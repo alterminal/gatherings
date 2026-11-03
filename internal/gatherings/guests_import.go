@@ -73,7 +73,7 @@ func (h *Handler) importGuestsForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := guestImportView(g.ID)
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "guests")
 	h.render.Render(w, http.StatusOK, "guest_import", view)
 }
 
@@ -110,7 +110,7 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 		rowErrs = append(rowErrs, credErrs...)
 	}
 	if msg != "" || len(rowErrs) > 0 {
-		h.renderGuestImportError(w, acc, guestImportView(g.ID), msg, rowErrs)
+		h.renderGuestImportError(w, acc, g, guestImportView(g.ID), msg, rowErrs)
 		return
 	}
 
@@ -125,7 +125,7 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	if err := h.db.WithContext(r.Context()).Create(&guests).Error; err != nil {
 		switch uniqueConstraint(err) {
 		case accountUniqueIndex, passwordUniqueIndex:
-			h.renderGuestImportError(w, acc, guestImportView(g.ID),
+			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
 				"上傳時帳號或密碼與其他賓客重複（可能有其他人同時編輯），請重新上傳。", nil)
 		default:
 			h.serverError(w, r, acc)
@@ -370,8 +370,8 @@ func guestImportView(gatheringID uuid.UUID) web.GuestImportView {
 // renderGuestImportError re-renders the import form with a whole-file
 // message and the leading per-row messages; a long list is capped with a
 // count so a systematically broken file stays readable.
-func (h *Handler) renderGuestImportError(w http.ResponseWriter, acc *model.Account, view web.GuestImportView, msg string, rowErrs []string) {
-	view.Nav = h.nav(acc)
+func (h *Handler) renderGuestImportError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.GuestImportView, msg string, rowErrs []string) {
+	view.Nav = h.navGathering(acc, g, "guests")
 	view.Error = msg
 	view.RowErrors = rowErrs
 	if len(view.RowErrors) > maxImportRowErrors {

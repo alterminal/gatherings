@@ -45,14 +45,20 @@ func TestRenderNav(t *testing.T) {
 			page: "gatherings",
 			data: GatheringsView{
 				Nav:        Nav{SignedIn: true, Label: "王小明"},
-				Gatherings: []model.Gathering{{Name: "年終尾牙"}},
+				Gatherings: []model.Gathering{{ID: gid, Name: "年終尾牙"}},
 			},
-			want: []string{`<header class="nav">`, "王小明", `action="/logout"`, "登出", "年終尾牙", `href="/gatherings/new"`},
+			want: []string{`<aside class="sidebar">`, "王小明", `action="/logout"`, "登出", "年終尾牙", `href="/gatherings/new"`},
+			// A nil GatheringID must hide the sidebar's section group
+			// entirely — {{if .Nav.GatheringID}} on the [16]byte array
+			// would always be true, leaking nil-UUID links. Match the
+			// class attribute, not "side-group" alone: the stylesheet
+			// defines .side-group on every page.
+			notWant: []string{`class="side-group"`, "00000000-0000-0000-0000-000000000000"},
 		},
 		{
 			page: "gatherings",
 			data: GatheringsView{Nav: Nav{SignedIn: true, Label: "王小明"}},
-			want: []string{`<header class="nav">`, "還沒有任何活動", `href="/gatherings/new"`},
+			want: []string{`<aside class="sidebar">`, "還沒有任何活動", `href="/gatherings/new"`},
 		},
 		{
 			page: "gathering_form",
@@ -63,7 +69,7 @@ func TestRenderNav(t *testing.T) {
 				Title:       "建立活動",
 				SubmitLabel: "建立活動",
 			},
-			want: []string{`<header class="nav">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`},
+			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`},
 			// Delete is only rendered when editing.
 			notWant: []string{"刪除活動"},
 		},
@@ -82,17 +88,17 @@ func TestRenderNav(t *testing.T) {
 		{
 			page: "tables",
 			data: TablesView{
-				Nav:        Nav{SignedIn: true, Label: "王小明"},
+				Nav:        Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙", Active: "tables"},
 				Gathering:  model.Gathering{ID: gid, Name: "年終尾牙"},
 				Tables:     []model.Table{{ID: tid, Name: "主桌", Seats: 12, Position: 1}},
 				TotalSeats: 12,
 			},
-			want: []string{`<header class="nav">`, "年終尾牙", "主桌", "12 座", "總座位數 12 座", `/gatherings/` + gid.String() + `/tables/new`, `/gatherings/` + gid.String() + `/tables/` + tid.String() + `/delete`, ">刪除</button>"},
+			want: []string{`<aside class="sidebar">`, "年終尾牙", "主桌", "12 座", "總座位數 12 座", `class="side-link active"`, `href="/gatherings/` + gid.String() + `/tables"`, `/gatherings/` + gid.String() + `/tables/new`, `/gatherings/` + gid.String() + `/tables/` + tid.String() + `/delete`, ">刪除</button>"},
 		},
 		{
 			page: "tables",
 			data: TablesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
-			want: []string{`<header class="nav">`, "還沒有任何桌次", `/gatherings/` + gid.String() + `/tables/new`},
+			want: []string{`<aside class="sidebar">`, "還沒有任何桌次", `/gatherings/` + gid.String() + `/tables/new`},
 		},
 		{
 			page: "table_form",
@@ -104,7 +110,7 @@ func TestRenderNav(t *testing.T) {
 				Title:       "新增桌次",
 				SubmitLabel: "新增桌次",
 			},
-			want: []string{`<header class="nav">`, "新增桌次", `action="/gatherings/` + gid.String() + `/tables"`, `value="主桌"`, `value="12"`, `type="number"`},
+			want: []string{`<aside class="sidebar">`, "新增桌次", `action="/gatherings/` + gid.String() + `/tables"`, `value="主桌"`, `value="12"`, `type="number"`},
 			// Delete is only rendered when editing.
 			notWant: []string{"刪除桌次"},
 		},
@@ -135,12 +141,12 @@ func TestRenderNav(t *testing.T) {
 				Gifts:       []model.Gift{{ID: tid, Name: "王小明", Amount: int64ptr(6000)}, {ID: uuid.New(), Name: "陳大同", Description: strptr("花瓶一對")}},
 				TotalAmount: 6000,
 			},
-			want: []string{`<header class="nav">`, "年終尾牙", "共 2 筆", "禮金合計 6,000 元", "禮金 6,000 元", "花瓶一對", `/gatherings/` + gid.String() + `/gifts/new`, `/gatherings/` + gid.String() + `/gifts/` + tid.String() + `/delete`, ">刪除</button>"},
+			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 筆", "禮金合計 6,000 元", "禮金 6,000 元", "花瓶一對", `/gatherings/` + gid.String() + `/gifts/new`, `/gatherings/` + gid.String() + `/gifts/` + tid.String() + `/delete`, ">刪除</button>"},
 		},
 		{
 			page: "gifts",
 			data: GiftsView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
-			want: []string{`<header class="nav">`, "還沒有任何禮物", `/gatherings/` + gid.String() + `/gifts/new`},
+			want: []string{`<aside class="sidebar">`, "還沒有任何禮物", `/gatherings/` + gid.String() + `/gifts/new`},
 		},
 		{
 			page: "gift_form",
@@ -153,7 +159,7 @@ func TestRenderNav(t *testing.T) {
 				Title:       "新增禮物",
 				SubmitLabel: "新增禮物",
 			},
-			want: []string{`<header class="nav">`, "新增禮物", `action="/gatherings/` + gid.String() + `/gifts"`, `value="王小明"`, `value="6000"`, `value="` + tid.String() + `" selected`, "不連結賓客", `type="number"`},
+			want: []string{`<aside class="sidebar">`, "新增禮物", `action="/gatherings/` + gid.String() + `/gifts"`, `value="王小明"`, `value="6000"`, `value="` + tid.String() + `" selected`, "不連結賓客", `type="number"`},
 			// Delete is only rendered when editing.
 			notWant: []string{"刪除禮物"},
 		},
@@ -178,12 +184,12 @@ func TestRenderNav(t *testing.T) {
 				Prizes:        []model.Prize{{ID: tid, Name: "頭獎：iPhone 17", Quantity: 1, Position: 2}, {ID: uuid.New(), Name: "三獎：保溫杯", Quantity: 10, Position: 1}},
 				TotalQuantity: 11,
 			},
-			want: []string{`<header class="nav">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, `/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/delete`, ">刪除</button>"},
+			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, `/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/delete`, ">刪除</button>"},
 		},
 		{
 			page: "prizes",
 			data: PrizesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
-			want: []string{`<header class="nav">`, "還沒有任何獎品", `/gatherings/` + gid.String() + `/prizes/new`},
+			want: []string{`<aside class="sidebar">`, "還沒有任何獎品", `/gatherings/` + gid.String() + `/prizes/new`},
 		},
 		{
 			page: "prize_form",
@@ -195,7 +201,7 @@ func TestRenderNav(t *testing.T) {
 				Title:       "新增獎品",
 				SubmitLabel: "新增獎品",
 			},
-			want: []string{`<header class="nav">`, "新增獎品", `action="/gatherings/` + gid.String() + `/prizes"`, `value="頭獎：iPhone 17"`, `value="1"`, `type="number"`},
+			want: []string{`<aside class="sidebar">`, "新增獎品", `action="/gatherings/` + gid.String() + `/prizes"`, `value="頭獎：iPhone 17"`, `value="1"`, `type="number"`},
 			// Delete is only rendered when editing.
 			notWant: []string{"刪除獎品"},
 		},
@@ -258,45 +264,47 @@ func TestCommaInt(t *testing.T) {
 	}
 }
 
-// TestFeaturePagesCrossLink renders every feature page and checks its
-// footer links to the other features, so each page can reach the whole
-// feature set without returning to the gathering list.
-func TestFeaturePagesCrossLink(t *testing.T) {
+// TestFeaturePagesSidebarLinks renders every feature page with the
+// gathering's sidebar context and checks the sidebar links to every
+// section, so each page can reach the whole feature set without
+// returning to the gathering list, with its own section highlighted.
+func TestFeaturePagesSidebarLinks(t *testing.T) {
 	r, err := NewRenderer()
 	if err != nil {
 		t.Fatalf("NewRenderer: %v", err)
 	}
 
-	nav := Nav{SignedIn: true, Label: "王小明"}
-	pages := []struct {
-		page string
-		data any
-	}{
-		{"tables", TablesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
-		{"guests", GuestsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
-		{"seating", SeatingView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
-		{"gifts", GiftsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
-		{"prizes", PrizesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
-	}
-	siblings := map[string][]string{
-		"tables":  {"guests", "seating", "gifts", "prizes"},
-		"guests":  {"tables", "seating", "gifts", "prizes"},
-		"seating": {"tables", "guests", "gifts", "prizes"},
-		"gifts":   {"tables", "guests", "seating", "prizes"},
-		"prizes":  {"tables", "guests", "seating", "gifts"},
-	}
-	for _, p := range pages {
+	nav := Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙"}
+	for _, page := range []string{"tables", "guests", "seating", "gifts", "prizes"} {
+		nav.Active = page
+		var data any
+		switch page {
+		case "tables":
+			data = TablesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
+		case "guests":
+			data = GuestsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
+		case "seating":
+			data = SeatingView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
+		case "gifts":
+			data = GiftsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
+		case "prizes":
+			data = PrizesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
+		}
 		rec := httptest.NewRecorder()
-		r.Render(rec, http.StatusOK, p.page, p.data)
+		r.Render(rec, http.StatusOK, page, data)
 		if rec.Code != http.StatusOK {
-			t.Errorf("%s: status = %d, want %d", p.page, rec.Code, http.StatusOK)
+			t.Errorf("%s: status = %d, want %d", page, rec.Code, http.StatusOK)
 		}
 		body := rec.Body.String()
-		for _, sib := range siblings[p.page] {
-			want := `href="/gatherings/` + gid.String() + `/` + sib + `"`
+		for _, sec := range []string{"edit", "tables", "guests", "seating", "gifts", "prizes"} {
+			want := `href="/gatherings/` + gid.String() + `/` + sec + `"`
 			if !strings.Contains(body, want) {
-				t.Errorf("%s page missing %q link", p.page, want)
+				t.Errorf("%s page sidebar missing %q link", page, want)
 			}
+		}
+		active := `class="side-link active" href="/gatherings/` + gid.String() + `/` + page + `"`
+		if !strings.Contains(body, active) {
+			t.Errorf("%s page sidebar does not highlight its own section link %q", page, active)
 		}
 	}
 }
@@ -312,5 +320,35 @@ func TestFormatDatetimeLocal(t *testing.T) {
 	}
 	if got := FormatDatetimeLocal(&ts); got != in {
 		t.Errorf("FormatDatetimeLocal round-trip = %q, want %q", got, in)
+	}
+}
+
+func TestCheckinTime(t *testing.T) {
+	now, err := time.ParseInLocation("2006-01-02 15:04", "2026-11-03 19:05", time.Local)
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	at := func(s string) *time.Time {
+		t.Helper()
+		ts, err := time.ParseInLocation("2006-01-02 15:04", s, time.Local)
+		if err != nil {
+			t.Fatalf("parse %q: %v", s, err)
+		}
+		return &ts
+	}
+	cases := []struct {
+		name string
+		ts   *time.Time
+		want string
+	}{
+		{"nil keeps the guest unchecked", nil, ""},
+		{"same day renders clock time only", at("2026-11-03 09:00"), "09:00"},
+		{"earlier date renders date and clock time", at("2026-11-02 23:58"), "2026-11-02 23:58"},
+		{"later date renders date and clock time", at("2026-11-04 00:12"), "2026-11-04 00:12"},
+	}
+	for _, tc := range cases {
+		if got := checkinTimeAt(tc.ts, now); got != tc.want {
+			t.Errorf("%s: checkinTimeAt = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

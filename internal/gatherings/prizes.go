@@ -62,7 +62,7 @@ func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
 		total += prize.Quantity
 	}
 	h.render.Render(w, http.StatusOK, "prizes", web.PrizesView{
-		Nav:           h.nav(acc),
+		Nav:           h.navGathering(acc, g, "prizes"),
 		Gathering:     *g,
 		Prizes:        prizes,
 		TotalQuantity: total,
@@ -80,7 +80,7 @@ func (h *Handler) newPrizeForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := createPrizeView(g.ID, web.PrizeForm{})
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "prizes")
 	h.render.Render(w, http.StatusOK, "prize_form", view)
 }
 
@@ -98,7 +98,7 @@ func (h *Handler) createPrize(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parsePrizeForm(r)
 	if msg != "" {
-		h.renderPrizeFormError(w, acc, createPrizeView(g.ID, f.PrizeForm), msg)
+		h.renderPrizeFormError(w, acc, g, createPrizeView(g.ID, f.PrizeForm), msg)
 		return
 	}
 	position := f.position
@@ -143,7 +143,7 @@ func (h *Handler) editPrizeForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := editPrizeView(g.ID, prize.ID, formFromPrize(prize))
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "prizes")
 	h.render.Render(w, http.StatusOK, "prize_form", view)
 }
 
@@ -164,7 +164,7 @@ func (h *Handler) updatePrize(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parsePrizeForm(r)
 	if msg != "" {
-		h.renderPrizeFormError(w, acc, editPrizeView(g.ID, prize.ID, f.PrizeForm), msg)
+		h.renderPrizeFormError(w, acc, g, editPrizeView(g.ID, prize.ID, f.PrizeForm), msg)
 		return
 	}
 	prize.Name = f.Name
@@ -309,8 +309,8 @@ func formFromPrize(prize *model.Prize) web.PrizeForm {
 }
 
 // renderPrizeFormError re-renders the form with a validation message.
-func (h *Handler) renderPrizeFormError(w http.ResponseWriter, acc *model.Account, view web.PrizeFormView, msg string) {
-	view.Nav = h.nav(acc)
+func (h *Handler) renderPrizeFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.PrizeFormView, msg string) {
+	view.Nav = h.navGathering(acc, g, "prizes")
 	view.Error = msg
 	h.render.Render(w, http.StatusUnprocessableEntity, "prize_form", view)
 }

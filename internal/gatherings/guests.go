@@ -2,13 +2,15 @@ package gatherings
 
 // This file serves the guest (賓客) management pages nested under one of
 // the account's gatherings: listing, creating, editing and deleting the
-// gathering's guests and their check-in passwords.
+// gathering's guests and their check-in passwords, and marking guests
+// checked in.
 
 import (
 	"crypto/rand"
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -56,6 +58,8 @@ func (h *Handler) registerGuestRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/guests/{guestID}/edit", h.editGuestForm)
 	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}", h.updateGuest)
 	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}/delete", h.deleteGuest)
+	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}/checkin", h.checkinGuest)
+	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}/uncheckin", h.uncheckinGuest)
 }
 
 // listGuests renders the gathering's guests in entry order, accounts and
@@ -79,10 +83,17 @@ func (h *Handler) listGuests(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
+	checkedIn := 0
+	for _, guest := range guests {
+		if guest.CheckinAt != nil {
+			checkedIn++
+		}
+	}
 	h.render.Render(w, http.StatusOK, "guests", web.GuestsView{
-		Nav:       h.nav(acc),
-		Gathering: *g,
-		Guests:    guests,
+		Nav:            h.navGathering(acc, g, "guests"),
+		Gathering:      *g,
+		Guests:         guests,
+		CheckedInCount: checkedIn,
 	})
 }
 
@@ -97,7 +108,7 @@ func (h *Handler) newGuestForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := createGuestView(g.ID, web.GuestForm{})
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "guests")
 	h.render.Render(w, http.StatusOK, "guest_form", view)
 }
 
@@ -115,7 +126,7 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseGuestForm(r)
 	if msg != "" {
-		h.renderGuestFormError(w, acc, createGuestView(g.ID, f), msg)
+		h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f), msg)
 		return
 	}
 
@@ -151,13 +162,13 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 			if f.Account == "" {
 				continue
 			}
-			h.renderGuestFormError(w, acc, createGuestView(g.ID, f), dupAccountMsg)
+			h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f), dupAccountMsg)
 			return
 		case passwordUniqueIndex:
 			if f.Password == "" {
 				continue
 			}
-			h.renderGuestFormError(w, acc, createGuestView(g.ID, f), dupPasswordMsg)
+			h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f), dupPasswordMsg)
 			return
 		default:
 			h.serverError(w, r, acc)
@@ -182,7 +193,7 @@ func (h *Handler) editGuestForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := editGuestView(g.ID, guest.ID, formFromGuest(guest))
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "guests")
 	h.render.Render(w, http.StatusOK, "guest_form", view)
 }
 
@@ -203,7 +214,7 @@ func (h *Handler) updateGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseGuestForm(r)
 	if msg != "" {
-		h.renderGuestFormError(w, acc, editGuestView(g.ID, guest.ID, f), msg)
+		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f), msg)
 		return
 	}
 	guest.Name = f.Name
@@ -220,9 +231,9 @@ func (h *Handler) updateGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	switch uniqueConstraint(err) {
 	case accountUniqueIndex:
-		h.renderGuestFormError(w, acc, editGuestView(g.ID, guest.ID, f), dupAccountMsg)
+		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f), dupAccountMsg)
 	case passwordUniqueIndex:
-		h.renderGuestFormError(w, acc, editGuestView(g.ID, guest.ID, f), dupPasswordMsg)
+		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f), dupPasswordMsg)
 	default:
 		h.serverError(w, r, acc)
 	}
@@ -243,6 +254,58 @@ func (h *Handler) deleteGuest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.db.WithContext(r.Context()).Delete(&model.Guest{}, guest.ID).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+}
+
+// checkinGuest marks one of the gathering's guests as checked in, stamped
+// with the current time. A guest who is already checked in keeps their
+// original time — the first arrival is the fact worth recording.
+func (h *Handler) checkinGuest(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	guest, ok := h.ownedGuest(w, r, acc, g)
+	if !ok {
+		return
+	}
+	if guest.CheckinAt == nil {
+		now := time.Now()
+		if err := h.db.WithContext(r.Context()).
+			Model(guest).Update("checkin_at", now).Error; err != nil {
+			h.serverError(w, r, acc)
+			return
+		}
+	}
+	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+}
+
+// uncheckinGuest clears one of the gathering's guests' check-in time,
+// returning them to the unchecked list.
+func (h *Handler) uncheckinGuest(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	guest, ok := h.ownedGuest(w, r, acc, g)
+	if !ok {
+		return
+	}
+	// A nil *time.Time binds as SQL NULL, clearing the column.
+	var cleared *time.Time
+	if err := h.db.WithContext(r.Context()).
+		Model(guest).Update("checkin_at", cleared).Error; err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
@@ -380,8 +443,8 @@ func formFromGuest(guest *model.Guest) web.GuestForm {
 }
 
 // renderGuestFormError re-renders the form with a validation message.
-func (h *Handler) renderGuestFormError(w http.ResponseWriter, acc *model.Account, view web.GuestFormView, msg string) {
-	view.Nav = h.nav(acc)
+func (h *Handler) renderGuestFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.GuestFormView, msg string) {
+	view.Nav = h.navGathering(acc, g, "guests")
 	view.Error = msg
 	h.render.Render(w, http.StatusUnprocessableEntity, "guest_form", view)
 }

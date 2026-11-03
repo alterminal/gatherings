@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -373,6 +374,100 @@ func TestEditAndUpdateGuest(t *testing.T) {
 	}
 }
 
+func TestCheckinAndUncheckinGuest(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	arrived := time.Date(2024, 6, 15, 18, 30, 0, 0, time.Local)
+	for _, guest := range []*model.Guest{
+		{GatheringID: g.ID, Name: "遲到中", Account: "LATE01", Password: "AAAAAA"},
+		{GatheringID: g.ID, Name: "已到場", Account: "HERE01", Password: "BBBBBB", CheckinAt: &arrived},
+	} {
+		if err := db.Create(guest).Error; err != nil {
+			t.Fatalf("create guest %q: %v", guest.Name, err)
+		}
+	}
+
+	// The list shows each guest's check-in state and the header count; a
+	// past-date check-in renders date and clock time.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(guestsBase(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"已簽到 1",
+		"未簽到",                  // 遲到中
+		"已簽到 2024-06-15 18:30", // 已到場
+		"/checkin\">", "/uncheckin\">",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("guest list missing %q", want)
+		}
+	}
+
+	// Checking in stamps the current time.
+	base := guestsBase(g.ID)
+	unchecked := model.Guest{}
+	if err := db.First(&unchecked, "gathering_id = ? AND name = ?", g.ID, "遲到中").Error; err != nil {
+		t.Fatalf("load unchecked guest: %v", err)
+	}
+	before := time.Now()
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, base+"/"+unchecked.ID.String()+"/checkin", url.Values{}, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != base {
+		t.Fatalf("checkin status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), base)
+	}
+	var got model.Guest
+	if err := db.First(&got, unchecked.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.CheckinAt == nil || got.CheckinAt.Before(before) {
+		t.Errorf("CheckinAt = %v, want a stamp at or after %v", got.CheckinAt, before)
+	}
+
+	// Checking in again keeps the original time.
+	first := *got.CheckinAt
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, base+"/"+unchecked.ID.String()+"/checkin", url.Values{}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("re-checkin status = %d, want 303", rec.Code)
+	}
+	if err := db.First(&got, unchecked.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.CheckinAt == nil || !got.CheckinAt.Equal(first) {
+		t.Errorf("re-checkin CheckinAt = %v, want kept %v", got.CheckinAt, first)
+	}
+
+	// Unchecking clears the column; a nil CheckinAt scans back as NULL.
+	// The reload uses a fresh struct: First into the reused one would keep
+	// its stale non-nil pointer.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, base+"/"+unchecked.ID.String()+"/uncheckin", url.Values{}, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != base {
+		t.Fatalf("uncheckin status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), base)
+	}
+	var after model.Guest
+	if err := db.First(&after, unchecked.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if after.CheckinAt != nil {
+		t.Errorf("CheckinAt after uncheckin = %v, want nil", after.CheckinAt)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(base, ownerReq))
+	if body := rec.Body.String(); !strings.Contains(body, "已簽到 1") {
+		t.Error("header count after uncheckin does not show 已簽到 1")
+	}
+}
+
 func TestGuestOwnershipEnforced(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -404,6 +499,8 @@ func TestGuestOwnershipEnforced(t *testing.T) {
 		get(base+"/"+guest.ID.String()+"/edit", intruderReq),
 		post(t, base+"/"+guest.ID.String(), url.Values{"name": {"搶來的"}}, intruderReq),
 		post(t, base+"/"+guest.ID.String()+"/delete", url.Values{}, intruderReq),
+		post(t, base+"/"+guest.ID.String()+"/checkin", url.Values{}, intruderReq),
+		post(t, base+"/"+guest.ID.String()+"/uncheckin", url.Values{}, intruderReq),
 		get(guestsBase(uuid.New())+"/new", intruderReq),
 	}
 	for i, r := range requests {
@@ -419,6 +516,8 @@ func TestGuestOwnershipEnforced(t *testing.T) {
 	for _, r := range []*http.Request{
 		get(base+"/"+elsewhere.ID.String()+"/edit", ownerReq),
 		post(t, base+"/"+elsewhere.ID.String()+"/delete", url.Values{}, ownerReq),
+		post(t, base+"/"+elsewhere.ID.String()+"/checkin", url.Values{}, ownerReq),
+		post(t, base+"/"+elsewhere.ID.String()+"/uncheckin", url.Values{}, ownerReq),
 		get(base+"/not-a-uuid/edit", ownerReq),
 	} {
 		rec := httptest.NewRecorder()

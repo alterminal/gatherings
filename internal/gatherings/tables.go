@@ -74,7 +74,7 @@ func (h *Handler) listTables(w http.ResponseWriter, r *http.Request) {
 		total += tbl.Seats
 	}
 	h.render.Render(w, http.StatusOK, "tables", web.TablesView{
-		Nav:        h.nav(acc),
+		Nav:        h.navGathering(acc, g, "tables"),
 		Gathering:  *g,
 		Tables:     tables,
 		TotalSeats: total,
@@ -92,7 +92,7 @@ func (h *Handler) newTableForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := createTableView(g.ID, web.TableForm{})
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "tables")
 	h.render.Render(w, http.StatusOK, "table_form", view)
 }
 
@@ -109,7 +109,7 @@ func (h *Handler) createTable(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseTableForm(r)
 	if msg != "" {
-		h.renderTableFormError(w, acc, createTableView(g.ID, f.TableForm), msg)
+		h.renderTableFormError(w, acc, g, createTableView(g.ID, f.TableForm), msg)
 		return
 	}
 	position := f.position
@@ -151,7 +151,7 @@ func (h *Handler) batchTablesForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := batchTableView(g.ID, web.TableBatchForm{Template: defaultTableTemplate})
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "tables")
 	h.render.Render(w, http.StatusOK, "table_batch", view)
 }
 
@@ -169,7 +169,7 @@ func (h *Handler) createTables(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseBatchTableForm(r)
 	if msg != "" {
-		h.renderTableBatchFormError(w, acc, batchTableView(g.ID, f.TableBatchForm), msg)
+		h.renderTableBatchFormError(w, acc, g, batchTableView(g.ID, f.TableBatchForm), msg)
 		return
 	}
 	var maxPos int
@@ -214,7 +214,7 @@ func (h *Handler) editTableForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := editTableView(g.ID, tbl.ID, formFromTable(tbl))
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "tables")
 	h.render.Render(w, http.StatusOK, "table_form", view)
 }
 
@@ -235,7 +235,7 @@ func (h *Handler) updateTable(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseTableForm(r)
 	if msg != "" {
-		h.renderTableFormError(w, acc, editTableView(g.ID, tbl.ID, f.TableForm), msg)
+		h.renderTableFormError(w, acc, g, editTableView(g.ID, tbl.ID, f.TableForm), msg)
 		return
 	}
 	tbl.Name = f.Name
@@ -451,8 +451,8 @@ func formFromTable(tbl *model.Table) web.TableForm {
 }
 
 // renderTableFormError re-renders the form with a validation message.
-func (h *Handler) renderTableFormError(w http.ResponseWriter, acc *model.Account, view web.TableFormView, msg string) {
-	view.Nav = h.nav(acc)
+func (h *Handler) renderTableFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.TableFormView, msg string) {
+	view.Nav = h.navGathering(acc, g, "tables")
 	view.Error = msg
 	h.render.Render(w, http.StatusUnprocessableEntity, "table_form", view)
 }
@@ -468,8 +468,8 @@ func batchTableView(gatheringID uuid.UUID, f web.TableBatchForm) web.TableBatchF
 
 // renderTableBatchFormError re-renders the batch form with a validation
 // message.
-func (h *Handler) renderTableBatchFormError(w http.ResponseWriter, acc *model.Account, view web.TableBatchFormView, msg string) {
-	view.Nav = h.nav(acc)
+func (h *Handler) renderTableBatchFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.TableBatchFormView, msg string) {
+	view.Nav = h.navGathering(acc, g, "tables")
 	view.Error = msg
 	h.render.Render(w, http.StatusUnprocessableEntity, "table_batch", view)
 }

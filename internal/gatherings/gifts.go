@@ -60,7 +60,7 @@ func (h *Handler) listGifts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.render.Render(w, http.StatusOK, "gifts", web.GiftsView{
-		Nav:         h.nav(acc),
+		Nav:         h.navGathering(acc, g, "gifts"),
 		Gathering:   *g,
 		Gifts:       gifts,
 		TotalAmount: total,
@@ -83,7 +83,7 @@ func (h *Handler) newGiftForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := createGiftView(g.ID, guests, web.GiftForm{})
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "gifts")
 	h.render.Render(w, http.StatusOK, "gift_form", view)
 }
 
@@ -140,7 +140,7 @@ func (h *Handler) editGiftForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := editGiftView(g.ID, gift.ID, guests, formFromGift(gift))
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "gifts")
 	h.render.Render(w, http.StatusOK, "gift_form", view)
 }
 
@@ -374,7 +374,7 @@ func (h *Handler) renderGiftFormError(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	view.Guests = guests
-	view.Nav = h.nav(acc)
+	view.Nav = h.navGathering(acc, g, "gifts")
 	view.Error = msg
 	h.render.Render(w, http.StatusUnprocessableEntity, "gift_form", view)
 }

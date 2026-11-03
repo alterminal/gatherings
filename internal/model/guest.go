@@ -45,6 +45,11 @@ type Guest struct {
 	// keeps it out of any future JSON serialization of the record.
 	Password string `gorm:"size:255;not null;uniqueIndex:uq_gathering_guests_gathering_id_password,priority:2" json:"-"`
 
+	// CheckinAt is when the guest checked in at the door; nil until they
+	// do. The host marks it from the guest list; the planned guest
+	// self-service check-in flow will write the same column.
+	CheckinAt *time.Time `json:"checkin_at"`
+
 	// TableID is the table the guest is seated at; nil while the guest
 	// waits in the seating page's unseated pool. The foreign key is
 	// restricted to tables of the same gathering by the seating handler,
