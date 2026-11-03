@@ -1,0 +1,316 @@
+package gatherings
+
+// This file serves the prize (獎品) management pages nested under one of
+// the account's gatherings: listing the lottery's prize tiers in draw
+// order, creating, editing and deleting them. The tiers define what a
+// draw will hand out — see model.Prize — but no winners are recorded
+// here yet; the draw pages come later, on top of check-in.
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"gatherings/internal/model"
+	"gatherings/internal/web"
+)
+
+// maxQuantity is the upper bound on a prize's winner count (名額). It
+// stays well below the int4 column range so a syntactically valid form
+// can never overflow at the database and surface as a 500.
+const maxQuantity = 9999
+
+// registerPrizeRoutes mounts the prize routes on mux. They nest under
+// /gatherings/{id} and reuse the {id} segment name the gathering routes
+// already registered; the prize's own segment is {prizeID}.
+func (h *Handler) registerPrizeRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /gatherings/{id}/prizes", h.listPrizes)
+	mux.HandleFunc("GET /gatherings/{id}/prizes/new", h.newPrizeForm)
+	mux.HandleFunc("POST /gatherings/{id}/prizes", h.createPrize)
+	mux.HandleFunc("GET /gatherings/{id}/prizes/{prizeID}/edit", h.editPrizeForm)
+	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}", h.updatePrize)
+	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/delete", h.deletePrize)
+}
+
+// listPrizes renders the gathering's prize tiers in draw order, the
+// quota total summed up in the header.
+func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	var prizes []model.Prize
+	err := h.db.WithContext(r.Context()).
+		Where("gathering_id = ?", g.ID).
+		Order("position ASC, created_at ASC").
+		Find(&prizes).Error
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	total := 0
+	for _, prize := range prizes {
+		total += prize.Quantity
+	}
+	h.render.Render(w, http.StatusOK, "prizes", web.PrizesView{
+		Nav:           h.nav(acc),
+		Gathering:     *g,
+		Prizes:        prizes,
+		TotalQuantity: total,
+	})
+}
+
+// newPrizeForm renders the blank create form.
+func (h *Handler) newPrizeForm(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	view := createPrizeView(g.ID, web.PrizeForm{})
+	view.Nav = h.nav(acc)
+	h.render.Render(w, http.StatusOK, "prize_form", view)
+}
+
+// createPrize stores a prize tier submitted from the create form. A
+// blank position appends the tier after the gathering's current last
+// one.
+func (h *Handler) createPrize(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	f, msg := parsePrizeForm(r)
+	if msg != "" {
+		h.renderPrizeFormError(w, acc, createPrizeView(g.ID, f.PrizeForm), msg)
+		return
+	}
+	position := f.position
+	if position == nil {
+		var maxPos int
+		err := h.db.WithContext(r.Context()).Model(&model.Prize{}).
+			Where("gathering_id = ?", g.ID).
+			Select("COALESCE(MAX(position), 0)").
+			Scan(&maxPos).Error
+		if err != nil {
+			h.serverError(w, r, acc)
+			return
+		}
+		next := maxPos + 1
+		position = &next
+	}
+	prize := model.Prize{
+		GatheringID: g.ID,
+		Name:        f.Name,
+		Quantity:    f.quantity,
+		Position:    *position,
+	}
+	if err := h.db.WithContext(r.Context()).Create(&prize).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+}
+
+// editPrizeForm renders the edit form pre-filled with the prize tier.
+func (h *Handler) editPrizeForm(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	prize, ok := h.ownedPrize(w, r, acc, g)
+	if !ok {
+		return
+	}
+	view := editPrizeView(g.ID, prize.ID, formFromPrize(prize))
+	view.Nav = h.nav(acc)
+	h.render.Render(w, http.StatusOK, "prize_form", view)
+}
+
+// updatePrize saves the edit form over an existing prize tier. A blank
+// position keeps the stored one.
+func (h *Handler) updatePrize(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	prize, ok := h.ownedPrize(w, r, acc, g)
+	if !ok {
+		return
+	}
+	f, msg := parsePrizeForm(r)
+	if msg != "" {
+		h.renderPrizeFormError(w, acc, editPrizeView(g.ID, prize.ID, f.PrizeForm), msg)
+		return
+	}
+	prize.Name = f.Name
+	prize.Quantity = f.quantity
+	if f.position != nil {
+		prize.Position = *f.position
+	}
+	if err := h.db.WithContext(r.Context()).Save(prize).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+}
+
+// deletePrize removes one of the gathering's prize tiers.
+func (h *Handler) deletePrize(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	prize, ok := h.ownedPrize(w, r, acc, g)
+	if !ok {
+		return
+	}
+	if err := h.db.WithContext(r.Context()).Delete(&model.Prize{}, prize.ID).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+}
+
+// ownedPrize loads the prize addressed by the route, provided it belongs
+// to the given gathering. A missing or foreign ID is a plain 404 so the
+// response does not reveal whether the prize exists.
+func (h *Handler) ownedPrize(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering) (*model.Prize, bool) {
+	id, err := uuid.Parse(r.PathValue("prizeID"))
+	if err != nil {
+		http.NotFound(w, r)
+		return nil, false
+	}
+	var prize model.Prize
+	err = h.db.WithContext(r.Context()).First(&prize, "id = ? AND gathering_id = ?", id, g.ID).Error
+	switch {
+	case err == nil:
+		return &prize, true
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		http.NotFound(w, r)
+		return nil, false
+	default:
+		h.serverError(w, r, acc)
+		return nil, false
+	}
+}
+
+// prizeForm is one parsed prize submission. Invalid submissions keep
+// their raw field strings so the form can be re-rendered with the user's
+// input.
+type prizeForm struct {
+	web.PrizeForm
+	quantity int
+	position *int
+}
+
+// parsePrizeForm reads and validates the create/edit form. It returns
+// the form (always, for re-rendering) and a user-facing error message,
+// empty when the submission is valid. Quantity is capped at
+// maxQuantity so a valid form always fits the column.
+func parsePrizeForm(r *http.Request) (prizeForm, string) {
+	var f prizeForm
+	f.Name = strings.TrimSpace(r.FormValue("name"))
+	f.Quantity = strings.TrimSpace(r.FormValue("quantity"))
+	f.Position = strings.TrimSpace(r.FormValue("position"))
+
+	if f.Name == "" {
+		return f, "請輸入獎品名稱。"
+	}
+	if utf8.RuneCountInString(f.Name) > maxNameRunes {
+		return f, "獎品名稱不得超過 255 字。"
+	}
+	if f.Quantity == "" {
+		return f, "請輸入名額。"
+	}
+	quantity, err := strconv.Atoi(f.Quantity)
+	if err != nil || quantity < 1 {
+		return f, "名額必須是 1 以上的整數。"
+	}
+	if quantity > maxQuantity {
+		return f, "名額不得超過 9999。"
+	}
+	f.quantity = quantity
+
+	if f.Position != "" {
+		pos, err := strconv.Atoi(f.Position)
+		if err != nil || pos < 0 {
+			return f, "順序必須是 0 以上的整數。"
+		}
+		f.position = &pos
+	}
+	return f, ""
+}
+
+// prizesPath is the prize management page of one gathering.
+func prizesPath(gatheringID uuid.UUID) string {
+	return "/gatherings/" + gatheringID.String() + "/prizes"
+}
+
+// createPrizeView builds the view for the create form.
+func createPrizeView(gatheringID uuid.UUID, f web.PrizeForm) web.PrizeFormView {
+	return web.PrizeFormView{
+		GatheringID: gatheringID,
+		Form:        f,
+		Action:      prizesPath(gatheringID),
+		Title:       "新增獎品",
+		SubmitLabel: "新增獎品",
+	}
+}
+
+// editPrizeView builds the view for the edit form of one prize tier.
+func editPrizeView(gatheringID, prizeID uuid.UUID, f web.PrizeForm) web.PrizeFormView {
+	action := prizesPath(gatheringID) + "/" + prizeID.String()
+	return web.PrizeFormView{
+		GatheringID:  gatheringID,
+		Form:         f,
+		Action:       action,
+		Title:        "編輯獎品",
+		SubmitLabel:  "儲存變更",
+		DeleteAction: action + "/delete",
+	}
+}
+
+// formFromPrize prefills the edit form's raw field values.
+func formFromPrize(prize *model.Prize) web.PrizeForm {
+	return web.PrizeForm{
+		Name:     prize.Name,
+		Quantity: strconv.Itoa(prize.Quantity),
+		Position: strconv.Itoa(prize.Position),
+	}
+}
+
+// renderPrizeFormError re-renders the form with a validation message.
+func (h *Handler) renderPrizeFormError(w http.ResponseWriter, acc *model.Account, view web.PrizeFormView, msg string) {
+	view.Nav = h.nav(acc)
+	view.Error = msg
+	h.render.Render(w, http.StatusUnprocessableEntity, "prize_form", view)
+}

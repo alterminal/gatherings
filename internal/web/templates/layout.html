@@ -227,7 +227,7 @@
     font-size: 14px;
     font-weight: 600;
   }
-  .field input, .field textarea {
+  .field input, .field select, .field textarea {
     width: 100%;
     padding: 10px 12px;
     border: 1px solid var(--border);
@@ -238,7 +238,7 @@
     font-family: inherit;
   }
   .field textarea { resize: vertical; }
-  .field input:focus, .field textarea:focus {
+  .field input:focus, .field select:focus, .field textarea:focus {
     outline: 2px solid var(--accent);
     outline-offset: -1px;
   }
@@ -250,6 +250,9 @@
     .field-row { grid-template-columns: 1fr; }
     .list-head { flex-direction: column; }
     .seat-list li { flex-wrap: wrap; }
+    /* The gathering rows carry four feature buttons; let the actions
+       wrap under the name instead of overflowing the viewport. */
+    .list-row { flex-wrap: wrap; }
   }
  }
 </style>

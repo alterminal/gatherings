@@ -34,10 +34,10 @@ func testDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { sqlDB.Close() })
 
 	// Drop children before parents so the reset works on every run.
-	if err := db.Migrator().DropTable(&Guest{}, &Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}); err != nil {
+	if err := db.Migrator().DropTable(&Prize{}, &Gift{}, &Guest{}, &Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
 	}
-	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &Guest{}); err != nil {
+	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &Guest{}, &Gift{}, &Prize{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db

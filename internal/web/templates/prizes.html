@@ -1,0 +1,46 @@
+{{define "title"}}獎品管理 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card wider">
+  <div class="list-head">
+    <div>
+      <h1>獎品管理</h1>
+      <p class="sub">{{.Gathering.Name}}{{if .Prizes}} · 共 {{len .Prizes}} 個獎項 · 總名額 {{.TotalQuantity}} 名{{end}}</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">+ 新增獎品</a>
+    </div>
+  </div>
+  {{if .Prizes}}
+  <ul class="gathering-list">
+    {{range .Prizes}}
+    <li>
+      <div class="list-row">
+        <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/edit">
+          <span class="gathering-name">{{.Name}}</span>
+          <span class="gathering-meta">{{.Quantity}} 名 · 順序 {{.Position}}</span>
+        </a>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/delete">
+          <button class="btn-danger compact" type="submit"
+                  onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
+        </form>
+      </div>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何獎品</p>
+    <p class="sub">新增獎項（例如頭獎、三獎）並設定名額，之後就能開放抽獎。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">新增第一個獎項</a>
+  </div>
+  {{end}}
+  <div class="form-actions">
+    <a class="btn-ghost" href="/gatherings">← 回我的活動</a>
+    <span class="spacer"></span>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/tables">桌次管理</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/guests">賓客管理</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/seating">座位安排</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/gifts">禮物登記</a>
+  </div>
+</div>
+{{end}}

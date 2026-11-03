@@ -41,12 +41,12 @@ func testDB(t *testing.T) *gorm.DB {
 	}
 	t.Cleanup(func() { sqlDB.Close() })
 
-	// Tables and guests drop first and migrate last: they reference
-	// gatherings.
-	if err := db.Migrator().DropTable(&model.Guest{}, &model.Table{}, &model.Gathering{}, &model.OIDCIdentity{}, &model.Account{}); err != nil {
+	// Prizes, gifts, tables and guests drop first and migrate last:
+	// they reference gatherings (gifts reference guests too).
+	if err := db.Migrator().DropTable(&model.Prize{}, &model.Gift{}, &model.Guest{}, &model.Table{}, &model.Gathering{}, &model.OIDCIdentity{}, &model.Account{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.Gift{}, &model.Prize{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db

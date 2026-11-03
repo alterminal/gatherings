@@ -122,10 +122,95 @@ func TestRenderNav(t *testing.T) {
 			want: []string{"編輯桌次", "儲存變更", "刪除桌次", "/delete", "座位數必須是 1 以上的整數。"},
 		},
 		{
-			page: "error",
-			data: ErrorView{},
-			want: []string{`<header class="nav">`, "發生錯誤"},
+			page:    "error",
+			data:    ErrorView{},
+			want:    []string{`<header class="nav">`, "發生錯誤"},
 			notWant: []string{"登出"},
+		},
+		{
+			page: "gifts",
+			data: GiftsView{
+				Nav:         Nav{SignedIn: true, Label: "王小明"},
+				Gathering:   model.Gathering{ID: gid, Name: "年終尾牙"},
+				Gifts:       []model.Gift{{ID: tid, Name: "王小明", Amount: int64ptr(6000)}, {ID: uuid.New(), Name: "陳大同", Description: strptr("花瓶一對")}},
+				TotalAmount: 6000,
+			},
+			want: []string{`<header class="nav">`, "年終尾牙", "共 2 筆", "禮金合計 6,000 元", "禮金 6,000 元", "花瓶一對", `/gatherings/` + gid.String() + `/gifts/new`, `/gatherings/` + gid.String() + `/gifts/` + tid.String() + `/delete`, ">刪除</button>"},
+		},
+		{
+			page: "gifts",
+			data: GiftsView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
+			want: []string{`<header class="nav">`, "還沒有任何禮物", `/gatherings/` + gid.String() + `/gifts/new`},
+		},
+		{
+			page: "gift_form",
+			data: GiftFormView{
+				Nav:         Nav{SignedIn: true, Label: "王小明"},
+				GatheringID: gid,
+				Guests:      []model.Guest{{ID: tid, Name: "王小明"}},
+				Form:        GiftForm{Name: "王小明", GuestID: tid.String(), Amount: "6000"},
+				Action:      "/gatherings/" + gid.String() + "/gifts",
+				Title:       "新增禮物",
+				SubmitLabel: "新增禮物",
+			},
+			want: []string{`<header class="nav">`, "新增禮物", `action="/gatherings/` + gid.String() + `/gifts"`, `value="王小明"`, `value="6000"`, `value="` + tid.String() + `" selected`, "不連結賓客", `type="number"`},
+			// Delete is only rendered when editing.
+			notWant: []string{"刪除禮物"},
+		},
+		{
+			page: "gift_form",
+			data: GiftFormView{
+				Nav:          Nav{SignedIn: true, Label: "王小明"},
+				GatheringID:  gid,
+				Action:       "/gatherings/" + gid.String() + "/gifts/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b",
+				Title:        "編輯禮物",
+				SubmitLabel:  "儲存變更",
+				DeleteAction: "/gatherings/" + gid.String() + "/gifts/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b/delete",
+				Error:        "請輸入禮金金額或禮物描述。",
+			},
+			want: []string{"編輯禮物", "儲存變更", "刪除禮物", "/delete", "請輸入禮金金額或禮物描述。"},
+		},
+		{
+			page: "prizes",
+			data: PrizesView{
+				Nav:           Nav{SignedIn: true, Label: "王小明"},
+				Gathering:     model.Gathering{ID: gid, Name: "年終尾牙"},
+				Prizes:        []model.Prize{{ID: tid, Name: "頭獎：iPhone 17", Quantity: 1, Position: 2}, {ID: uuid.New(), Name: "三獎：保溫杯", Quantity: 10, Position: 1}},
+				TotalQuantity: 11,
+			},
+			want: []string{`<header class="nav">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, `/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/delete`, ">刪除</button>"},
+		},
+		{
+			page: "prizes",
+			data: PrizesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
+			want: []string{`<header class="nav">`, "還沒有任何獎品", `/gatherings/` + gid.String() + `/prizes/new`},
+		},
+		{
+			page: "prize_form",
+			data: PrizeFormView{
+				Nav:         Nav{SignedIn: true, Label: "王小明"},
+				GatheringID: gid,
+				Form:        PrizeForm{Name: "頭獎：iPhone 17", Quantity: "1", Position: "2"},
+				Action:      "/gatherings/" + gid.String() + "/prizes",
+				Title:       "新增獎品",
+				SubmitLabel: "新增獎品",
+			},
+			want: []string{`<header class="nav">`, "新增獎品", `action="/gatherings/` + gid.String() + `/prizes"`, `value="頭獎：iPhone 17"`, `value="1"`, `type="number"`},
+			// Delete is only rendered when editing.
+			notWant: []string{"刪除獎品"},
+		},
+		{
+			page: "prize_form",
+			data: PrizeFormView{
+				Nav:          Nav{SignedIn: true, Label: "王小明"},
+				GatheringID:  gid,
+				Action:       "/gatherings/" + gid.String() + "/prizes/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b",
+				Title:        "編輯獎品",
+				SubmitLabel:  "儲存變更",
+				DeleteAction: "/gatherings/" + gid.String() + "/prizes/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b/delete",
+				Error:        "名額必須是 1 以上的整數。",
+			},
+			want: []string{"編輯獎品", "儲存變更", "刪除獎品", "/delete", "名額必須是 1 以上的整數。"},
 		},
 	}
 	for _, tc := range cases {
@@ -143,6 +228,74 @@ func TestRenderNav(t *testing.T) {
 		for _, notWant := range tc.notWant {
 			if strings.Contains(body, notWant) {
 				t.Errorf("%s: body unexpectedly contains %q", tc.page, notWant)
+			}
+		}
+	}
+}
+
+// int64ptr and strptr seed a gift's optional amount and description
+// columns in the view fixtures above.
+func int64ptr(v int64) *int64 { return &v }
+
+func strptr(s string) *string { return &s }
+
+func TestCommaInt(t *testing.T) {
+	cases := []struct {
+		in   int64
+		want string
+	}{
+		{0, "0"},
+		{600, "600"},
+		{6000, "6,000"},
+		{12000, "12,000"},
+		{1234567, "1,234,567"},
+		{-12000, "-12,000"},
+	}
+	for _, tc := range cases {
+		if got := commaInt(tc.in); got != tc.want {
+			t.Errorf("commaInt(%d) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestFeaturePagesCrossLink renders every feature page and checks its
+// footer links to the other features, so each page can reach the whole
+// feature set without returning to the gathering list.
+func TestFeaturePagesCrossLink(t *testing.T) {
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+
+	nav := Nav{SignedIn: true, Label: "王小明"}
+	pages := []struct {
+		page string
+		data any
+	}{
+		{"tables", TablesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
+		{"guests", GuestsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
+		{"seating", SeatingView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
+		{"gifts", GiftsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
+		{"prizes", PrizesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}},
+	}
+	siblings := map[string][]string{
+		"tables":  {"guests", "seating", "gifts", "prizes"},
+		"guests":  {"tables", "seating", "gifts", "prizes"},
+		"seating": {"tables", "guests", "gifts", "prizes"},
+		"gifts":   {"tables", "guests", "seating", "prizes"},
+		"prizes":  {"tables", "guests", "seating", "gifts"},
+	}
+	for _, p := range pages {
+		rec := httptest.NewRecorder()
+		r.Render(rec, http.StatusOK, p.page, p.data)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want %d", p.page, rec.Code, http.StatusOK)
+		}
+		body := rec.Body.String()
+		for _, sib := range siblings[p.page] {
+			want := `href="/gatherings/` + gid.String() + `/` + sib + `"`
+			if !strings.Contains(body, want) {
+				t.Errorf("%s page missing %q link", p.page, want)
 			}
 		}
 	}

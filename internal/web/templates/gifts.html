@@ -1,0 +1,46 @@
+{{define "title"}}禮物登記 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card wider">
+  <div class="list-head">
+    <div>
+      <h1>禮物登記</h1>
+      <p class="sub">{{.Gathering.Name}}{{if .Gifts}} · 共 {{len .Gifts}} 筆 · 禮金合計 {{commaInt .TotalAmount}} 元{{end}}</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/gifts/new">+ 新增禮物</a>
+    </div>
+  </div>
+  {{if .Gifts}}
+  <ul class="gathering-list">
+    {{range .Gifts}}
+    <li>
+      <div class="list-row">
+        <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/gifts/{{.ID}}/edit">
+          <span class="gathering-name">{{.Name}}</span>
+          <span class="gathering-meta">{{if .Amount}}禮金 {{amountText .Amount}} 元{{if .Description}} · {{end}}{{end}}{{if .Description}}{{.Description}}{{end}}</span>
+        </a>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/gifts/{{.ID}}/delete">
+          <button class="btn-danger compact" type="submit"
+                  onclick="return confirm('確定要刪除「{{.Name}}」的禮物登記嗎？此操作無法復原。');">刪除</button>
+        </form>
+      </div>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何禮物</p>
+    <p class="sub">在收禮台逐筆登記賓客的禮金或實物禮物，這裡就是這場活動的禮金簿。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/gifts/new">登記第一筆禮物</a>
+  </div>
+  {{end}}
+  <div class="form-actions">
+    <a class="btn-ghost" href="/gatherings">← 回我的活動</a>
+    <span class="spacer"></span>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/tables">桌次管理</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/guests">賓客管理</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/seating">座位安排</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/prizes">獎品管理</a>
+  </div>
+</div>
+{{end}}

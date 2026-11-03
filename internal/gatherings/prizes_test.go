@@ -1,0 +1,416 @@
+package gatherings
+
+// Tests for the prize management pages; they reuse the helpers from
+// gatherings_test.go within the same package.
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"gatherings/internal/model"
+)
+
+// prizesBase is the prize management path of one gathering.
+func prizesBase(gatheringID uuid.UUID) string {
+	return "/gatherings/" + gatheringID.String() + "/prizes"
+}
+
+func TestPrizesRequireSignIn(t *testing.T) {
+	srv := newServer(t, testDB(t))
+	base := prizesBase(uuid.New())
+
+	for _, path := range []string{base, base + "/new"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+			t.Errorf("GET %s anonymous = %d %q, want 303 /login", path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}
+
+func TestPrizesListSortedAndIsolated(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	other, _ := signIn(t, db, "other@example.com")
+
+	tailgate := model.Gathering{OwnerID: owner.ID, Name: "主人的尾牙"}
+	wedding := model.Gathering{OwnerID: owner.ID, Name: "主人的婚宴"}
+	foreign := model.Gathering{OwnerID: other.ID, Name: "別人的活動"}
+	for _, g := range []*model.Gathering{&tailgate, &wedding, &foreign} {
+		if err := db.Create(g).Error; err != nil {
+			t.Fatalf("create gathering %s: %v", g.Name, err)
+		}
+	}
+
+	// Insert out of draw order, interleaved with other gatherings'
+	// prizes, to check the sort, the per-gathering isolation and the
+	// quota total. CreatedAt is set explicitly (GORM only autofills it
+	// when zero) so same-position ties resolve deterministically.
+	base := time.Now().Truncate(time.Microsecond)
+	for _, prize := range []model.Prize{
+		{GatheringID: tailgate.ID, Name: "頭獎：iPhone 17", Quantity: 1, Position: 3, CreatedAt: base.Add(2 * time.Minute)},
+		{GatheringID: wedding.ID, Name: "婚宴的獎", Quantity: 2, Position: 1, CreatedAt: base},
+		{GatheringID: tailgate.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1, CreatedAt: base},
+		{GatheringID: foreign.ID, Name: "外人的獎", Quantity: 1, Position: 1, CreatedAt: base},
+		{GatheringID: tailgate.ID, Name: "二獎：耳機", Quantity: 3, Position: 2, CreatedAt: base.Add(time.Minute)},
+	} {
+		if err := db.Create(&prize).Error; err != nil {
+			t.Fatalf("create prize %q: %v", prize.Name, err)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(prizesBase(tailgate.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	// 1 + 3 + 10 with the count and total the list header formats.
+	for _, want := range []string{"主人的尾牙", "共 3 個獎項", "總名額 14 名", "10 名 · 順序 1", prizesBase(tailgate.ID) + "/new"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("prize list missing %q", want)
+		}
+	}
+	last := 0
+	for _, name := range []string{"三獎：保溫杯", "二獎：耳機", "頭獎：iPhone 17"} {
+		i := strings.Index(body, name)
+		if i < 0 || i < last {
+			t.Errorf("prize %q out of order or missing (index %d, previous %d)", name, i, last)
+		}
+		last = i
+	}
+	for _, leak := range []string{"婚宴的獎", "外人的獎"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("prize list leaked %q from another gathering", leak)
+		}
+	}
+}
+
+func TestCreatePrize(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	existing := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
+	if err := db.Create(&existing).Error; err != nil {
+		t.Fatalf("create existing prize: %v", err)
+	}
+
+	// A blank position appends the tier after the gathering's current
+	// last one, like a blank position on the table form.
+	form := url.Values{"name": {"頭獎：iPhone 17"}, "quantity": {"1"}}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizesBase(g.ID), form, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
+		t.Fatalf("create status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	}
+	var got model.Prize
+	if err := db.First(&got, "gathering_id = ? AND name = ?", g.ID, "頭獎：iPhone 17").Error; err != nil {
+		t.Fatalf("load created prize: %v", err)
+	}
+	if got.Quantity != 1 {
+		t.Errorf("Quantity = %d, want 1", got.Quantity)
+	}
+	if got.Position != 2 {
+		t.Errorf("Position after blank submit = %d, want 2 (appended after the last tier)", got.Position)
+	}
+
+	// An explicit position is stored verbatim.
+	form = url.Values{"name": {"二獎：耳機"}, "quantity": {"3"}, "position": {"5"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizesBase(g.ID), form, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("second create status = %d, want 303", rec.Code)
+	}
+	// A dest carrying the first query's primary key would poison First's
+	// conditions; query into a clean value.
+	var explicit model.Prize
+	if err := db.First(&explicit, "gathering_id = ? AND name = ?", g.ID, "二獎：耳機").Error; err != nil {
+		t.Fatalf("load second prize: %v", err)
+	}
+	if explicit.Position != 5 {
+		t.Errorf("Position = %d, want 5 (stored verbatim)", explicit.Position)
+	}
+}
+
+func TestCreatePrizeValidation(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	cases := []struct {
+		name  string
+		form  url.Values
+		error string // expected message snippet
+	}{
+		{
+			name:  "missing name",
+			form:  url.Values{"name": {"  "}, "quantity": {"1"}},
+			error: "請輸入獎品名稱",
+		},
+		{
+			name:  "name too long",
+			form:  url.Values{"name": {strings.Repeat("獎", 256)}, "quantity": {"1"}},
+			error: "獎品名稱不得超過 255 字",
+		},
+		{
+			name:  "missing quantity",
+			form:  url.Values{"name": {"頭獎"}},
+			error: "請輸入名額",
+		},
+		{
+			name:  "non-numeric quantity",
+			form:  url.Values{"name": {"頭獎"}, "quantity": {"一位"}},
+			error: "名額必須是 1 以上的整數",
+		},
+		{
+			name:  "zero quantity",
+			form:  url.Values{"name": {"頭獎"}, "quantity": {"0"}},
+			error: "名額必須是 1 以上的整數",
+		},
+		{
+			name:  "negative quantity",
+			form:  url.Values{"name": {"頭獎"}, "quantity": {"-3"}},
+			error: "名額必須是 1 以上的整數",
+		},
+		{
+			name:  "quantity over the cap",
+			form:  url.Values{"name": {"頭獎"}, "quantity": {"10000"}},
+			error: "名額不得超過 9999",
+		},
+		{
+			name:  "non-numeric position",
+			form:  url.Values{"name": {"頭獎"}, "quantity": {"1"}, "position": {"最後"}},
+			error: "順序必須是 0 以上的整數",
+		},
+		{
+			name:  "negative position",
+			form:  url.Values{"name": {"頭獎"}, "quantity": {"1"}, "position": {"-1"}},
+			error: "順序必須是 0 以上的整數",
+		},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, prizesBase(g.ID), tc.form, ownerReq))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, tc.error) {
+			t.Errorf("%s: body missing error %q", tc.name, tc.error)
+		}
+		// The submitted name is echoed back so the user does not retype it.
+		if name := tc.form.Get("name"); name != "" && utf8.RuneCountInString(name) <= 255 && !strings.Contains(body, name) {
+			t.Errorf("%s: body missing echoed name %q", tc.name, name)
+		}
+	}
+
+	var count int64
+	if err := db.Model(&model.Prize{}).Count(&count).Error; err != nil {
+		t.Fatalf("count prizes: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("prizes stored after invalid submissions = %d, want 0", count)
+	}
+}
+
+func TestEditAndUpdatePrize(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+
+	// The edit form is prefilled with the stored values.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(prizesBase(g.ID)+"/"+prize.ID.String()+"/edit", ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("edit form status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"value=\"三獎：保溫杯\"", "value=\"10\"", "value=\"1\"",
+		"/prizes/" + prize.ID.String() + "/delete",
+		"刪除獎品", "登出",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("edit form missing %q", want)
+		}
+	}
+
+	// A blank position keeps the stored one, like the table form.
+	form := url.Values{"name": {"三獎：保溫杯"}, "quantity": {"5"}, "position": {""}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+prize.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
+		t.Fatalf("update status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	}
+	var got model.Prize
+	if err := db.First(&got, prize.ID).Error; err != nil {
+		t.Fatalf("reload prize: %v", err)
+	}
+	if got.Name != "三獎：保溫杯" || got.Quantity != 5 {
+		t.Errorf("after update = %q %d, want 三獎：保溫杯 5", got.Name, got.Quantity)
+	}
+	if got.Position != 1 {
+		t.Errorf("Position after blanking = %d, want 1 (kept)", got.Position)
+	}
+
+	// Explicit values are saved, including the position.
+	form = url.Values{"name": {"二獎：耳機"}, "quantity": {"3"}, "position": {"4"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+prize.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("second update status = %d, want 303", rec.Code)
+	}
+	if err := db.First(&got, prize.ID).Error; err != nil {
+		t.Fatalf("reload prize: %v", err)
+	}
+	if got.Name != "二獎：耳機" || got.Quantity != 3 || got.Position != 4 {
+		t.Errorf("after explicit update = %q %d %d, want 二獎：耳機 3 4", got.Name, got.Quantity, got.Position)
+	}
+}
+
+func TestPrizeOwnershipEnforced(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	_, intruderReq := signIn(t, db, "intruder@example.com")
+	tailgate := model.Gathering{OwnerID: owner.ID, Name: "主人的尾牙"}
+	wedding := model.Gathering{OwnerID: owner.ID, Name: "主人的婚宴"}
+	for _, g := range []*model.Gathering{&tailgate, &wedding} {
+		if err := db.Create(g).Error; err != nil {
+			t.Fatalf("create gathering %s: %v", g.Name, err)
+		}
+	}
+	prize := model.Prize{GatheringID: tailgate.ID, Name: "頭獎：iPhone 17", Quantity: 1, Position: 1}
+	elsewhere := model.Prize{GatheringID: wedding.ID, Name: "別場的獎", Quantity: 1, Position: 1}
+	for _, p := range []*model.Prize{&prize, &elsewhere} {
+		if err := db.Create(p).Error; err != nil {
+			t.Fatalf("create prize %q: %v", p.Name, err)
+		}
+	}
+	base := prizesBase(tailgate.ID)
+
+	// A foreign account gets plain 404s on every prize route, including
+	// the whole gathering being unknown to it.
+	requests := []*http.Request{
+		get(base, intruderReq),
+		get(base+"/new", intruderReq),
+		post(t, base, url.Values{"name": {"搶來的"}, "quantity": {"1"}}, intruderReq),
+		get(base+"/"+prize.ID.String()+"/edit", intruderReq),
+		post(t, base+"/"+prize.ID.String(), url.Values{"name": {"搶來的"}, "quantity": {"1"}}, intruderReq),
+		post(t, base+"/"+prize.ID.String()+"/delete", url.Values{}, intruderReq),
+		get(prizesBase(uuid.New())+"/new", intruderReq),
+	}
+	for i, r := range requests {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("request %d (%v %s): status = %d, want 404", i, r.Method, r.URL.Path, rec.Code)
+		}
+	}
+
+	// Even the owner cannot address another gathering's prize through
+	// this gathering's path, and a malformed prize ID is a 404.
+	for _, r := range []*http.Request{
+		get(base+"/"+elsewhere.ID.String()+"/edit", ownerReq),
+		post(t, base+"/"+elsewhere.ID.String()+"/delete", url.Values{}, ownerReq),
+		get(base+"/not-a-uuid/edit", ownerReq),
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", r.URL.Path, rec.Code)
+		}
+	}
+
+	var count int64
+	if err := db.Model(&model.Prize{}).Where("gathering_id = ?", tailgate.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count prizes: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("tailgate prizes after foreign access = %d rows, want 1", count)
+	}
+}
+
+func TestDeletePrize(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	doomed := model.Prize{GatheringID: g.ID, Name: "將被刪除", Quantity: 1, Position: 1}
+	keep := model.Prize{GatheringID: g.ID, Name: "保留的", Quantity: 2, Position: 2}
+	for _, p := range []*model.Prize{&doomed, &keep} {
+		if err := db.Create(p).Error; err != nil {
+			t.Fatalf("create prize %q: %v", p.Name, err)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+doomed.ID.String()+"/delete", url.Values{}, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
+		t.Fatalf("delete status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	}
+
+	var count int64
+	if err := db.Model(&model.Prize{}).Where("gathering_id = ?", g.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count prizes: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("prizes after delete = %d, want 1", count)
+	}
+	if err := db.First(&model.Prize{}, "gathering_id = ? AND name = ?", g.ID, "保留的").Error; err != nil {
+		t.Errorf("surviving prize missing: %v", err)
+	}
+}
+
+func TestGatheringListLinksToPrizes(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if want := "href=\"" + prizesBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("gathering list missing prizes link %q", want)
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -35,6 +37,18 @@ var funcs = template.FuncMap{
 			return ""
 		}
 		return p.String()
+	},
+	// commaInt renders i with thousands separators, e.g. 12000 → "12,000",
+	// for ledger amounts.
+	"commaInt": commaInt,
+	// amountText renders a gift's cash amount, "" when the gift carried
+	// no cash; the empty string lets templates branch with {{with}} or
+	// {{if}} on it.
+	"amountText": func(p *int64) string {
+		if p == nil {
+			return ""
+		}
+		return commaInt(*p)
 	},
 }
 
@@ -233,6 +247,101 @@ type GuestImportView struct {
 	RowErrors []string
 }
 
+// GiftsView is the data for one gathering's gift ledger page.
+type GiftsView struct {
+	Nav
+
+	Gathering model.Gathering
+	Gifts     []model.Gift
+
+	// TotalAmount sums the entries' cash amounts for the header summary;
+	// a gift that carried no cash contributes nothing.
+	TotalAmount int64
+}
+
+// GiftForm carries the raw form values as strings so invalid input can
+// be echoed back into the form untouched. Amount is numeric but arrives
+// as free-form text and is parsed server-side; GuestID is the giver
+// select's option value ("" when unlinked).
+type GiftForm struct {
+	Name        string
+	GuestID     string
+	Amount      string
+	Description string
+}
+
+// GiftFormView drives the shared create/edit gift form template.
+type GiftFormView struct {
+	Nav
+
+	// GatheringID scopes the form; the cancel link returns to the
+	// gathering's gift ledger.
+	GatheringID uuid.UUID
+	Form        GiftForm
+
+	// Guests fills the optional giver select with the gathering's guest
+	// list, in entry order.
+	Guests []model.Guest
+
+	// Action is where the form posts to: /gatherings/{gid}/gifts or
+	// /gatherings/{gid}/gifts/{giftID}.
+	Action string
+	// Title and SubmitLabel differentiate create from edit.
+	Title       string
+	SubmitLabel string
+
+	// DeleteAction is set only when editing; the template renders a
+	// delete button posting there.
+	DeleteAction string
+
+	// Error is an optional validation message shown above the fields.
+	Error string
+}
+
+// PrizesView is the data for one gathering's prize management page.
+type PrizesView struct {
+	Nav
+
+	Gathering model.Gathering
+	Prizes    []model.Prize
+
+	// TotalQuantity sums the tiers' quantities for the header summary.
+	TotalQuantity int
+}
+
+// PrizeForm carries the raw form values as strings so invalid input can
+// be echoed back into the form untouched. Quantity and Position are
+// numeric but arrive as free-form text and are parsed server-side.
+type PrizeForm struct {
+	Name     string
+	Quantity string
+	Position string
+}
+
+// PrizeFormView drives the shared create/edit prize form template.
+type PrizeFormView struct {
+	Nav
+
+	// GatheringID scopes the form; the cancel link returns to the
+	// gathering's prize list.
+	GatheringID uuid.UUID
+	Form        PrizeForm
+
+	// Action is where the form posts to: /gatherings/{gid}/prizes or
+	// /gatherings/{gid}/prizes/{prizeID}.
+	Action string
+	// Title and SubmitLabel differentiate create from edit.
+	Title       string
+	SubmitLabel string
+
+	// DeleteAction is set only when editing; the template renders a
+	// delete button posting there.
+	DeleteAction string
+
+	// Error is an optional validation message shown above the fields.
+	Error string
+}
+
 // SeatedTable is one table on the seating page together with the guests
 // seated at it.
 type SeatedTable struct {
@@ -268,6 +377,21 @@ type SeatingView struct {
 // DatetimeLocalLayout is the value format of <input type="datetime-local">
 // (YYYY-MM-DDTHH:MM), used both for parsing submissions and prefilling.
 const DatetimeLocalLayout = "2006-01-02T15:04"
+
+// commaInt renders i grouped in threes: 12000 → "12,000", -12000 →
+// "-12,000", 600 → "600". Negative amounts never render today (the form
+// rejects them), but grouping them correctly costs nothing.
+func commaInt(i int64) string {
+	s := strconv.FormatInt(i, 10)
+	var b strings.Builder
+	for i, r := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
 
 // FormatDatetimeLocal renders t for a datetime-local input; a nil or
 // zero time renders as empty.

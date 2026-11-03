@@ -51,6 +51,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerTableRoutes(mux)
 	h.registerGuestRoutes(mux)
 	h.registerSeatingRoutes(mux)
+	h.registerGiftRoutes(mux)
+	h.registerPrizeRoutes(mux)
 }
 
 // requireAccount resolves the signed-in account or redirects to the
