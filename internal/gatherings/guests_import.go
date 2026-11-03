@@ -2,7 +2,9 @@ package gatherings
 
 // This file serves the guest list import page nested under one of the
 // account's gatherings: uploading an Excel workbook that creates many
-// guests at once, and downloading the template the workbook must follow.
+// guests at once — seating each at a named table of the gathering when
+// the row asks for one — and downloading the template the workbook must
+// follow.
 
 import (
 	"bytes"
@@ -49,17 +51,21 @@ const (
 
 // importHeaders are the column titles the workbook's first row must
 // carry, in order. The download template ships exactly these, so a file
-// that disagrees was not built from it.
-var importHeaders = []string{"姓名", "帳號", "密碼"}
+// that disagrees was not built from it. The 桌次 column names one of the
+// gathering's tables; blank leaves the guest unseated for the seating
+// page.
+var importHeaders = []string{"姓名", "帳號", "密碼", "桌次"}
 
 // importRow is one guest candidate read from the workbook. row is the
 // row's 1-based number in the sheet — the header is row 1 — so messages
-// point at the row Excel itself displays.
+// point at the row Excel itself displays. table is the raw 桌次 cell,
+// settled against the gathering's tables by resolveImportTables.
 type importRow struct {
 	row      int
 	name     string
 	account  string
 	password string
+	table    string
 }
 
 // importGuestsForm renders the upload form.
@@ -109,6 +115,16 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 		}
 		rowErrs = append(rowErrs, credErrs...)
 	}
+	var tableIDs map[string]uuid.UUID
+	if msg == "" {
+		tableErrs, ids, err := h.resolveImportTables(r.Context(), g, rows)
+		if err != nil {
+			h.serverError(w, r, acc)
+			return
+		}
+		tableIDs = ids
+		rowErrs = append(rowErrs, tableErrs...)
+	}
 	if msg != "" || len(rowErrs) > 0 {
 		h.renderGuestImportError(w, acc, g, guestImportView(g.ID), msg, rowErrs)
 		return
@@ -117,12 +133,21 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	guests := make([]model.Guest, len(rows))
 	for i, row := range rows {
 		guests[i] = model.Guest{GatheringID: g.ID, Name: row.name, Account: row.account, Password: row.password}
+		if row.table != "" {
+			id := tableIDs[row.table]
+			guests[i].TableID = &id
+		}
 	}
 	// One Create call inserts the whole batch atomically. Validation ran
 	// against a preloaded snapshot, so a violation here means another
-	// request added a colliding guest in between — ask for a retry rather
-	// than guessing which row lost the race.
+	// request changed the gathered state in between — ask for a retry
+	// rather than guessing which row lost the race.
 	if err := h.db.WithContext(r.Context()).Create(&guests).Error; err != nil {
+		if isForeignKeyViolation(err) {
+			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
+				"上傳時指定的桌次已被刪除（可能有其他人同時編輯），請重新上傳。", nil)
+			return
+		}
 		switch uniqueConstraint(err) {
 		case accountUniqueIndex, passwordUniqueIndex:
 			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
@@ -136,7 +161,7 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 }
 
 // guestsImportTemplate streams the .xlsx template the upload must
-// follow: one header row of the three column titles and nothing else —
+// follow: one header row of the four column titles and nothing else —
 // an example guest row would risk being imported verbatim.
 func (h *Handler) guestsImportTemplate(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
@@ -149,11 +174,11 @@ func (h *Handler) guestsImportTemplate(w http.ResponseWriter, r *http.Request) {
 
 	book := excelize.NewFile()
 	sheet := book.GetSheetName(0)
-	if err := book.SetSheetRow(sheet, "A1", &[]any{"姓名", "帳號", "密碼"}); err != nil {
+	if err := book.SetSheetRow(sheet, "A1", &[]any{"姓名", "帳號", "密碼", "桌次"}); err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
-	for col, width := range map[string]float64{"A": 18, "B": 16, "C": 16} {
+	for col, width := range map[string]float64{"A": 18, "B": 16, "C": 16, "D": 18} {
 		if err := book.SetColWidth(sheet, col, col, width); err != nil {
 			h.serverError(w, r, acc)
 			return
@@ -188,7 +213,7 @@ func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg st
 		return nil, nil, msg
 	}
 	if len(sheetRows) == 0 || !importHeaderMatches(sheetRows[0], importHeaders) {
-		return nil, nil, "第一列欄位須為「姓名、帳號、密碼」，建議先下載範本填寫。"
+		return nil, nil, "第一列欄位須為「姓名、帳號、密碼、桌次」，建議先下載範本填寫。"
 	}
 
 	// GetRows indexes rows by their sheet number — skipped spacer rows
@@ -200,8 +225,9 @@ func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg st
 			name:     importCell(cells, 0),
 			account:  importCell(cells, 1),
 			password: importCell(cells, 2),
+			table:    importCell(cells, 3),
 		}
-		if row.name == "" && row.account == "" && row.password == "" {
+		if row.name == "" && row.account == "" && row.password == "" && row.table == "" {
 			continue // a spacer row between entries is harmless
 		}
 		switch {
@@ -216,6 +242,9 @@ func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg st
 			continue
 		case utf8.RuneCountInString(row.password) > maxNameRunes:
 			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：簽到密碼不得超過 255 字。", row.row))
+			continue
+		case utf8.RuneCountInString(row.table) > maxNameRunes:
+			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：桌次名稱不得超過 255 字。", row.row))
 			continue
 		}
 		rows = append(rows, row)
@@ -284,6 +313,40 @@ func (h *Handler) resolveImportCredentials(ctx context.Context, g *model.Gatheri
 		passwordRow[row.password] = row.row
 	}
 	return msgs, nil
+}
+
+// resolveImportTables settles every row's 桌次 cell against the
+// gathering's tables, matching by name: the IDs it returns seat the
+// import's guests. A name no table carries collects a message naming the
+// row — the host creates the table (or fixes the typo) and re-uploads
+// rather than the import silently inventing tables whose seat count it
+// would have to guess. Duplicate table names resolve to the first in
+// seating order, keeping the pick deterministic. The returned error
+// signals a database failure, not a validation problem.
+func (h *Handler) resolveImportTables(ctx context.Context, g *model.Gathering, rows []importRow) ([]string, map[string]uuid.UUID, error) {
+	var tables []model.Table
+	if err := h.db.WithContext(ctx).
+		Where("gathering_id = ?", g.ID).
+		Order("position ASC, created_at ASC").
+		Find(&tables).Error; err != nil {
+		return nil, nil, err
+	}
+	ids := make(map[string]uuid.UUID, len(tables))
+	for _, tbl := range tables {
+		if _, ok := ids[tbl.Name]; !ok {
+			ids[tbl.Name] = tbl.ID
+		}
+	}
+	var msgs []string
+	for _, row := range rows {
+		if row.table == "" {
+			continue
+		}
+		if _, ok := ids[row.table]; !ok {
+			msgs = append(msgs, fmt.Sprintf("第 %d 列：查無桌次「%s」，請先到桌次管理建立。", row.row, row.table))
+		}
+	}
+	return msgs, ids, nil
 }
 
 // generateImportCode draws a code that misses every value the import has

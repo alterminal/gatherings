@@ -8,7 +8,9 @@ package gatherings
 // signed-in area — but once a guest's credentials check out they get their
 // own lightweight session (a guest JWT in a /checkin-scoped cookie), and
 // re-opening the link shows their checked-in card without typing the pair
-// again.
+// again. Check-ins are only recorded while the gathering runs (status
+// started): the poster QR is printable long before the event, so the page
+// refuses early — and post-end — submissions instead of recording them.
 
 import (
 	"errors"
@@ -25,9 +27,27 @@ import (
 
 // Messages for the check-in page's failed submissions.
 const (
-	checkinBlankMsg    = "請輸入簽到帳號與密碼。"
-	checkinBadCredsMsg = "帳號或密碼不正確，請確認後再試一次。"
+	checkinBlankMsg      = "請輸入簽到帳號與密碼。"
+	checkinBadCredsMsg   = "帳號或密碼不正確，請確認後再試一次。"
+	checkinNotStartedMsg = "活動尚未開始，暫時無法簽到。"
+	checkinEndedMsg      = "活動已結束，無法簽到。"
 )
+
+// checkinClosedMsg reports why the gathering cannot take check-ins right
+// now, or "" while it can: a guest may check in only while the event runs.
+// The host flips the status from the dashboard, so before the start the
+// door QR is already in the wild but must not record arrivals, and after
+// the end it is too late to.
+func checkinClosedMsg(g *model.Gathering) string {
+	switch g.Status {
+	case model.GatheringStarted:
+		return ""
+	case model.GatheringEnded:
+		return checkinEndedMsg
+	default:
+		return checkinNotStartedMsg
+	}
+}
 
 // registerCheckinRoutes mounts the guest self check-in routes on mux. They
 // live at the top level rather than under /gatherings because a check-in
@@ -93,7 +113,11 @@ func (h *Handler) sessionGuest(w http.ResponseWriter, r *http.Request, g *model.
 // individual — the page shows nothing about the guest list until the
 // credentials check out. A guest this browser already checked in as (their
 // cookie verifies and still names a guest of this event) goes straight to
-// their card, which is what keeps them signed in across re-visits.
+// their card, which is what keeps them signed in across re-visits — the
+// recorded fact is shown again whatever the event's state. A session guest
+// whose check-in the host undid re-checks in only while the event runs;
+// visiting before the start or after the end holds them at the form with
+// the reason.
 func (h *Handler) checkinForm(w http.ResponseWriter, r *http.Request) {
 	g, ok := h.gatheringByKey(w, r)
 	if !ok {
@@ -103,15 +127,20 @@ func (h *Handler) checkinForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if guest != nil {
-		h.completeCheckin(w, r, g, guest)
-		return
-	}
-	h.render.Render(w, http.StatusOK, "checkin", web.CheckinView{
+	view := web.CheckinView{
 		Nav:       web.Nav{Hidden: true},
 		Key:       r.PathValue("key"),
 		Gathering: *g,
-	})
+	}
+	if guest != nil {
+		closed := checkinClosedMsg(g)
+		if guest.CheckinAt != nil || closed == "" {
+			h.completeCheckin(w, r, g, guest)
+			return
+		}
+		view.Error = closed
+	}
+	h.render.Render(w, http.StatusOK, "checkin", view)
 }
 
 // checkinSubmit checks a guest in with the account and password from the
@@ -121,7 +150,9 @@ func (h *Handler) checkinForm(w http.ResponseWriter, r *http.Request) {
 // guest also gets their session token, so re-opening the link keeps them
 // signed in without the pair again. A guest who is already checked in
 // keeps their original time, matching the host-operated toggle on the
-// guest list.
+// guest list. Submissions are taken only while the gathering runs: a
+// closed door is reported before the credentials are even read, and no
+// guest session starts.
 func (h *Handler) checkinSubmit(w http.ResponseWriter, r *http.Request) {
 	g, ok := h.gatheringByKey(w, r)
 	if !ok {
@@ -130,6 +161,11 @@ func (h *Handler) checkinSubmit(w http.ResponseWriter, r *http.Request) {
 	view := web.CheckinView{Nav: web.Nav{Hidden: true}, Key: r.PathValue("key"), Gathering: *g}
 	view.Account = strings.TrimSpace(r.FormValue("account"))
 	password := strings.TrimSpace(r.FormValue("password"))
+	if msg := checkinClosedMsg(g); msg != "" {
+		view.Error = msg
+		h.render.Render(w, http.StatusUnprocessableEntity, "checkin", view)
+		return
+	}
 	if view.Account == "" || password == "" {
 		view.Error = checkinBlankMsg
 		h.render.Render(w, http.StatusUnprocessableEntity, "checkin", view)

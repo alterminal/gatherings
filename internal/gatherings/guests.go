@@ -354,6 +354,14 @@ func uniqueConstraint(err error) string {
 	return ""
 }
 
+// isForeignKeyViolation reports whether err is PostgreSQL's
+// foreign-key-violation error (23503). A guest import hits it when a
+// table it resolved is deleted between validation and the batch insert.
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+}
+
 // parseGuestForm reads and validates the create/edit form. It returns
 // the form (always, for re-rendering) and a user-facing error message,
 // empty when the submission is valid. A blank account or password is

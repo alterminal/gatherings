@@ -19,7 +19,10 @@ import (
 // checkinWorld is the fixture the check-in page tests share: one banquet
 // with two guests and the gathering's check-in key, plus the path of the
 // page that key opens. The gathering is named without either guest's
-// name so tests can assert the page never leaks the guest list.
+// name so tests can assert the page never leaks the guest list, and is
+// created already started because the page only records check-ins while
+// the event runs — tests for the closed-door cases rewind the status
+// themselves.
 type checkinWorld struct {
 	banquet *model.Gathering
 	wang    *model.Guest
@@ -42,6 +45,7 @@ func newCheckinWorld(t *testing.T, db *gorm.DB) checkinWorld {
 			Name:        "文華婚宴",
 			Description: &desc,
 			StartsAt:    &starts,
+			Status:      model.GatheringStarted,
 		},
 	}
 	if err := db.Create(w.banquet).Error; err != nil {
@@ -82,7 +86,7 @@ func TestCheckinPageShowsGatheringNotGuests(t *testing.T) {
 		"文華婚宴",
 		"台北文華東方 3 樓宴會廳",
 		"2026-12-24 18:00",
-		"未開始",
+		"已開始",
 		`action="/checkin/8XQ2M7KT"`,
 		`name="account"`, `name="password"`,
 		"簽到帳號", "簽到密碼",
@@ -296,6 +300,55 @@ func TestCheckinAcceptsOtherGuestCredentials(t *testing.T) {
 	}
 }
 
+// TestCheckinSubmitRequiresStartedGathering guards the door's timing:
+// the poster QR is printable long before the event, but a check-in is
+// recorded only while the gathering runs. Submissions before the start
+// and after the end are refused without validating credentials or
+// starting a guest session.
+func TestCheckinSubmitRequiresStartedGathering(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status model.GatheringStatus
+		want   string
+	}{
+		{"not started", model.GatheringNotStarted, checkinNotStartedMsg},
+		{"ended", model.GatheringEnded, checkinEndedMsg},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testDB(t)
+			srv := newServer(t, db)
+			w := newCheckinWorld(t, db)
+			if err := db.Model(w.banquet).Update("status", tc.status).Error; err != nil {
+				t.Fatalf("set gathering status: %v", err)
+			}
+
+			form := url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}}
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, post(t, w.path, form, nil))
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422", rec.Code)
+			}
+			if body := rec.Body.String(); !strings.Contains(body, tc.want) {
+				t.Errorf("refusal missing %q", tc.want)
+			}
+			for _, c := range rec.Result().Cookies() {
+				if c.Name == "gatherings_guest_token" {
+					t.Error("refused submission must not start a guest session")
+				}
+			}
+			var checked int64
+			if err := db.Model(&model.Guest{}).
+				Where("gathering_id = ? AND checkin_at IS NOT NULL", w.banquet.ID).
+				Count(&checked).Error; err != nil {
+				t.Fatalf("count checked-in guests: %v", err)
+			}
+			if checked != 0 {
+				t.Errorf("checked-in guests = %d, want 0", checked)
+			}
+		})
+	}
+}
+
 // guestSessionCookie submits matching credentials on path and returns the
 // guest session cookie the success response set.
 func guestSessionCookie(t *testing.T, srv http.Handler, path string, form url.Values) *http.Cookie {
@@ -391,7 +444,7 @@ func TestCheckinSessionScopedToGathering(t *testing.T) {
 	srv := newServer(t, db)
 	w := newCheckinWorld(t, db)
 
-	other := &model.Gathering{OwnerID: w.banquet.OwnerID, Name: "其他尾牙"}
+	other := &model.Gathering{OwnerID: w.banquet.OwnerID, Name: "其他尾牙", Status: model.GatheringStarted}
 	if err := db.Create(other).Error; err != nil {
 		t.Fatalf("create other gathering: %v", err)
 	}
@@ -484,6 +537,85 @@ func TestCheckinSessionReChecksInAfterHostUndo(t *testing.T) {
 	}
 	if got.CheckinAt == nil {
 		t.Error("guest not re-checked in on re-visit")
+	}
+}
+
+// TestCheckinSessionReCheckInRequiresStartedGathering covers the session
+// path of the same timing rule: after the host undoes a check-in, a
+// re-visit restores it only while the gathering runs. Before the start
+// the session guest is held at the credential form with the reason
+// instead of being quietly checked back in.
+func TestCheckinSessionReCheckInRequiresStartedGathering(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	c := guestSessionCookie(t, srv, w.path,
+		url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}})
+	if err := db.Model(w.wang).Update("checkin_at", nil).Error; err != nil {
+		t.Fatalf("undo check-in: %v", err)
+	}
+	if err := db.Model(w.banquet).Update("status", model.GatheringNotStarted).Error; err != nil {
+		t.Fatalf("rewind gathering status: %v", err)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, w.path, nil)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, checkinNotStartedMsg) || !strings.Contains(body, `name="account"`) {
+		t.Error("held session guest must see the credential form with the reason")
+	}
+	if strings.Contains(body, "王小明") {
+		t.Error("page leaked the held guest's name")
+	}
+	var got model.Guest
+	if err := db.First(&got, w.wang.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.CheckinAt != nil {
+		t.Error("re-visit before the start must not check the guest in")
+	}
+}
+
+// TestCheckinCardSurvivesGatheringEnd keeps the card honest: a guest who
+// checked in while the event ran still sees it after the host ends the
+// event — showing the recorded fact again is not a new check-in.
+func TestCheckinCardSurvivesGatheringEnd(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	c := guestSessionCookie(t, srv, w.path,
+		url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}})
+	var before model.Guest
+	if err := db.First(&before, w.wang.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if err := db.Model(w.banquet).Update("status", model.GatheringEnded).Error; err != nil {
+		t.Fatalf("end gathering: %v", err)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, w.path, nil)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "已完成簽到") {
+		t.Error("an ended event must still show a checked-in guest their card")
+	}
+	var got model.Guest
+	if err := db.First(&got, w.wang.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.CheckinAt == nil || !got.CheckinAt.Equal(*before.CheckinAt) {
+		t.Errorf("CheckinAt = %v, want the original %v", got.CheckinAt, before.CheckinAt)
 	}
 }
 
