@@ -1,6 +1,7 @@
-// Command gseed mints a session cookie for an existing account so browser
+// Command gseed mints a login JWT cookie for an existing account so browser
 // E2E can run without real OIDC credentials. Temporary dev tool; run with
-// SESSION_SECRET from .env: go run ./cmd/gseed <account-uuid>.
+// JWT_SECRET (or the legacy SESSION_SECRET) from .env:
+// go run ./cmd/gseed <account-uuid>.
 package main
 
 import (
@@ -18,7 +19,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: gseed <account-uuid>")
 		os.Exit(2)
 	}
-	store := session.New(os.Getenv("SESSION_SECRET"))
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		secret = os.Getenv("SESSION_SECRET") // legacy name
+	}
+	if secret == "" {
+		fmt.Fprintln(os.Stderr, "JWT_SECRET is required")
+		os.Exit(1)
+	}
+	store := session.New(secret)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/", nil)
 	if err := store.SignIn(rec, req, uuid.MustParse(os.Args[1])); err != nil {

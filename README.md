@@ -16,7 +16,7 @@
 | 賓客管理 | ✅ 已完成 | 每場活動可建立賓客與簽到帳號、明文簽到密碼（皆可留空自動產生），帳號與密碼顯示於列表供主辦方發放；名單可下載 Excel 範本後批量匯入（單次上限 1000 位，任一列有誤整批不匯入並列出列號） |
 | 座位安排 | ✅ 已完成 | 座位安排頁可將賓客指派至桌次、移桌或取消入座；各桌顯示入座人數，超過座位數以紅字提示（不擋儲存），未入座賓客集中於下方；刪除桌次時賓客自動回到未入座 |
 | 現場總覽 | ✅ 已完成 | 每場活動的現場看板：切換未開始／已開始／已結束、簽到進度與比例、座位入座與超額桌次、禮金筆數與合計、獎項與名額統計、最新簽到名單；並可開啟簽到 QRCode 頁（新分頁）列印全場共用的門口簽到 QR；其餘現場控制功能將陸續加入 |
-| 簽到 | 🚧 部分完成 | 主辦方可於賓客管理頁標記／取消簽到，統計與最新名單顯示於現場總覽；賓客自助簽到頁已完成：掃描門口 QR 以簽到金鑰開啟 `/checkin/{key}` 顯示活動資訊，輸入該活動賓客的簽到帳號與密碼完成簽到（重複簽到保留原時間）；簽到金鑰每場活動一把、全場共用，於開啟 QR 頁時自動補發且沿用不換（海報印了不會失效） |
+| 簽到 | 🚧 部分完成 | 主辦方可於賓客管理頁標記／取消簽到，統計與最新名單顯示於現場總覽；賓客自助簽到頁已完成：掃描門口 QR 以簽到金鑰開啟 `/checkin/{key}` 顯示活動資訊，輸入該活動賓客的簽到帳號與密碼完成簽到（重複簽到保留原時間），簽到成功後發給賓客專屬 JWT（`/checkin` 作用域 cookie）保持登入，重新開啟連結直接顯示自己的簽到卡，無需再輸入帳號密碼；簽到金錦每場活動一把、全場共用，於開啟 QR 頁時自動補發且沿用不換（海報印了不會失效） |
 | 禮物登記 | ✅ 已完成 | 禮金簿：逐筆登記禮金（整數金額）或實物禮物（描述），至少填一項；送禮人可連結賓客名單（可不連，禮到人未到），依登記順序排列並統計禮金合計；刪除賓客僅解連不刪帳 |
 | 抽獎 | 🚧 進行中 | 獎品管理已完成：每場活動可建立獎項（名稱、名額 1–9999、抽獎順序），依順序排列並統計總名額；抽獎畫面與中獎名單以簽到功能為基礎，陸續加入 |
 
@@ -25,7 +25,7 @@
 - **語言**：Go 1.26（stdlib `net/http`，Go 1.22+ method routing，不使用框架）
 - **資料庫**：PostgreSQL + GORM（啟動時 AutoMigrate）
 - **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入
-- **Session**：[gorilla/sessions](https://github.com/gorilla/sessions) CookieStore（無 server 端狀態，重啟不失效）
+- **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
 - **前端**：server-rendered HTML（`embed.FS` 內嵌模板）
 - **QR Code**：[go-qrcode](https://github.com/skip2/go-qrcode)（產生簽到連結的 QR PNG）
 
@@ -40,7 +40,7 @@
 
 ```bash
 cp .env.example .env
-# 編輯 .env 填入 OIDC client 憑證，並產生 session secret：
+# 編輯 .env 填入 OIDC client 憑證，並產生 JWT 簽章金鑰：
 openssl rand -hex 32
 ```
 
@@ -64,7 +64,7 @@ go run ./cmd/server
 |---|---|---|
 | `PORT` | HTTP 監聽 port（預設 `3000`） | `3000` |
 | `DATABASE_URL` | PostgreSQL 連線字串 | `postgres://postgres:postgres@127.0.0.1:5432/gatherings_dev` |
-| `SESSION_SECRET` | Cookie session 加密金鑰（`openssl rand -hex 32`） | |
+| `JWT_SECRET` | 登入 JWT 的 HS256 簽章金鑰（`openssl rand -hex 32`；相容舊名 `SESSION_SECRET`） | |
 | `OIDC_WELL_KNOWN` | OIDC discovery 文件 URL，須以 `/.well-known/openid-configuration` 結尾 | `https://example.com/.well-known/openid-configuration` |
 | `OIDC_CLIENT_ID` | OIDC client ID | |
 | `OIDC_CLIENT_SECRET` | OIDC client secret | |
@@ -85,12 +85,13 @@ go run ./cmd/server
 | `GET/POST /gatherings/{id}/guests/import` 、 `GET .../import/template` | 賓客批量匯入：上傳 .xlsx 名單（姓名必填，帳號與密碼可留空自動產生）一次建立多位賓客；任一列有誤整批不匯入並列出列號；template 下載匯入範本 |
 | `GET /gatherings/{id}/gifts` 等 | 禮物登記：列表（依登記順序、禮金合計）、新增、編輯、刪除；金額與描述至少填一項，清空表示改成另一種禮物（非本人或不存在回 404） |
 | `GET /gatherings/{id}/prizes` 等 | 獎品管理：列表（依抽獎順序、總名額統計）、新增、編輯、刪除；名額為 1–9999 的整數，順序留空時新增排最後、編輯保留原值（非本人或不存在回 404） |
-| `GET/POST /checkin/{key}` | 賓客自助簽到頁（無需登入）：以簽到金鑰顯示對應活動的資訊，輸入該活動賓客的簽到帳號與密碼完成簽到；憑證決定簽到誰（金鑰只定位活動），重複簽到保留原時間，未知金鑰回 404 |
+| `GET/POST /checkin/{key}` | 賓客自助簽到頁（無需登入）：以簽到金錦顯示對應活動的資訊，輸入該活動賓客的簽到帳號與密碼完成簽到；憲證決定簽到誰（金錦只定位活動），重複簽到保留原時間，未知金錦回 404；簽到成功後設置賓客 JWT cookie，之後再開啟同連結直接顯示簽到卡（跨活動或賓客已刪的權杖退回帳號密碼表單） |
+| `POST /checkin/{key}/logout` | 清除賓客 JWT cookie 並轉回簽到頁（共享手機輪流簽到用；未知金錦回 404） |
 | `GET /gatherings/{id}/qrcodes` | 簽到 QRCode 頁（非本人或不存在回 404）：全場共用一張的門口簽到 QR（活動名稱、簽到連結 QR Code 與網址），列印後張貼於入口讓所有賓客掃同一張；缺少的金鑰於開啟時自動補發，既有金鑰沿用不重發；QR 內網址依當前瀏覽器網址產生 |
 | `GET /login` | 登入頁，支援 `?error=` 顯示失敗訊息 |
 | `GET /auth/start` | 產生 state / nonce / PKCE verifier，轉址到 OIDC provider |
-| `GET /callback` | 驗證 state 與 ID token、佈建帳號、建立 session |
-| `POST /logout` | 清除 session |
+| `GET /callback` | 驗證 state 與 ID token、佈建帳號、簽發登入 JWT |
+| `POST /logout` | 清除登入 cookie |
 
 ## 資料模型
 
@@ -111,7 +112,7 @@ cmd/server/main.go            # 組裝 config、DB、handlers，啟動 HTTP serv
 internal/config/              # .env 載入與環境變數驗證
 internal/auth/                # OIDC 流程、callback 處理、帳號佈建
 internal/gatherings/          # 活動、現場總覽、桌次、賓客、座位、禮物與獎品管理頁面（列表、建立、編輯、刪除），以及賓客自助簽到頁與簽到 QRCode 頁
-internal/session/             # gorilla CookieStore 包裝
+internal/session/             # 登入 JWT 簽發與驗證（主辦方與賓客兩種權杖，HttpOnly cookie，主辦方另支援 Bearer header）
 internal/model/               # GORM 資料模型（Account、OIDCIdentity、Gathering、Table、Guest、CheckinKey、Gift、Prize）
 internal/web/                 # 內嵌模板與 render helper
 ```

@@ -8,12 +8,12 @@ import (
 // validEnv is a complete environment for Load; individual tests tweak it.
 func validEnv() map[string]string {
 	return map[string]string{
-		"DATABASE_URL":     "postgres://postgres:postgres@127.0.0.1:5432/gatherings_dev",
-		"SESSION_SECRET":   "0123456789abcdef",
-		"OIDC_WELL_KNOWN":  "https://alterminal.com/.well-known/openid-configuration",
-		"OIDC_CLIENT_ID":   "pnOdV52Zoh43pLvCJTcqEw",
+		"DATABASE_URL":       "postgres://postgres:postgres@127.0.0.1:5432/gatherings_dev",
+		"JWT_SECRET":         "0123456789abcdef",
+		"OIDC_WELL_KNOWN":    "https://alterminal.com/.well-known/openid-configuration",
+		"OIDC_CLIENT_ID":     "pnOdV52Zoh43pLvCJTcqEw",
 		"OIDC_CLIENT_SECRET": "secret",
-		"OIDC_REDIRECT_URL": "http://localhost:3000/callback",
+		"OIDC_REDIRECT_URL":  "http://localhost:3000/callback",
 	}
 }
 
@@ -21,7 +21,7 @@ func setEnv(t *testing.T, env map[string]string) {
 	t.Helper()
 	// clearEnv covers keys not present in the given map.
 	for _, key := range []string{
-		"PORT", "DATABASE_URL", "SESSION_SECRET", "OIDC_WELL_KNOWN",
+		"PORT", "DATABASE_URL", "JWT_SECRET", "SESSION_SECRET", "OIDC_WELL_KNOWN",
 		"OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URL",
 	} {
 		t.Setenv(key, env[key]) // empty string unsets, as read by os.Getenv
@@ -73,7 +73,7 @@ func TestLoadInvalidPort(t *testing.T) {
 
 func TestLoadMissingRequired(t *testing.T) {
 	for _, key := range []string{
-		"DATABASE_URL", "SESSION_SECRET", "OIDC_WELL_KNOWN",
+		"DATABASE_URL", "JWT_SECRET", "OIDC_WELL_KNOWN",
 		"OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URL",
 	} {
 		env := validEnv()
@@ -84,6 +84,35 @@ func TestLoadMissingRequired(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("unset %s: Load error = %v, want it to mention %s", key, err, key)
 		}
+	}
+}
+
+func TestLoadLegacySessionSecretFallback(t *testing.T) {
+	env := validEnv()
+	env["SESSION_SECRET"] = env["JWT_SECRET"]
+	delete(env, "JWT_SECRET")
+	setEnv(t, env)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.JWTSecret != env["SESSION_SECRET"] {
+		t.Errorf("JWTSecret = %q, want the legacy SESSION_SECRET value", cfg.JWTSecret)
+	}
+}
+
+func TestLoadJWTSecretWinsOverLegacy(t *testing.T) {
+	env := validEnv()
+	env["SESSION_SECRET"] = "legacy-secret"
+	setEnv(t, env)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.JWTSecret != env["JWT_SECRET"] {
+		t.Errorf("JWTSecret = %q, want JWT_SECRET to win over SESSION_SECRET", cfg.JWTSecret)
 	}
 }
 

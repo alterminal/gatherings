@@ -61,7 +61,7 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
-	sessions := session.New(cfg.SessionSecret)
+	sessions := session.New(cfg.JWTSecret)
 	auth.NewHandler(provider, db, sessions, render).Register(mux)
 	gatherings.NewHandler(db, sessions, render).Register(mux)
 

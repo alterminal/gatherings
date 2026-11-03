@@ -28,14 +28,14 @@ type Config struct {
 	// DatabaseURL is the PostgreSQL DSN used by GORM.
 	DatabaseURL string
 
-	// SessionSecret keys the cookie session store (hex or raw bytes).
-	SessionSecret string
+	// JWTSecret signs the login JWTs (HS256; hex or raw bytes).
+	JWTSecret string
 
 	// OIDC settings for the single sign-on provider.
-	OIDCWellKnown  string // discovery document URL
-	OIDCIssuer     string // derived from WellKnown by trimming the suffix
-	OIDCClientID   string
-	OIDCSecret     string
+	OIDCWellKnown   string // discovery document URL
+	OIDCIssuer      string // derived from WellKnown by trimming the suffix
+	OIDCClientID    string
+	OIDCSecret      string
 	OIDCRedirectURL string
 }
 
@@ -44,12 +44,19 @@ func Load() (*Config, error) {
 	// Ignore a missing .env; environment variables alone are also fine.
 	_ = godotenv.Load()
 
+	// JWT_SECRET is the canonical name; SESSION_SECRET is the legacy
+	// cookie-store name, still honored so existing .env files keep working.
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		secret = os.Getenv("SESSION_SECRET")
+	}
+
 	cfg := &Config{
-		DatabaseURL:    os.Getenv("DATABASE_URL"),
-		SessionSecret:  os.Getenv("SESSION_SECRET"),
-		OIDCWellKnown:  strings.TrimRight(os.Getenv("OIDC_WELL_KNOWN"), "/"),
-		OIDCClientID:   os.Getenv("OIDC_CLIENT_ID"),
-		OIDCSecret:     os.Getenv("OIDC_CLIENT_SECRET"),
+		DatabaseURL:     os.Getenv("DATABASE_URL"),
+		JWTSecret:       secret,
+		OIDCWellKnown:   strings.TrimRight(os.Getenv("OIDC_WELL_KNOWN"), "/"),
+		OIDCClientID:    os.Getenv("OIDC_CLIENT_ID"),
+		OIDCSecret:      os.Getenv("OIDC_CLIENT_SECRET"),
 		OIDCRedirectURL: os.Getenv("OIDC_REDIRECT_URL"),
 	}
 
@@ -57,8 +64,8 @@ func Load() (*Config, error) {
 	if cfg.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
-	if cfg.SessionSecret == "" {
-		errs = append(errs, errors.New("SESSION_SECRET is required"))
+	if cfg.JWTSecret == "" {
+		errs = append(errs, errors.New("JWT_SECRET is required"))
 	}
 	if cfg.OIDCWellKnown == "" {
 		errs = append(errs, errors.New("OIDC_WELL_KNOWN is required"))

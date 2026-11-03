@@ -19,6 +19,10 @@
   {{else}}
   <p class="sub">已為您完成簽到，歡迎入場！</p>
   {{end}}
+  <p class="sub">此裝置已記住您的簽到身分，重新開啟簽到連結時無需再次輸入帳號密碼。</p>
+  <form method="post" action="/checkin/{{.Key}}/logout">
+    <button class="btn inline" type="submit">切換賓客身分</button>
+  </form>
 </div>
 {{else}}
 <div class="card">

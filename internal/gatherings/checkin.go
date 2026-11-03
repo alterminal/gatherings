@@ -3,9 +3,12 @@ package gatherings
 // This file serves the guest-facing self check-in page that a gathering's
 // check-in key opens (/checkin/{key}): the event's information, plus the
 // account and password each guest received from the host, which together
-// check exactly one guest of that gathering in. It is the one page outside
-// the signed-in area — guests are entries on an invite list, not
-// application accounts.
+// check exactly one guest of that gathering in. Guests are entries on an
+// invite list, not application accounts, so the page lives outside the
+// signed-in area — but once a guest's credentials check out they get their
+// own lightweight session (a guest JWT in a /checkin-scoped cookie), and
+// re-opening the link shows their checked-in card without typing the pair
+// again.
 
 import (
 	"errors"
@@ -13,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"gatherings/internal/model"
@@ -32,6 +36,7 @@ const (
 func (h *Handler) registerCheckinRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /checkin/{key}", h.checkinForm)
 	mux.HandleFunc("POST /checkin/{key}", h.checkinSubmit)
+	mux.HandleFunc("POST /checkin/{key}/logout", h.checkinLogout)
 }
 
 // gatheringByKey resolves the URL's check-in key to the gathering whose
@@ -58,14 +63,48 @@ func (h *Handler) gatheringByKey(w http.ResponseWriter, r *http.Request) (*model
 	}
 }
 
+// sessionGuest resolves the guest the request's guest session names,
+// within the gathering the key opened. It returns nil (with ok true) when
+// there is no usable session — no cookie, a foreign event's token, or a
+// guest since deleted — and the caller falls back to the credential form;
+// ok false means the error page is already rendered.
+func (h *Handler) sessionGuest(w http.ResponseWriter, r *http.Request, g *model.Gathering) (*model.Guest, bool) {
+	id := h.sessions.GuestID(r)
+	if id == uuid.Nil {
+		return nil, true
+	}
+	var guest model.Guest
+	err := h.db.WithContext(r.Context()).
+		First(&guest, "id = ? AND gathering_id = ?", id, g.ID).Error
+	switch {
+	case err == nil:
+		return &guest, true
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return nil, true
+	default:
+		h.serverError(w, r, nil)
+		return nil, false
+	}
+}
+
 // checkinForm renders the check-in page for one key: the gathering's
 // information so the guest can confirm they are at the right event, and
 // the account and password form. The key names the event, not any
 // individual — the page shows nothing about the guest list until the
-// credentials check out.
+// credentials check out. A guest this browser already checked in as (their
+// cookie verifies and still names a guest of this event) goes straight to
+// their card, which is what keeps them signed in across re-visits.
 func (h *Handler) checkinForm(w http.ResponseWriter, r *http.Request) {
 	g, ok := h.gatheringByKey(w, r)
 	if !ok {
+		return
+	}
+	guest, ok := h.sessionGuest(w, r, g)
+	if !ok {
+		return
+	}
+	if guest != nil {
+		h.completeCheckin(w, r, g, guest)
 		return
 	}
 	h.render.Render(w, http.StatusOK, "checkin", web.CheckinView{
@@ -78,9 +117,11 @@ func (h *Handler) checkinForm(w http.ResponseWriter, r *http.Request) {
 // checkinSubmit checks a guest in with the account and password from the
 // form. The key opened the event's door; the credentials say who walked
 // through it — within the gathering they name exactly one guest, so every
-// guest scans the same poster QR and types their own pair. A guest who is
-// already checked in keeps their original time, matching the
-// host-operated toggle on the guest list.
+// guest scans the same poster QR and types their own pair. On success the
+// guest also gets their session token, so re-opening the link keeps them
+// signed in without the pair again. A guest who is already checked in
+// keeps their original time, matching the host-operated toggle on the
+// guest list.
 func (h *Handler) checkinSubmit(w http.ResponseWriter, r *http.Request) {
 	g, ok := h.gatheringByKey(w, r)
 	if !ok {
@@ -105,17 +146,53 @@ func (h *Handler) checkinSubmit(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.serverError(w, r, nil)
 	default:
-		view.AlreadyCheckedIn = guest.CheckinAt != nil
-		if !view.AlreadyCheckedIn {
-			now := time.Now()
-			if err := h.db.WithContext(r.Context()).
-				Model(&guest).Update("checkin_at", now).Error; err != nil {
-				h.serverError(w, r, nil)
-				return
-			}
-			guest.CheckinAt = &now
+		if err := h.sessions.GuestSignIn(w, r, guest.ID); err != nil {
+			h.serverError(w, r, nil)
+			return
 		}
-		view.Guest = &guest
-		h.render.Render(w, http.StatusOK, "checkin", view)
+		h.completeCheckin(w, r, g, &guest)
 	}
+}
+
+// completeCheckin finishes a check-in for a guest the request already
+// named — by credentials just submitted, or by the guest session a
+// re-visit presented — and renders the success card. It writes checkin_at
+// only when absent so a repeat keeps the original time; the card then
+// reports the earlier state instead of claiming a fresh check-in.
+func (h *Handler) completeCheckin(w http.ResponseWriter, r *http.Request, g *model.Gathering, guest *model.Guest) {
+	view := web.CheckinView{
+		Nav:       web.Nav{Hidden: true},
+		Key:       r.PathValue("key"),
+		Gathering: *g,
+		Guest:     guest,
+	}
+	view.AlreadyCheckedIn = guest.CheckinAt != nil
+	if !view.AlreadyCheckedIn {
+		now := time.Now()
+		if err := h.db.WithContext(r.Context()).
+			Model(guest).Update("checkin_at", now).Error; err != nil {
+			h.serverError(w, r, nil)
+			return
+		}
+		guest.CheckinAt = &now
+	}
+	h.render.Render(w, http.StatusOK, "checkin", view)
+}
+
+// checkinLogout ends the guest session this browser holds for the key's
+// page: the guest cookie is cleared and the guest lands back on the
+// credential form. That is the shared-phone-at-the-door case — the next
+// person to scan the poster QR checks in as themselves, not as whoever
+// used the phone before them. The key is resolved first so an unknown one
+// stays a plain 404, like every other check-in route.
+func (h *Handler) checkinLogout(w http.ResponseWriter, r *http.Request) {
+	_, ok := h.gatheringByKey(w, r)
+	if !ok {
+		return
+	}
+	if err := h.sessions.GuestSignOut(w, r); err != nil {
+		h.serverError(w, r, nil)
+		return
+	}
+	http.Redirect(w, r, "/checkin/"+r.PathValue("key"), http.StatusSeeOther)
 }

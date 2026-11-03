@@ -295,3 +295,248 @@ func TestCheckinAcceptsOtherGuestCredentials(t *testing.T) {
 		t.Error("a guest was checked in by someone else's credentials")
 	}
 }
+
+// guestSessionCookie submits matching credentials on path and returns the
+// guest session cookie the success response set.
+func guestSessionCookie(t *testing.T, srv http.Handler, path string, form url.Values) *http.Cookie {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, path, form, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("submit credentials: status = %d, want 200", rec.Code)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "gatherings_guest_token" {
+			return c
+		}
+	}
+	t.Fatal("successful check-in set no guest session cookie")
+	return nil
+}
+
+// TestCheckinSubmitStartsGuestSession covers the feature's core: checking
+// in sets a guest session cookie, and re-opening the same link with it
+// renders the guest's card directly — no form, no retyping — which is
+// what staying signed in means at the door.
+func TestCheckinSubmitStartsGuestSession(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	c := guestSessionCookie(t, srv, w.path,
+		url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}})
+
+	r := httptest.NewRequest(http.MethodGet, w.path, nil)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"已完成簽到", "王小明", "切換賓客身分"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("re-visit card missing %q", want)
+		}
+	}
+	if strings.Contains(body, `name="account"`) {
+		t.Error("re-visit with a guest session must not show the credential form")
+	}
+}
+
+// TestCheckinSessionKeepsOriginalTime pre-checks the guest in from the
+// host side, then re-visits with a session minted afterwards: the card
+// reports the earlier state and the original time survives, exactly like
+// a repeat submission does.
+func TestCheckinSessionKeepsOriginalTime(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	c := guestSessionCookie(t, srv, w.path,
+		url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}})
+	first := time.Date(2026, 1, 2, 17, 5, 0, 0, time.Local)
+	if err := db.Model(w.wang).Update("checkin_at", first).Error; err != nil {
+		t.Fatalf("move check-in time: %v", err)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, w.path, nil)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"已完成簽到", "17:05", "無需重複簽到"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("re-visit card missing %q", want)
+		}
+	}
+	var got model.Guest
+	if err := db.First(&got, w.wang.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.CheckinAt == nil || !got.CheckinAt.Equal(first) {
+		t.Errorf("CheckinAt = %v, want the original %v", got.CheckinAt, first)
+	}
+}
+
+// TestCheckinSessionScopedToGathering checks that a guest session from one
+// event does not open another event's page: the guest is looked up within
+// the gathering the key resolved to, so a foreign token degrades to the
+// credential form and leaks nothing.
+func TestCheckinSessionScopedToGathering(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	other := &model.Gathering{OwnerID: w.banquet.OwnerID, Name: "其他尾牙"}
+	if err := db.Create(other).Error; err != nil {
+		t.Fatalf("create other gathering: %v", err)
+	}
+	chen := &model.Guest{GatheringID: other.ID, Name: "陳大同", Account: "CHEN03", Password: "CCCCCC"}
+	if err := db.Create(chen).Error; err != nil {
+		t.Fatalf("create other guest: %v", err)
+	}
+	if err := db.Create(&model.CheckinKey{GatheringID: other.ID, Key: "OTHERKEY"}).Error; err != nil {
+		t.Fatalf("create other key: %v", err)
+	}
+	c := guestSessionCookie(t, srv, "/checkin/OTHERKEY",
+		url.Values{"account": {"CHEN03"}, "password": {"CCCCCC"}})
+
+	r := httptest.NewRequest(http.MethodGet, w.path, nil)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="account"`) {
+		t.Error("a foreign event's guest session must fall back to the credential form")
+	}
+	for _, leak := range []string{"王小明", "陳大同"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("page leaked guest name %q through a foreign session", leak)
+		}
+	}
+}
+
+// TestCheckinSessionDeletedGuest drops the guest a cookie names and
+// re-visits: the page falls back to the credential form rather than
+// erroring — a stale token names nobody.
+func TestCheckinSessionDeletedGuest(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	c := guestSessionCookie(t, srv, w.path,
+		url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}})
+	if err := db.Delete(w.wang).Error; err != nil {
+		t.Fatalf("delete guest: %v", err)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, w.path, nil)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="account"`) {
+		t.Error("a deleted guest's session must fall back to the credential form")
+	}
+	if strings.Contains(body, "王小明") {
+		t.Error("page leaked a deleted guest's name")
+	}
+}
+
+// TestCheckinSessionReChecksInAfterHostUndo documents the re-visit
+// semantics: the cookie proves who the guest is, and opening the event's
+// check-in page is the intent to be checked in — so after the host undoes
+// a check-in, the guest's next visit restores it with a fresh time.
+func TestCheckinSessionReChecksInAfterHostUndo(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	c := guestSessionCookie(t, srv, w.path,
+		url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}})
+	if err := db.Model(w.wang).Update("checkin_at", nil).Error; err != nil {
+		t.Fatalf("undo check-in: %v", err)
+	}
+
+	r := httptest.NewRequest(http.MethodGet, w.path, nil)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "簽到成功") {
+		t.Error("re-visit after a host undo must check the guest back in")
+	}
+	var got model.Guest
+	if err := db.First(&got, w.wang.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.CheckinAt == nil {
+		t.Error("guest not re-checked in on re-visit")
+	}
+}
+
+// TestCheckinLogoutSwitchesGuest exercises the shared-phone-at-the-door
+// flow: clearing the guest session redirects back to the page, which is
+// the credential form again — the next person checks in as themselves.
+// An unknown key stays a plain 404.
+func TestCheckinLogoutSwitchesGuest(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	c := guestSessionCookie(t, srv, w.path,
+		url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}})
+
+	r := httptest.NewRequest(http.MethodPost, w.path+"/logout", nil)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != w.path {
+		t.Errorf("Location = %q, want %q", loc, w.path)
+	}
+	var cleared *http.Cookie
+	for _, cc := range rec.Result().Cookies() {
+		if cc.Name == "gatherings_guest_token" {
+			cleared = cc
+		}
+	}
+	if cleared == nil || cleared.MaxAge >= 0 || cleared.Value != "" {
+		t.Fatalf("logout Set-Cookie = %+v, want an expired empty guest cookie", cleared)
+	}
+
+	r2 := httptest.NewRequest(http.MethodGet, w.path, nil)
+	r2.AddCookie(cleared)
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, r2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("status after logout = %d, want 200", rec2.Code)
+	}
+	body := rec2.Body.String()
+	if !strings.Contains(body, `name="account"`) {
+		t.Error("page after logout must be the credential form")
+	}
+	if strings.Contains(body, "王小明") {
+		t.Error("page after logout leaked the previous guest's name")
+	}
+
+	rec3 := httptest.NewRecorder()
+	srv.ServeHTTP(rec3, httptest.NewRequest(http.MethodPost, "/checkin/NOPE/logout", nil))
+	if rec3.Code != http.StatusNotFound {
+		t.Errorf("logout with unknown key: status = %d, want 404", rec3.Code)
+	}
+}
