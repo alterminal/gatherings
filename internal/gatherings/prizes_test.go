@@ -377,7 +377,7 @@ func TestUpdatePrizeStatus(t *testing.T) {
 	base := prizesBase(g.ID) + "/" + prize.ID.String() + "/status"
 
 	// A new tier waits for its draw; the list shows the badge and the
-	// switcher marks the current status selected.
+	// switcher disables the button of the current status.
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
@@ -386,7 +386,7 @@ func TestUpdatePrizeStatus(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"status-badge pending", "等待",
-		`<option value="pending" selected`, `action="` + base + `"`,
+		`name="status" value="pending"`, `type="submit" disabled>等待</button>`, `action="` + base + `"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("prize list missing %q", want)
@@ -407,7 +407,7 @@ func TestUpdatePrizeStatus(t *testing.T) {
 		t.Errorf("Status after switch = %q, want %q", got.Status, model.PrizeDrawing)
 	}
 
-	// A drawn tier renders the drawn badge and its selected option.
+	// A drawn tier renders the drawn badge and its button disabled.
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, base, url.Values{"status": {"drawn"}}, ownerReq))
 	if rec.Code != http.StatusSeeOther {
@@ -416,7 +416,7 @@ func TestUpdatePrizeStatus(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
 	body = rec.Body.String()
-	for _, want := range []string{"status-badge drawn", "已抽完", `<option value="drawn" selected`} {
+	for _, want := range []string{"status-badge drawn", "已抽完", `type="submit" disabled>已抽完</button>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("prize list after drawing missing %q", want)
 		}

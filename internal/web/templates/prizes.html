@@ -21,14 +21,20 @@
           <span class="gathering-name">{{.Name}}</span>
           <span class="gathering-meta">{{.Quantity}} 名 · 順序 {{.Position}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
         </a>
-        <form class="seat-form" method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
-          <select name="status" aria-label="切換「{{.Name}}」的抽獎狀態">
-            <option value="pending"{{if eq .Status "pending"}} selected{{end}}>等待</option>
-            <option value="drawing"{{if eq .Status "drawing"}} selected{{end}}>正在抽獎</option>
-            <option value="drawn"{{if eq .Status "drawn"}} selected{{end}}>已抽完</option>
-          </select>
-          <button class="btn-ghost compact" type="submit">切換</button>
-        </form>
+        <div class="status-actions" role="group" aria-label="切換「{{.Name}}」的抽獎狀態">
+          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
+            <input type="hidden" name="status" value="pending">
+            <button class="btn-ghost compact" type="submit"{{if eq .Status "pending"}} disabled{{end}}>等待</button>
+          </form>
+          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
+            <input type="hidden" name="status" value="drawing">
+            <button class="btn-ghost compact" type="submit"{{if eq .Status "drawing"}} disabled{{end}}>正在抽獎</button>
+          </form>
+          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
+            <input type="hidden" name="status" value="drawn">
+            <button class="btn-ghost compact" type="submit"{{if eq .Status "drawn"}} disabled{{end}}>已抽完</button>
+          </form>
+        </div>
         <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/delete">
           <button class="btn-danger compact" type="submit"
                   onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
