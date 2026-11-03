@@ -268,6 +268,26 @@ func TestRenderNav(t *testing.T) {
 			},
 			want: []string{"編輯獎品", "儲存變更", "刪除獎品", "/delete", "名額必須是 1 以上的整數。"},
 		},
+		{
+			page: "draw",
+			data: DrawView{
+				// The draw screen renders without navigation or controls.
+				Nav:       Nav{Hidden: true},
+				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
+				Prizes:    []model.Prize{{ID: tid, Name: "三獎：保溫杯", Quantity: 10, Status: model.PrizeDrawing}},
+			},
+			want:    []string{"年終尾牙", "抽獎進行中", "三獎：保溫杯", "名額 10 名"},
+			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`, "登出", "<form", "<button", "<a "},
+		},
+		{
+			page: "draw",
+			data: DrawView{
+				Nav:       Nav{Hidden: true},
+				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
+			},
+			want:    []string{"年終尾牙", "目前沒有進行中的抽獎"},
+			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, "<form", "<button", "<a ", "抽獎進行中"},
+		},
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()

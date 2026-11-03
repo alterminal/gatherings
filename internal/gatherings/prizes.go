@@ -4,8 +4,8 @@ package gatherings
 // the account's gatherings: listing the lottery's prize tiers in draw
 // order, creating, editing and deleting them, and switching each tier's
 // draw status (等待／正在抽獎／已抽完) by hand. The tiers define what a
-// draw will hand out — see model.Prize — but no winners are recorded
-// here yet; the draw pages come later, on top of check-in.
+// draw will hand out — see model.Prize; the draw screen shows the tiers
+// marked 正在抽獎, while winner records will build on check-in later.
 
 import (
 	"errors"

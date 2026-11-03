@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -401,6 +401,16 @@ type PrizesView struct {
 
 	// TotalQuantity sums the tiers' quantities for the header summary.
 	TotalQuantity int
+}
+
+// DrawView is the data for one gathering's projected draw screen. It
+// carries only the tiers currently being drawn; the screen has no
+// navigation and no controls.
+type DrawView struct {
+	Nav
+
+	Gathering model.Gathering
+	Prizes    []model.Prize
 }
 
 // PrizeForm carries the raw form values as strings so invalid input can

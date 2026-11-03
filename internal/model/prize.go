@@ -44,9 +44,9 @@ type Prize struct {
 	// Status is the tier's draw lifecycle stage. It starts at
 	// PrizePending, moves to PrizeDrawing while the tier is being drawn
 	// on stage and PrizeDrawn once its whole quota has been handed out.
-	// The database defaults new rows to PrizePending; the draw pages to
-	// come advance it, until then the host switches it by hand on the
-	// prize list. Like the gathering status, transitions are
+	// The database defaults new rows to PrizePending; the host switches it
+	// on the prize list, and the draw screen shows the tier while it is
+	// PrizeDrawing. Like the gathering status, transitions are
 	// unrestricted so a mistaken switch can be corrected.
 	Status PrizeStatus `gorm:"size:32;not null;default:pending" json:"status"`
 

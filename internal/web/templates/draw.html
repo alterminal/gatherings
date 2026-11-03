@@ -1,0 +1,21 @@
+{{define "title"}}抽獎大屏 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="draw-screen">
+  <header class="draw-head">
+    <p class="draw-gathering">{{.Gathering.Name}}</p>
+    {{if .Prizes}}<h1 class="draw-heading">抽獎進行中</h1>{{end}}
+  </header>
+  {{if .Prizes}}
+  <ul class="draw-prizes">
+    {{range .Prizes}}
+    <li class="draw-prize">
+      <span class="draw-prize-name">{{.Name}}</span>
+      <span class="draw-prize-quota">名額 {{.Quantity}} 名</span>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="draw-empty">目前沒有進行中的抽獎</p>
+  {{end}}
+</div>
+{{end}}
