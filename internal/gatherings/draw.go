@@ -1,14 +1,16 @@
 package gatherings
 
 // This file serves the draw screen (抽獎大屏) of one of the account's
-// gatherings: the page the host projects during the lottery. It lists only
-// the prize tiers currently being drawn, with no navigation and no controls
-// — switching a tier to 正在抽獎 on the prize management page is what puts it
-// on the screen. On stage each tier also rolls through the names of the
-// guests who have checked in, at random, so the room sees that the draw is
-// running and who is in it. The screen follows those switches on its own:
-// an SSE stream (/draw/events) pushes the current tiers and guest names
-// whenever they change, so nobody has to reload the projector.
+// gatherings: the page the host projects during the lottery. It lists the
+// prize tiers that are on stage — 等待抽獎 and 正在抽獎 — with no navigation
+// and no controls; switching a tier's status on the prize management page
+// is what puts it on the screen. A waiting tier is the announcement of the
+// prize coming up, shown as a card that does not roll guest names; a tier
+// being drawn rolls through the names of the guests who have checked in, at
+// random, so the room sees that the draw is running and who is in it. The
+// screen follows those switches on its own: an SSE stream (/draw/events)
+// pushes the current tiers and guest names whenever they change, so nobody
+// has to reload the projector.
 
 import (
 	"context"
@@ -38,10 +40,11 @@ func (h *Handler) registerDrawRoutes(mux *http.ServeMux) {
 }
 
 // drawScreen renders the projected lottery view: the gathering's name and
-// the tiers whose status is 正在抽獎, in draw order. Pending and drawn tiers
-// stay off the screen so the audience only sees the prize being handed out.
-// While a tier is on stage its card rolls through the checked-in guests'
-// names, showing the audience that the draw is running.
+// the tiers on stage — 等待抽獎 and 正在抽獎 — in draw order. Pending and
+// drawn tiers stay off the screen so the audience only sees what is being
+// handed out (or announced as coming up). While a tier is being drawn its
+// card rolls through the checked-in guests' names, showing the audience
+// that the draw is running; a waiting tier shows the prize without names.
 func (h *Handler) drawScreen(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -62,6 +65,7 @@ func (h *Handler) drawScreen(w http.ResponseWriter, r *http.Request) {
 		Nav:       web.Nav{Hidden: true},
 		Gathering: *g,
 		Prizes:    status.Prizes,
+		Drawing:   status.Drawing,
 		Guests:    status.Guests,
 		EventsURL: drawPath(g.ID) + "/events",
 	})
@@ -150,34 +154,44 @@ func (h *Handler) drawEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// drawingPrizes loads the tiers the draw screen shows: the gathering's
-// prizes whose status is 正在抽獎, in draw order.
-func (h *Handler) drawingPrizes(ctx context.Context, gatheringID uuid.UUID) ([]model.Prize, error) {
+// stagedPrizes loads the tiers the draw screen shows: the gathering's
+// prizes whose status is 等待抽獎 or 正在抽獎, in draw order. Waiting tiers
+// announce the prizes coming up; drawing tiers are the ones on stage.
+func (h *Handler) stagedPrizes(ctx context.Context, gatheringID uuid.UUID) ([]model.Prize, error) {
 	var prizes []model.Prize
 	err := h.db.WithContext(ctx).
-		Where("gathering_id = ? AND status = ?", gatheringID, model.PrizeDrawing).
+		Where("gathering_id = ? AND status IN ?", gatheringID, []model.PrizeStatus{model.PrizeWaiting, model.PrizeDrawing}).
 		Order("position ASC, created_at ASC").
 		Find(&prizes).Error
 	return prizes, err
 }
 
-// drawStatus assembles the live part of the draw screen: the tiers being
-// drawn and, while there are any, the names of the guests who have checked
-// in. The names are only loaded when a tier is on stage, since the empty
-// screen has no card to roll them in.
+// drawStatus assembles the live part of the draw screen: the tiers on
+// stage (等待抽獎／正在抽獎) and, while a tier is actually being drawn, the
+// names of the guests who have checked in — they are the pool its card
+// rolls through, while waiting tiers are announced without names. The
+// names are only loaded when a tier is being drawn, since waiting-only
+// cards roll nothing.
 func (h *Handler) drawStatus(ctx context.Context, gatheringID uuid.UUID) (web.DrawStatusView, error) {
-	prizes, err := h.drawingPrizes(ctx, gatheringID)
+	prizes, err := h.stagedPrizes(ctx, gatheringID)
 	if err != nil {
 		return web.DrawStatusView{}, err
 	}
+	drawing := false
+	for _, prize := range prizes {
+		if prize.Status == model.PrizeDrawing {
+			drawing = true
+			break
+		}
+	}
 	var guests []string
-	if len(prizes) > 0 {
+	if drawing {
 		guests, err = h.checkedInGuestNames(ctx, gatheringID)
 		if err != nil {
 			return web.DrawStatusView{}, err
 		}
 	}
-	return web.DrawStatusView{Prizes: prizes, Guests: guests}, nil
+	return web.DrawStatusView{Prizes: prizes, Guests: guests, Drawing: drawing}, nil
 }
 
 // checkedInGuestNames lists the names of the gathering's guests who have

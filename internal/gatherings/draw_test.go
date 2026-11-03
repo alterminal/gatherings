@@ -31,7 +31,7 @@ func TestDrawScreenRequiresSignIn(t *testing.T) {
 	}
 }
 
-func TestDrawScreenShowsOnlyDrawingPrizes(t *testing.T) {
+func TestDrawScreenShowsStagedPrizes(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -48,10 +48,11 @@ func TestDrawScreenShowsOnlyDrawingPrizes(t *testing.T) {
 
 	base := time.Now().Truncate(time.Microsecond)
 	for _, prize := range []model.Prize{
-		{GatheringID: g.ID, Name: "等待中的頭獎", Quantity: 1, Position: 0, Status: model.PrizePending, CreatedAt: base},
-		{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1, Status: model.PrizeDrawing, CreatedAt: base},
-		{GatheringID: g.ID, Name: "加碼獎：耳機", Quantity: 2, Position: 2, Status: model.PrizeDrawing, CreatedAt: base},
-		{GatheringID: g.ID, Name: "已抽完的獎", Quantity: 1, Position: 3, Status: model.PrizeDrawn, CreatedAt: base},
+		{GatheringID: g.ID, Name: "未登場的頭獎", Quantity: 1, Position: 0, Status: model.PrizePending, CreatedAt: base},
+		{GatheringID: g.ID, Name: "等待抽獎的二獎", Quantity: 3, Position: 1, Status: model.PrizeWaiting, CreatedAt: base},
+		{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 2, Status: model.PrizeDrawing, CreatedAt: base},
+		{GatheringID: g.ID, Name: "加碼獎：耳機", Quantity: 2, Position: 3, Status: model.PrizeDrawing, CreatedAt: base},
+		{GatheringID: g.ID, Name: "已抽完的獎", Quantity: 1, Position: 4, Status: model.PrizeDrawn, CreatedAt: base},
 		{GatheringID: foreign.ID, Name: "別場進行中的獎", Quantity: 1, Position: 1, Status: model.PrizeDrawing, CreatedAt: base},
 	} {
 		if err := db.Create(&prize).Error; err != nil {
@@ -78,8 +79,12 @@ func TestDrawScreenShowsOnlyDrawingPrizes(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"年終尾牙", "抽獎進行中", "三獎：保溫杯", "名額 10 名", "加碼獎：耳機", "名額 2 名",
-		// The checked-in guest is the pool the prize cards roll through.
+		"年終尾牙", "抽獎進行中",
+		// The waiting tier is announced alongside the ones being drawn,
+		// as a card without a rolling name.
+		"等待抽獎的二獎", "名額 3 名", `class="draw-prize waiting"`, `class="draw-prize-waiting"`, "等待抽獎",
+		"三獎：保溫杯", "名額 10 名", "加碼獎：耳機", "名額 2 名",
+		// The checked-in guest is the pool the drawing cards roll through.
 		"王小明", `class="draw-roll"`, `class="draw-guests"`,
 		`data-events-url="` + drawPath(g.ID) + `/events"`, "EventSource",
 	} {
@@ -87,20 +92,69 @@ func TestDrawScreenShowsOnlyDrawingPrizes(t *testing.T) {
 			t.Errorf("draw screen missing %q", want)
 		}
 	}
-	for _, notWant := range []string{"等待中的頭獎", "已抽完的獎", "別場進行中的獎", "李小美", "外人的賓客"} {
+	// Only the tiers being drawn roll a guest name; the waiting card must
+	// not grow one.
+	if got := strings.Count(body, `class="draw-roll"`); got != 2 {
+		t.Errorf("draw screen has %d rolling names, want 2 (one per drawing tier)", got)
+	}
+	for _, notWant := range []string{"未登場的頭獎", "已抽完的獎", "別場進行中的獎", "李小美", "外人的賓客"} {
 		if strings.Contains(body, notWant) {
 			t.Errorf("draw screen unexpectedly shows %q", notWant)
 		}
 	}
-	first := strings.Index(body, "三獎：保溫杯")
-	second := strings.Index(body, "加碼獎：耳機")
-	if first < 0 || second < 0 || first > second {
-		t.Errorf("draw prizes out of order (三獎 index %d, 加碼獎 index %d)", first, second)
+	first := strings.Index(body, "等待抽獎的二獎")
+	second := strings.Index(body, "三獎：保溫杯")
+	third := strings.Index(body, "加碼獎：耳機")
+	if first < 0 || second < 0 || third < 0 || first > second || second > third {
+		t.Errorf("draw prizes out of order (等待 index %d, 三獎 index %d, 加碼 index %d)", first, second, third)
 	}
 	// The screen is projected, so it must not offer navigation or controls.
 	for _, notWant := range []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`, "登出", "<form", "<button", "<a "} {
 		if strings.Contains(body, notWant) {
 			t.Errorf("draw screen unexpectedly contains %q", notWant)
+		}
+	}
+}
+
+// A screen with only waiting tiers is the announcement of the draws to
+// come: the cards show, but no guest name is loaded or rolled at all.
+func TestDrawScreenAnnouncesWaitingWithoutNames(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "頭獎：iPhone", Quantity: 1, Position: 1, Status: model.PrizeWaiting}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create checked-in guest: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(drawPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"即將抽獎", "頭獎：iPhone", "名額 1 名", `class="draw-prize waiting"`, `class="draw-prize-waiting"`, "等待抽獎",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("waiting draw screen missing %q", want)
+		}
+	}
+	// Nothing is being drawn, so the checked-in names stay off the screen
+	// entirely — no roll and no pool to roll from.
+	for _, notWant := range []string{"抽獎進行中", "王小明", `class="draw-roll"`, `class="draw-guests"`, "目前沒有進行中的抽獎"} {
+		if strings.Contains(body, notWant) {
+			t.Errorf("waiting draw screen unexpectedly shows %q", notWant)
 		}
 	}
 }
@@ -311,6 +365,24 @@ func TestDrawEventsPushStatusChanges(t *testing.T) {
 	enlarged := readDrawEvent(t, reader)
 	if !strings.Contains(enlarged, "王小明") || !strings.Contains(enlarged, "李小美") {
 		t.Errorf("event after a check-in missing the guest pool: %q", enlarged)
+	}
+
+	// Switching the tier back to waiting turns the screen into an
+	// announcement again: the card stays, but the names — roll and pool —
+	// disappear since nothing is being drawn.
+	if err := db.Model(&pending).Update("status", model.PrizeWaiting).Error; err != nil {
+		t.Fatalf("pause drawing tier: %v", err)
+	}
+	announced := readDrawEvent(t, reader)
+	for _, want := range []string{"即將抽獎", "頭獎：iPhone", "等待抽獎", `class="draw-prize-waiting"`} {
+		if !strings.Contains(announced, want) {
+			t.Errorf("waiting event missing %q: %q", want, announced)
+		}
+	}
+	for _, notWant := range []string{"王小明", "李小美", `class="draw-roll"`, `class="draw-guests"`} {
+		if strings.Contains(announced, notWant) {
+			t.Errorf("waiting event unexpectedly shows %q: %q", notWant, announced)
+		}
 	}
 
 	if err := db.Model(&pending).Update("status", model.PrizeDrawn).Error; err != nil {

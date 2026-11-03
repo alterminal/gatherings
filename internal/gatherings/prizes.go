@@ -3,7 +3,7 @@ package gatherings
 // This file serves the prize (獎品) management pages nested under one of
 // the account's gatherings: listing the lottery's prize tiers in draw
 // order, creating, editing and deleting them, and switching each tier's
-// draw status (等待／正在抽獎／已抽完) by hand. The tiers define what a
+// draw status (等待／等待抽獎／正在抽獎／已抽完) by hand. The tiers define what a
 // draw will hand out — see model.Prize; the draw screen shows the tiers
 // marked 正在抽獎, while winner records will build on check-in later.
 

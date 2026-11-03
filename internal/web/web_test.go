@@ -275,6 +275,7 @@ func TestRenderNav(t *testing.T) {
 				Nav:       Nav{Hidden: true},
 				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
 				Prizes:    []model.Prize{{ID: tid, Name: "三獎：保溫杯", Quantity: 10, Status: model.PrizeDrawing}},
+				Drawing:   true,
 			},
 			want:    []string{"年終尾牙", "抽獎進行中", "三獎：保溫杯", "名額 10 名"},
 			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`, "登出", "<form", "<button", "<a "},

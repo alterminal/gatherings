@@ -91,13 +91,14 @@
 </script>
 {{end}}
 {{define "draw-status"}}{{if .Prizes}}
-<h1 class="draw-heading">抽獎進行中</h1>
+<h1 class="draw-heading">{{if .Drawing}}抽獎進行中{{else}}即將抽獎{{end}}</h1>
 <ul class="draw-prizes">
   {{range .Prizes}}
-  <li class="draw-prize">
+  <li class="draw-prize{{if eq .Status "waiting"}} waiting{{end}}">
     <span class="draw-prize-name">{{.Name}}</span>
     <span class="draw-prize-quota">名額 {{.Quantity}} 名</span>
-    {{if $.Guests}}<span class="draw-roll" aria-hidden="true">{{index $.Guests 0}}</span>{{end}}
+    {{if and (eq .Status "drawing") $.Guests}}<span class="draw-roll" aria-hidden="true">{{index $.Guests 0}}</span>{{end}}
+    {{if eq .Status "waiting"}}<span class="draw-prize-waiting">等待抽獎</span>{{end}}
   </li>
   {{end}}
 </ul>

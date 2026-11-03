@@ -404,17 +404,22 @@ type PrizesView struct {
 }
 
 // DrawView is the data for one gathering's projected draw screen. It
-// carries only the tiers currently being drawn; the screen has no
-// navigation and no controls.
+// carries only the tiers on stage — 等待抽獎 and 正在抽獎 —; the screen has
+// no navigation and no controls.
 type DrawView struct {
 	Nav
 
 	Gathering model.Gathering
 	Prizes    []model.Prize
 
-	// Guests holds the names of the guests who have checked in. Their cards
-	// roll through them at random under each prize being drawn, the stage's
-	// "who will it be" flicker.
+	// Drawing reports whether any staged tier is being drawn. When true the
+	// screen is in the middle of a draw; when false the staged tiers are
+	// waiting announcements of what is coming up.
+	Drawing bool
+
+	// Guests holds the names of the guests who have checked in. The cards of
+	// the tiers being drawn roll through them at random, the stage's "who
+	// will it be" flicker; waiting tiers are announced without names.
 	Guests []string
 
 	// EventsURL is the Server-Sent Events stream that pushes the screen's
@@ -422,13 +427,18 @@ type DrawView struct {
 	EventsURL string
 }
 
-// DrawStatusView is the live part of the draw screen: the tiers being
-// drawn, their quotas, and the checked-in guest names the cards roll
-// through. The draw page renders it inline for the initial state and the
-// SSE stream re-renders it as the "draw-status" fragment after every
-// change.
+// DrawStatusView is the live part of the draw screen: the tiers on stage
+// (等待抽獎／正在抽獎), their quotas, and — while a tier is being drawn — the
+// checked-in guest names its card rolls through. The draw page renders it
+// inline for the initial state and the SSE stream re-renders it as the
+// "draw-status" fragment after every change.
 type DrawStatusView struct {
 	Prizes []model.Prize
+
+	// Drawing reports whether any staged tier is being drawn, as on
+	// DrawView.
+	Drawing bool
+
 	Guests []string
 }
 

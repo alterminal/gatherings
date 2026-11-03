@@ -387,9 +387,33 @@ func TestUpdatePrizeStatus(t *testing.T) {
 	for _, want := range []string{
 		"status-badge pending", "等待",
 		`name="status" value="pending"`, `type="submit" disabled>等待</button>`, `action="` + base + `"`,
+		`name="status" value="waiting"`, `type="submit">等待抽獎</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("prize list missing %q", want)
+		}
+	}
+
+	// Switching to waiting redirects back, persists and disables its own
+	// button while showing the waiting badge.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, base, url.Values{"status": {"waiting"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
+		t.Fatalf("switch to waiting = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	}
+	var waited model.Prize
+	if err := db.First(&waited, prize.ID).Error; err != nil {
+		t.Fatalf("reload prize: %v", err)
+	}
+	if waited.Status != model.PrizeWaiting {
+		t.Errorf("Status after waiting switch = %q, want %q", waited.Status, model.PrizeWaiting)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
+	body = rec.Body.String()
+	for _, want := range []string{"status-badge waiting", "等待抽獎", `type="submit" disabled>等待抽獎</button>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("prize list while waiting missing %q", want)
 		}
 	}
 

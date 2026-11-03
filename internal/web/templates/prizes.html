@@ -27,6 +27,10 @@
             <button class="btn-ghost compact" type="submit"{{if eq .Status "pending"}} disabled{{end}}>等待</button>
           </form>
           <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
+            <input type="hidden" name="status" value="waiting">
+            <button class="btn-ghost compact" type="submit"{{if eq .Status "waiting"}} disabled{{end}}>等待抽獎</button>
+          </form>
+          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
             <input type="hidden" name="status" value="drawing">
             <button class="btn-ghost compact" type="submit"{{if eq .Status "drawing"}} disabled{{end}}>正在抽獎</button>
           </form>
