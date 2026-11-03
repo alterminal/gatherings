@@ -1,25 +1,32 @@
 package gatherings
 
 // This file serves the draw screen (抽獎大屏) of one of the account's
-// gatherings: the page the host projects during the lottery. It lists the
-// prize tiers that are on stage — 等待抽獎 and 正在抽獎 — with no navigation
-// and no controls; switching a tier's status on the prize management page
-// is what puts it on the screen. A waiting tier is the announcement of the
-// prize coming up, shown as a card that does not roll guest names; a tier
-// being drawn rolls through the names of the guests who have checked in, at
-// random, so the room sees that the draw is running and who is in it. The
-// screen follows those switches on its own: an SSE stream (/draw/events)
-// pushes the current tiers and guest names whenever they change, so nobody
-// has to reload the projector.
+// gatherings — the page the host projects during the lottery — and runs
+// the draw itself. The screen lists the prize tiers that are on stage —
+// 等待抽獎 and 正在抽獎 — with no navigation and no controls; switching a
+// tier's status on the prize management page is what puts it on the screen,
+// and that page's 抽出一位 button is what draws: one guest, picked at
+// random from those who have checked in and not won yet, recorded as a
+// winner for the tier. A waiting tier is the announcement of the prize
+// coming up, shown as a card that does not roll guest names; a tier being
+// drawn rolls through the pool's names at random and shows the winners
+// already drawn beneath, so the room sees that the draw is running and who
+// has won. The screen follows all of that on its own: an SSE stream
+// (/draw/events) pushes the tiers, the pool and the winners whenever they
+// change, so nobody has to reload the projector.
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"gatherings/internal/model"
 	"gatherings/internal/web"
@@ -167,48 +174,234 @@ func (h *Handler) stagedPrizes(ctx context.Context, gatheringID uuid.UUID) ([]mo
 }
 
 // drawStatus assembles the live part of the draw screen: the tiers on
-// stage (等待抽獎／正在抽獎) and, while a tier is actually being drawn, the
-// names of the guests who have checked in — they are the pool its card
-// rolls through, while waiting tiers are announced without names. The
-// names are only loaded when a tier is being drawn, since waiting-only
-// cards roll nothing.
+// stage (等待抽獎／正在抽獎) with the winner names already drawn for each,
+// and, while a tier is actually being drawn, the pool of guests a draw may
+// still pick — checked in and not a winner yet — whose names its card rolls
+// through. Waiting tiers are announced without names. The names are only
+// loaded when a tier is being drawn, since waiting-only cards roll nothing.
 func (h *Handler) drawStatus(ctx context.Context, gatheringID uuid.UUID) (web.DrawStatusView, error) {
-	prizes, err := h.stagedPrizes(ctx, gatheringID)
+	prizeRows, err := h.stagedPrizes(ctx, gatheringID)
 	if err != nil {
 		return web.DrawStatusView{}, err
 	}
+	staged := make([]web.StagedPrize, len(prizeRows))
+	for i, prize := range prizeRows {
+		staged[i] = web.StagedPrize{Prize: prize}
+	}
 	drawing := false
-	for _, prize := range prizes {
+	for _, prize := range prizeRows {
 		if prize.Status == model.PrizeDrawing {
 			drawing = true
 			break
 		}
 	}
-	var guests []string
-	if drawing {
-		guests, err = h.checkedInGuestNames(ctx, gatheringID)
+	// Winners come along whenever tiers are staged: a tier switched back
+	// to 等待抽獎 in the middle of its draw keeps the names drawn so far on
+	// its card.
+	if len(staged) > 0 {
+		ids := make([]uuid.UUID, len(staged))
+		for i, sp := range staged {
+			ids[i] = sp.Prize.ID
+		}
+		var winners []model.Winner
+		err = h.db.WithContext(ctx).
+			Where("prize_id IN ?", ids).
+			Order("created_at ASC, id ASC").
+			Find(&winners).Error
 		if err != nil {
 			return web.DrawStatusView{}, err
 		}
+		byPrize := make(map[uuid.UUID][]string)
+		for _, winner := range winners {
+			byPrize[winner.PrizeID] = append(byPrize[winner.PrizeID], winner.GuestName)
+		}
+		for i := range staged {
+			staged[i].Winners = byPrize[staged[i].Prize.ID]
+		}
 	}
-	return web.DrawStatusView{Prizes: prizes, Guests: guests, Drawing: drawing}, nil
+	var guests []string
+	if drawing {
+		pool, err := drawPool(h.db.WithContext(ctx), gatheringID)
+		if err != nil {
+			return web.DrawStatusView{}, err
+		}
+		for _, guest := range pool {
+			guests = append(guests, guest.Name)
+		}
+	}
+	return web.DrawStatusView{Prizes: staged, Guests: guests, Drawing: drawing}, nil
 }
 
-// checkedInGuestNames lists the names of the gathering's guests who have
-// signed in at the door, in check-in order. The draw screen rolls through
-// them at random to suggest who might be drawn next. Ties are broken by
-// name so the rendered fragment is stable and the SSE stream only pushes
-// when something really changed.
-func (h *Handler) checkedInGuestNames(ctx context.Context, gatheringID uuid.UUID) ([]string, error) {
-	var names []string
-	err := h.db.WithContext(ctx).Model(&model.Guest{}).
-		Where("gathering_id = ? AND checkin_at IS NOT NULL", gatheringID).
+// drawPool lists the gathering's guests a draw may still pick: checked in
+// at the door and not a winner of any tier yet (one win per guest is the
+// raffle's rule). Ties are broken by name so the rendered fragment is
+// stable and the SSE stream only pushes when something really changed.
+func drawPool(db *gorm.DB, gatheringID uuid.UUID) ([]model.Guest, error) {
+	// The already-won IDs are loaded first and fed back as a plain list:
+	// GORM embeds a *gorm.DB subquery without the parentheses IN needs, so
+	// a chained subquery here builds invalid SQL.
+	var wonIDs []uuid.UUID
+	err := db.Model(&model.Winner{}).
+		Where("gathering_id = ? AND guest_id IS NOT NULL", gatheringID).
+		Distinct().
+		Pluck("guest_id", &wonIDs).Error
+	if err != nil {
+		return nil, err
+	}
+	pool := db.Model(&model.Guest{}).
+		Where("gathering_id = ? AND checkin_at IS NOT NULL", gatheringID)
+	if len(wonIDs) > 0 {
+		pool = pool.Where("id NOT IN ?", wonIDs)
+	}
+	var guests []model.Guest
+	err = pool.
 		Order("checkin_at ASC, name ASC").
-		Pluck("name", &names).Error
-	return names, err
+		Find(&guests).Error
+	return guests, err
 }
 
 // drawPath is the draw screen of one gathering.
 func drawPath(gatheringID uuid.UUID) string {
 	return "/gatherings/" + gatheringID.String() + "/draw"
+}
+
+// drawRefusal is why a draw was refused, carried back to the prize list as
+// the ?draw= redirect parameter and shown there as a banner.
+type drawRefusal string
+
+const (
+	// drawNotStaged: the tier is not 正在抽獎, so it is not on stage and
+	// nothing may come out of it yet.
+	drawNotStaged drawRefusal = "idle"
+	// drawQuotaFull: the tier's records already cover its quota.
+	drawQuotaFull drawRefusal = "full"
+	// drawPoolEmpty: no checked-in guest is left who has not won yet.
+	drawPoolEmpty drawRefusal = "empty"
+)
+
+// Error is the refusal's banner text on the prize list; it also makes the
+// refusals travel as error values out of the draw transaction.
+func (d drawRefusal) Error() string {
+	switch d {
+	case drawNotStaged:
+		return "獎項須切換為「正在抽獎」才能抽出中獎者。"
+	case drawQuotaFull:
+		return "此獎項的名額已抽完。"
+	case drawPoolEmpty:
+		return "沒有可抽的賓客：賓客須已簽到，且中獎後不會再列入抽獎。"
+	}
+	return ""
+}
+
+// drawWinner runs one draw of a tier from the prize list's 抽出一位 button:
+// it picks one guest uniformly at random from the pool — the gathering's
+// guests who have checked in and have not won anything yet — and writes the
+// winner record. The whole draw happens in one transaction with the tier
+// locked, so two rapid clicks cannot hand out more winners than the tier's
+// quota. A refusal (tier not 正在抽獎， quota exhausted, empty pool)
+// redirects back to the prize list with a banner instead of drawing.
+func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	prize, ok := h.ownedPrize(w, r, acc, g)
+	if !ok {
+		return
+	}
+	// Only a tier the host has put on stage can be drawn: the screen must
+	// be showing the roll before a winner may come out of it.
+	if prize.Status != model.PrizeDrawing {
+		h.redirectDrawRefused(w, r, g.ID, drawNotStaged)
+		return
+	}
+	err := h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		// Re-read and lock the tier inside the transaction so the quota
+		// count below holds even when two draws race.
+		var locked model.Prize
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&locked, "id = ?", prize.ID).Error; err != nil {
+			return err
+		}
+		var drawn int64
+		if err := tx.Model(&model.Winner{}).
+			Where("prize_id = ?", locked.ID).
+			Count(&drawn).Error; err != nil {
+			return err
+		}
+		if int(drawn) >= locked.Quantity {
+			return drawQuotaFull
+		}
+		pool, err := drawPool(tx, g.ID)
+		if err != nil {
+			return err
+		}
+		if len(pool) == 0 {
+			return drawPoolEmpty
+		}
+		// The pick is crypto-random: prizes are worth something, so the
+		// draw must not be predictable the way a seeded math/rand is.
+		i, err := rand.Int(rand.Reader, big.NewInt(int64(len(pool))))
+		if err != nil {
+			return err
+		}
+		guest := pool[i.Int64()]
+		winner := model.Winner{
+			GatheringID: g.ID,
+			PrizeID:     locked.ID,
+			GuestID:     &guest.ID,
+			GuestName:   guest.Name,
+		}
+		return tx.Create(&winner).Error
+	})
+	if err != nil {
+		if refusal, ok := err.(drawRefusal); ok {
+			h.redirectDrawRefused(w, r, g.ID, refusal)
+			return
+		}
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+}
+
+// deleteWinner cancels one winner record (重抽): the tier's quota counts the
+// slot as open again and the guest returns to the pool for later draws.
+func (h *Handler) deleteWinner(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	prize, ok := h.ownedPrize(w, r, acc, g)
+	if !ok {
+		return
+	}
+	winnerID, err := uuid.Parse(r.PathValue("winnerID"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// The record is scoped through its tier and gathering, so a foreign
+	// winner ID names nothing here and the delete simply affects no row.
+	err = h.db.WithContext(r.Context()).
+		Delete(&model.Winner{}, "id = ? AND prize_id = ? AND gathering_id = ?", winnerID, prize.ID, g.ID).Error
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+}
+
+// redirectDrawRefused sends the host back to the prize list with the
+// refusal's banner parameter.
+func (h *Handler) redirectDrawRefused(w http.ResponseWriter, r *http.Request, gatheringID uuid.UUID, refusal drawRefusal) {
+	http.Redirect(w, r, prizesPath(gatheringID)+"?draw="+string(refusal), http.StatusSeeOther)
 }

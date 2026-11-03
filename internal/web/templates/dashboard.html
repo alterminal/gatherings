@@ -61,7 +61,7 @@
     <section class="stat-card">
       <span class="stat-label">抽獎名額</span>
       <span class="stat-value">{{.PrizeQuantity}}<span class="stat-unit"> 個</span></span>
-      <span class="stat-sub">{{.PrizeCount}} 個獎項</span>
+      <span class="stat-sub">{{if .PrizeCount}}{{.PrizeCount}} 個獎項 · 已抽出 {{.WinnerCount}} 名{{end}}</span>
     </section>
   </div>
 

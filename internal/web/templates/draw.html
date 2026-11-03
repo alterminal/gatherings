@@ -9,14 +9,16 @@
   </div>
 </div>
 <script>
-  // The screen is projected and nobody operates it: follow the host's prize
-  // status switches over the SSE stream and swap in the server-rendered
-  // status block. The fragment arrives escaped from html/template, so it is
-  // safe to inject; on a dropped connection EventSource reconnects itself.
+  // The screen is projected and nobody operates it: follow the host's
+  // prize status switches and winner draws over the SSE stream and swap in
+  // the server-rendered status block. The fragment arrives escaped from
+  // html/template, so it is safe to inject; on a dropped connection
+  // EventSource reconnects itself.
   //
-  // While a tier is 正在抽獎 its card rolls through the checked-in guests'
-  // names at random, the stage's "who will it be" flicker. The names come
-  // with the fragment — the stream also re-renders when a guest checks in —
+  // While a tier is 正在抽獎 and still has open slots, its card rolls
+  // through the names of the guests a draw may still pick, the stage's
+  // "who will it be" flicker. The names come with the fragment — the
+  // stream also re-renders when a guest checks in or a winner is drawn —
   // so the roll is rebuilt from the freshly injected block each time.
   (function () {
     var status = document.getElementById("draw-status");
@@ -94,11 +96,12 @@
 <h1 class="draw-heading">{{if .Drawing}}抽獎進行中{{else}}即將抽獎{{end}}</h1>
 <ul class="draw-prizes">
   {{range .Prizes}}
-  <li class="draw-prize{{if eq .Status "waiting"}} waiting{{end}}">
-    <span class="draw-prize-name">{{.Name}}</span>
-    <span class="draw-prize-quota">名額 {{.Quantity}} 名</span>
-    {{if and (eq .Status "drawing") $.Guests}}<span class="draw-roll" aria-hidden="true">{{index $.Guests 0}}</span>{{end}}
-    {{if eq .Status "waiting"}}<span class="draw-prize-waiting">等待抽獎</span>{{end}}
+  <li class="draw-prize{{if eq .Prize.Status "waiting"}} waiting{{end}}">
+    <span class="draw-prize-name">{{.Prize.Name}}</span>
+    <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名</span>
+    {{if .Winners}}<p class="draw-winners">{{range .Winners}}<span class="draw-winner">{{.}}</span>{{end}}</p>{{end}}
+    {{if and (eq .Prize.Status "drawing") $.Guests (lt (len .Winners) .Prize.Quantity)}}<span class="draw-roll" aria-hidden="true">{{index $.Guests 0}}</span>{{end}}
+    {{if eq .Prize.Status "waiting"}}<span class="draw-prize-waiting">等待抽獎</span>{{end}}
   </li>
   {{end}}
 </ul>

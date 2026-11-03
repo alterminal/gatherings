@@ -47,7 +47,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("connect database: %w", err)
 	}
-	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 

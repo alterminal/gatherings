@@ -452,6 +452,28 @@
     font-size: clamp(24px, 3vw, 42px);
     font-weight: 600;
   }
+  /* Winner names already drawn on a tier's card: they stay up — the room
+     reads who won — while the roll keeps flickering for the slots that
+     remain. Accent-coloured pills so they read as settled next to the
+     rolling name. */
+  .draw-winners {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: clamp(8px, 1.5vw, 18px);
+    margin: 0;
+  }
+  .draw-winner {
+    display: inline-block;
+    padding: 0.05em 0.55em;
+    border: 3px solid var(--accent);
+    border-radius: 999px;
+    color: var(--accent);
+    font-size: clamp(22px, 3vw, 44px);
+    font-weight: 700;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
 
   .list-head {
     display: flex;
@@ -484,6 +506,48 @@
   .list-row .gathering-item { flex: 1; min-width: 0; }
   .list-row form { margin: 0; }
   .row-actions { display: flex; align-items: center; gap: 8px; }
+  /* A tier's winner names under its row on the prize list, in draw order,
+     each with a cancel control for a re-draw (重抽). */
+  .winner-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .winner-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+  .winner-names {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .winner-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px 3px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--card);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .winner-item form { margin: 0; }
+  .winner-cancel {
+    border: none;
+    background: none;
+    padding: 0 6px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+    cursor: pointer;
+    border-radius: 999px;
+  }
+  .winner-cancel:hover { color: var(--danger-text); background: var(--danger-bg); }
   .code {
     font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     font-size: 13px;

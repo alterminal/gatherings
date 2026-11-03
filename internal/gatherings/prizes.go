@@ -42,10 +42,15 @@ func (h *Handler) registerPrizeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}", h.updatePrize)
 	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/delete", h.deletePrize)
 	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/status", h.updatePrizeStatus)
+	// Drawing a tier's next winner and cancelling a winner record (重抽)
+	// sit next to the status switch they belong to.
+	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/draw", h.drawWinner)
+	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/winners/{winnerID}/delete", h.deleteWinner)
 }
 
 // listPrizes renders the gathering's prize tiers in draw order, the
-// quota total summed up in the header.
+// quota total summed up in the header and each tier's winner names under
+// its row. A ?draw= parameter from a refused draw shows as a banner.
 func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -64,15 +69,32 @@ func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
+	var winnerRows []model.Winner
+	err = h.db.WithContext(r.Context()).
+		Where("gathering_id = ?", g.ID).
+		Order("created_at ASC, id ASC").
+		Find(&winnerRows).Error
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	winners := make(map[uuid.UUID][]model.Winner)
+	for _, winner := range winnerRows {
+		winners[winner.PrizeID] = append(winners[winner.PrizeID], winner)
+	}
 	total := 0
 	for _, prize := range prizes {
 		total += prize.Quantity
 	}
+	// An unknown ?draw= value says nothing; it is not worth a banner over
+	// tampered links.
 	h.render.Render(w, http.StatusOK, "prizes", web.PrizesView{
 		Nav:           h.navGathering(acc, g, "prizes"),
 		Gathering:     *g,
 		Prizes:        prizes,
+		Winners:       winners,
 		TotalQuantity: total,
+		Error:         drawRefusal(r.URL.Query().Get("draw")).Error(),
 	})
 }
 

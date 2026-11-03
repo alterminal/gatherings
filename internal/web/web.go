@@ -399,41 +399,62 @@ type PrizesView struct {
 	Gathering model.Gathering
 	Prizes    []model.Prize
 
+	// Winners groups the gathering's winner records by prize tier, in draw
+	// order within each tier. The list counts each tier's quota down by its
+	// records and shows the names it has drawn so far.
+	Winners map[uuid.UUID][]model.Winner
+
 	// TotalQuantity sums the tiers' quantities for the header summary.
 	TotalQuantity int
+
+	// Error is a banner message shown at the top of the list; set when a
+	// draw was refused (the tier not on stage, its quota exhausted, or an
+	// empty pool), carried back by the ?draw= redirect parameter.
+	Error string
 }
 
 // DrawView is the data for one gathering's projected draw screen. It
-// carries only the tiers on stage — 等待抽獎 and 正在抽獎 —; the screen has
-// no navigation and no controls.
+// carries only the tiers on stage — 等待抽獎 and 正在抽獎 — paired with the
+// winner names already drawn for them; the screen has no navigation and no
+// controls.
 type DrawView struct {
 	Nav
 
 	Gathering model.Gathering
-	Prizes    []model.Prize
+	Prizes    []StagedPrize
 
 	// Drawing reports whether any staged tier is being drawn. When true the
 	// screen is in the middle of a draw; when false the staged tiers are
 	// waiting announcements of what is coming up.
 	Drawing bool
 
-	// Guests holds the names of the guests who have checked in. The cards of
-	// the tiers being drawn roll through them at random, the stage's "who
-	// will it be" flicker; waiting tiers are announced without names.
+	// Guests holds the names of the guests a draw may still pick: checked
+	// in and not a winner yet. The cards of the tiers being drawn roll
+	// through them at random, the stage's "who will it be" flicker; waiting
+	// tiers are announced without names.
 	Guests []string
 
 	// EventsURL is the Server-Sent Events stream that pushes the screen's
-	// live part when the host switches prize statuses.
+	// live part when the host switches prize statuses or draws a winner.
 	EventsURL string
 }
 
+// StagedPrize is one tier on the draw screen paired with the winner names
+// already drawn for it, in draw order. The card shows those names while the
+// roll keeps flickering for the slots that remain open.
+type StagedPrize struct {
+	Prize   model.Prize
+	Winners []string
+}
+
 // DrawStatusView is the live part of the draw screen: the tiers on stage
-// (等待抽獎／正在抽獎), their quotas, and — while a tier is being drawn — the
-// checked-in guest names its card rolls through. The draw page renders it
-// inline for the initial state and the SSE stream re-renders it as the
-// "draw-status" fragment after every change.
+// (等待抽獎／正在抽獎) with the winners already drawn for each, and — while a
+// tier is being drawn — the names of the guests its card may still roll
+// through. The draw page renders it inline for the initial state and the
+// SSE stream re-renders it as the "draw-status" fragment after every
+// change.
 type DrawStatusView struct {
-	Prizes []model.Prize
+	Prizes []StagedPrize
 
 	// Drawing reports whether any staged tier is being drawn, as on
 	// DrawView.
@@ -553,9 +574,11 @@ type DashboardView struct {
 	CashGiftCount int64
 	GiftTotal     int64
 
-	// Prize tiers and the quota they add up to.
+	// Prize tiers, the quota they add up to, and how many winners have
+	// been drawn against it.
 	PrizeCount    int64
 	PrizeQuantity int64
+	WinnerCount   int64
 
 	// RecentCheckins are the most recently checked-in guests, newest
 	// first, for the dashboard's arrival feed.

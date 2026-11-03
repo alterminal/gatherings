@@ -66,13 +66,14 @@ func TestDashboardShowsStatistics(t *testing.T) {
 	now := time.Now()
 	earlier := now.Add(-2 * time.Minute)
 	later := now.Add(-time.Minute)
-	for _, guest := range []model.Guest{
-		{GatheringID: banquet.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", TableID: &small.ID, CheckinAt: &earlier},
-		{GatheringID: banquet.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB", CheckinAt: &later},
-		{GatheringID: banquet.ID, Name: "陳大同", Account: "CHEN03", Password: "CCCCCC", TableID: &small.ID},
-		{GatheringID: foreign.ID, Name: "外人的賓客", Account: "OUTSIDER", Password: "DDDDDD", CheckinAt: &now},
-	} {
-		if err := db.Create(&guest).Error; err != nil {
+	wang := model.Guest{GatheringID: banquet.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", TableID: &small.ID, CheckinAt: &earlier}
+	lee := model.Guest{GatheringID: banquet.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB", CheckinAt: &later}
+	chen := model.Guest{GatheringID: banquet.ID, Name: "陳大同", Account: "CHEN03", Password: "CCCCCC", TableID: &small.ID}
+	outsider := model.Guest{GatheringID: foreign.ID, Name: "外人的賓客", Account: "OUTSIDER", Password: "DDDDDD", CheckinAt: &now}
+	// Created through pointers so the database-generated IDs are
+	// backfilled for the winner record below.
+	for _, guest := range []*model.Guest{&wang, &lee, &chen, &outsider} {
+		if err := db.Create(guest).Error; err != nil {
 			t.Fatalf("create guest %q: %v", guest.Name, err)
 		}
 	}
@@ -87,13 +88,18 @@ func TestDashboardShowsStatistics(t *testing.T) {
 			t.Fatalf("create gift for %q: %v", gift.Name, err)
 		}
 	}
-	for _, prize := range []model.Prize{
-		{GatheringID: banquet.ID, Name: "頭獎", Quantity: 1, Position: 1},
-		{GatheringID: banquet.ID, Name: "三獎", Quantity: 3, Position: 2},
-	} {
-		if err := db.Create(&prize).Error; err != nil {
+	grand := model.Prize{GatheringID: banquet.ID, Name: "頭獎", Quantity: 1, Position: 1}
+	mugs := model.Prize{GatheringID: banquet.ID, Name: "三獎", Quantity: 3, Position: 2}
+	// Created through pointers so the database-generated IDs are
+	// backfilled for the winner record below.
+	for _, prize := range []*model.Prize{&grand, &mugs} {
+		if err := db.Create(prize).Error; err != nil {
 			t.Fatalf("create prize %q: %v", prize.Name, err)
 		}
+	}
+	// One winner drawn against the four-seat quota.
+	if err := db.Create(&model.Winner{GatheringID: banquet.ID, PrizeID: grand.ID, GuestID: &wang.ID, GuestName: wang.Name}).Error; err != nil {
+		t.Fatalf("create winner: %v", err)
 	}
 
 	rec := httptest.NewRecorder()
@@ -107,7 +113,7 @@ func TestDashboardShowsStatistics(t *testing.T) {
 		"已簽到 66% · 未簽到 1 位",
 		"2 桌 · 5 個座位 · 未入座 1 位", "1 桌超額",
 		"6,000", "2 筆登記 · 1 筆禮金",
-		"4<span class=\"stat-unit\"> 個</span>", "2 個獎項",
+		"4<span class=\"stat-unit\"> 個</span>", "2 個獎項 · 已抽出 1 名",
 		"王小明", "李小美",
 		"action=\"/gatherings/" + banquet.ID.String() + "/status\"",
 		"<button class=\"btn-ghost compact\" type=\"submit\" disabled>未開始</button>",

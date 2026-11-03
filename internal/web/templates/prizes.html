@@ -12,6 +12,7 @@
       <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">+ 新增獎品</a>
     </div>
   </div>
+  {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
   {{if .Prizes}}
   <ul class="gathering-list">
     {{range .Prizes}}
@@ -19,7 +20,7 @@
       <div class="list-row">
         <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/edit">
           <span class="gathering-name">{{.Name}}</span>
-          <span class="gathering-meta">{{.Quantity}} 名 · 順序 {{.Position}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
+          <span class="gathering-meta">{{.Quantity}} 名{{if index $.Winners .ID}} · 已抽 {{len (index $.Winners .ID)}}/{{.Quantity}}{{end}} · 順序 {{.Position}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
         </a>
         <div class="status-actions" role="group" aria-label="切換「{{.Name}}」的抽獎狀態">
           <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
@@ -39,11 +40,36 @@
             <button class="btn-ghost compact" type="submit"{{if eq .Status "drawn"}} disabled{{end}}>已抽完</button>
           </form>
         </div>
-        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/delete">
-          <button class="btn-danger compact" type="submit"
-                  onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
-        </form>
+        <div class="row-actions">
+          <!-- 抽出一位：只在獎項正在抽獎且名額未滿時提供；拒抽時以提示轉回本頁。 -->
+          {{if and (eq .Status "drawing") (lt (len (index $.Winners .ID)) .Quantity)}}
+          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/draw">
+            <button class="btn inline compact" type="submit">抽出一位</button>
+          </form>
+          {{end}}
+          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/delete">
+            <button class="btn-danger compact" type="submit"
+                    onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
+          </form>
+        </div>
       </div>
+      {{with index $.Winners .ID}}
+      <div class="winner-line">
+        <span class="winner-label">中獎名單</span>
+        <ol class="winner-names">
+          {{range .}}
+          <li class="winner-item">
+            <span class="winner-name">{{.GuestName}}</span>
+            <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.PrizeID}}/winners/{{.ID}}/delete">
+              <button class="winner-cancel" type="submit" aria-label="取消 {{.GuestName}} 的中獎紀錄"
+                      title="取消 {{.GuestName}} 的中獎紀錄（重抽）"
+                      onclick="return confirm('確定要取消 {{.GuestName}} 的中獎紀錄嗎？此中獎者會回到抽獎池。');">✕</button>
+            </form>
+          </li>
+          {{end}}
+        </ol>
+      </div>
+      {{end}}
     </li>
     {{end}}
   </ul>

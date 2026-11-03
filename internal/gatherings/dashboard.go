@@ -46,6 +46,8 @@ type dashboardGifts struct {
 type dashboardPrizes struct {
 	PrizeCount    int64
 	PrizeQuantity int64
+	// WinnerCount is how many of the quotas have been drawn already.
+	WinnerCount int64
 }
 
 // dashboard renders the gathering's live statistics: check-in progress,
@@ -101,6 +103,13 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
+	err = h.db.WithContext(ctx).Model(&model.Winner{}).
+		Where("gathering_id = ?", g.ID).
+		Count(&prizes.WinnerCount).Error
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
 
 	// A table is overfull when it seats more guests than it has seats.
 	// Seat counts are advisory (see the seating page), so this is a
@@ -147,6 +156,7 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		GiftTotal:      gifts.GiftTotal,
 		PrizeCount:     prizes.PrizeCount,
 		PrizeQuantity:  prizes.PrizeQuantity,
+		WinnerCount:    prizes.WinnerCount,
 		RecentCheckins: recent,
 		UpdatedAt:      time.Now(),
 	}
