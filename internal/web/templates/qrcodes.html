@@ -4,7 +4,6 @@
   <div class="list-head">
     <div>
       <h1>簽到 QRCode</h1>
-      <p class="sub">{{.Gathering.Name}} · 全場共用一張 · 連結基底 {{.BaseURL}}</p>
     </div>
     <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/dashboard">返回總覽</a>
   </div>
@@ -14,6 +13,5 @@
     <div class="qr-poster-hint">掃描後輸入您的簽到帳號與密碼</div>
     <div class="qr-url">{{.URL}}</div>
   </div>
-  <p class="sub">QR Code 內含上方「連結基底」網址——若賓客手機連不到該網址（例如目前以 localhost 開啟），請改用手機可連到的網址（如區域網路 IP）開啟本頁後再列印。</p>
 </div>
 {{end}}
