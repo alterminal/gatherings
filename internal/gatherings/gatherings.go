@@ -32,19 +32,19 @@ type Handler struct {
 	sessions *session.Store
 	render   *web.Renderer
 
-	// drawRefresh is how often an open draw screen re-reads the tiers
+	// screenRefresh is how often an open screen (大屏) re-reads the tiers
 	// being drawn; NewHandler sets the production interval and tests
 	// shorten it.
-	drawRefresh time.Duration
+	screenRefresh time.Duration
 }
 
 // NewHandler wires the gathering routes' dependencies.
 func NewHandler(db *gorm.DB, sessions *session.Store, render *web.Renderer) *Handler {
 	return &Handler{
-		db:          db,
-		sessions:    sessions,
-		render:      render,
-		drawRefresh: defaultDrawRefresh,
+		db:            db,
+		sessions:      sessions,
+		render:        render,
+		screenRefresh: defaultScreenRefresh,
 	}
 }
 
@@ -60,12 +60,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gatherings/{id}", h.update)
 	mux.HandleFunc("POST /gatherings/{id}/delete", h.delete)
 	h.registerDashboardRoutes(mux)
+	h.registerImageRoutes(mux)
 	h.registerTableRoutes(mux)
 	h.registerGuestRoutes(mux)
 	h.registerSeatingRoutes(mux)
 	h.registerGiftRoutes(mux)
 	h.registerPrizeRoutes(mux)
-	h.registerDrawRoutes(mux)
+	h.registerScreenRoutes(mux)
 	h.registerCheckinRoutes(mux)
 	h.registerQRCodeRoutes(mux)
 }
@@ -225,7 +226,23 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.db.WithContext(r.Context()).Delete(&model.Gathering{}, g.ID).Error; err != nil {
+	// The image links go with the gathering (the cascade), but their
+	// files do not: the rows are shared by nothing and unreachable
+	// once the link is gone, so they are removed in the same
+	// transaction rather than left as dead bytes.
+	err := h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		var imgs []model.GatheringImage
+		if err := tx.Where("gathering_id = ?", g.ID).Find(&imgs).Error; err != nil {
+			return err
+		}
+		for _, img := range imgs {
+			if err := tx.Delete(&model.File{}, "id = ?", img.FileID).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Delete(&model.Gathering{}, g.ID).Error
+	})
+	if err != nil {
 		h.serverError(w, r, acc)
 		return
 	}

@@ -425,7 +425,7 @@ func TestDrawScreenShowsDrawnWinners(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(drawPath(g.ID), ownerReq))
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("draw screen status = %d, want 200", rec.Code)
 	}
@@ -482,7 +482,7 @@ func TestDrawEventsPushWinnerDrawn(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+drawPath(g.ID)+"/events", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+screenPath(g.ID)+"/events", nil)
 	if err != nil {
 		t.Fatalf("build stream request: %v", err)
 	}

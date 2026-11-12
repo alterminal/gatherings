@@ -28,8 +28,9 @@ type Gathering struct {
 
 	// Status is the gathering's lifecycle stage. It starts at
 	// GatheringNotStarted and is advanced to GatheringStarted while the
-	// event runs and GatheringEnded once it wraps up. The database defaults
-	// new rows to GatheringNotStarted.
+	// event runs, GatheringDrawing once the prizes are being drawn and
+	// GatheringEnded once it wraps up. The database defaults new rows to
+	// GatheringNotStarted.
 	Status GatheringStatus `gorm:"size:32;not null;default:not_started" json:"status"`
 
 	// StartsAt and EndsAt bracket when the gathering takes place. Both are
@@ -51,6 +52,10 @@ const (
 	// GatheringStarted marks the event as underway.
 	GatheringStarted GatheringStatus = "started"
 
+	// GatheringDrawing marks the event as in its prize-drawing phase: the
+	// guests are in, and the host has moved on to the lottery.
+	GatheringDrawing GatheringStatus = "drawing"
+
 	// GatheringEnded marks the event as concluded.
 	GatheringEnded GatheringStatus = "ended"
 )
@@ -60,6 +65,8 @@ func (s GatheringStatus) Label() string {
 	switch s {
 	case GatheringStarted:
 		return "已開始"
+	case GatheringDrawing:
+		return "抽獎中"
 	case GatheringEnded:
 		return "已結束"
 	default:

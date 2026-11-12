@@ -9,7 +9,7 @@
     <div class="row-actions">
       <!-- target=_blank：QR 清單與大屏是給列印／投影用的分頁，現場總覽本身留在原分頁。 -->
       <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/qrcodes" target="_blank" rel="noopener">簽到 QRCode</a>
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw" target="_blank" rel="noopener">大屏</a>
+      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/screen" target="_blank" rel="noopener">大屏</a>
       <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/dashboard">重新整理</a>
     </div>
   </div>
@@ -27,6 +27,10 @@
       <form method="post" action="/gatherings/{{.Gathering.ID}}/status">
         <input type="hidden" name="status" value="started">
         <button class="btn-ghost compact" type="submit"{{if eq .Gathering.Status "started"}} disabled{{end}}>已開始</button>
+      </form>
+      <form method="post" action="/gatherings/{{.Gathering.ID}}/status">
+        <input type="hidden" name="status" value="drawing">
+        <button class="btn-ghost compact" type="submit"{{if eq .Gathering.Status "drawing"}} disabled{{end}}>抽獎中</button>
       </form>
       <form method="post" action="/gatherings/{{.Gathering.ID}}/status">
         <input type="hidden" name="status" value="ended">

@@ -63,6 +63,27 @@ func TestCreateGathering(t *testing.T) {
 	}
 }
 
+// TestGatheringStatusLabels pins each status to the Chinese label the
+// pages show, so adding a stage cannot silently render as 未開始.
+func TestGatheringStatusLabels(t *testing.T) {
+	for _, tc := range []struct {
+		status GatheringStatus
+		want   string
+	}{
+		{GatheringNotStarted, "未開始"},
+		{GatheringStarted, "已開始"},
+		{GatheringDrawing, "抽獎中"},
+		{GatheringEnded, "已結束"},
+	} {
+		if got := tc.status.Label(); got != tc.want {
+			t.Errorf("Label(%q) = %q, want %q", tc.status, got, tc.want)
+		}
+	}
+	if got := GatheringStatus("unknown").Label(); got != "未開始" {
+		t.Errorf("Label(unknown) = %q, want the default %q", got, "未開始")
+	}
+}
+
 func TestGatheringRequiresExistingOwner(t *testing.T) {
 	db := testDB(t)
 

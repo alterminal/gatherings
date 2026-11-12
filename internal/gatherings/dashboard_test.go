@@ -241,6 +241,7 @@ func TestUpdateGatheringStatus(t *testing.T) {
 	// reset if they started or ended the gathering by mistake.
 	for _, status := range []model.GatheringStatus{
 		model.GatheringStarted,
+		model.GatheringDrawing,
 		model.GatheringEnded,
 		model.GatheringNotStarted,
 	} {

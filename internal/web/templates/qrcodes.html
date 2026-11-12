@@ -10,7 +10,8 @@
   <div class="qr-poster">
     <img src="{{.QR}}" alt="{{.Gathering.Name}} 的簽到 QRCode">
     <div class="qr-poster-name">{{.Gathering.Name}}</div>
-    <div class="qr-poster-hint">掃描後輸入您的簽到帳號與密碼</div>
+    <div class="qr-poster-hint">{{.Gathering.Name}} 全場共用一張，掃描後輸入您的簽到帳號與密碼</div>
+    <div class="qr-url">連結基底 {{.BaseURL}}</div>
     <div class="qr-url">{{.URL}}</div>
   </div>
 </div>

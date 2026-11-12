@@ -349,6 +349,37 @@ func TestCheckinSubmitRequiresStartedGathering(t *testing.T) {
 	}
 }
 
+// TestCheckinSubmitDuringDrawing checks that the drawing phase is still
+// part of the running event: guests may keep checking in while the host
+// is drawing, so late arrivals join the pool instead of being turned
+// away with the pre-start message.
+func TestCheckinSubmitDuringDrawing(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+	if err := db.Model(w.banquet).Update("status", model.GatheringDrawing).Error; err != nil {
+		t.Fatalf("set gathering status: %v", err)
+	}
+
+	form := url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, w.path, form, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "簽到成功") {
+		t.Error("drawing gathering refused a check-in")
+	}
+
+	var got model.Guest
+	if err := db.First(&got, w.wang.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if got.CheckinAt == nil {
+		t.Error("guest not marked checked in while the gathering was drawing")
+	}
+}
+
 // guestSessionCookie submits matching credentials on path and returns the
 // guest session cookie the success response set.
 func guestSessionCookie(t *testing.T, srv http.Handler, path string, form url.Values) *http.Cookie {

@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -61,6 +61,9 @@ var funcs = template.FuncMap{
 		}
 		return commaInt(*p)
 	},
+	// fileSize renders a stored file's byte count for the image
+	// listings, e.g. "812 B", "240 KB", "3.4 MB".
+	"fileSize": fileSize,
 }
 
 // NewRenderer parses the embedded templates; it fails at startup if any
@@ -97,8 +100,8 @@ type Nav struct {
 	GatheringName string
 
 	// Active names the sidebar link to highlight: one of "home",
-	// "dashboard", "edit", "tables", "guests", "seating", "gifts",
-	// "prizes"; "" highlights nothing.
+	// "dashboard", "edit", "images", "tables", "guests", "seating",
+	// "gifts", "prizes"; "" highlights nothing.
 	Active string
 }
 
@@ -413,11 +416,11 @@ type PrizesView struct {
 	Error string
 }
 
-// DrawView is the data for one gathering's projected draw screen. It
+// ScreenView is the data for one gathering's projected screen (大屏). It
 // carries only the tiers on stage — 等待抽獎 and 正在抽獎 — paired with the
 // winner names already drawn for them; the screen has no navigation and no
 // controls.
-type DrawView struct {
+type ScreenView struct {
 	Nav
 
 	Gathering model.Gathering
@@ -434,6 +437,10 @@ type DrawView struct {
 	// tiers are announced without names.
 	Guests []string
 
+	// BackgroundURL is the host's uploaded 大屏背景, blank when the
+	// gathering has none and the screen keeps its plain background.
+	BackgroundURL string
+
 	// EventsURL is the Server-Sent Events stream that pushes the screen's
 	// live part when the host switches prize statuses or draws a winner.
 	EventsURL string
@@ -447,20 +454,26 @@ type StagedPrize struct {
 	Winners []string
 }
 
-// DrawStatusView is the live part of the draw screen: the tiers on stage
-// (等待抽獎／正在抽獎) with the winners already drawn for each, and — while a
-// tier is being drawn — the names of the guests its card may still roll
-// through. The draw page renders it inline for the initial state and the
-// SSE stream re-renders it as the "draw-status" fragment after every
+// ScreenStatusView is the live part of the screen (大屏): the tiers on
+// stage (等待抽獎／正在抽獎) with the winners already drawn for each, and —
+// while a tier is being drawn — the names of the guests its card may still
+// roll through. The screen page renders it inline for the initial state and
+// the SSE stream re-renders it as the "screen-status" fragment after every
 // change.
-type DrawStatusView struct {
+type ScreenStatusView struct {
 	Prizes []StagedPrize
 
 	// Drawing reports whether any staged tier is being drawn, as on
-	// DrawView.
+	// ScreenView.
 	Drawing bool
 
 	Guests []string
+
+	// BackgroundURL is the 大屏背景 the screen shows, as on ScreenView. The
+	// fragment carries it so a background uploaded while the screen is
+	// projected swaps in with the next push instead of waiting for a
+	// reload.
+	BackgroundURL string
 }
 
 // PrizeForm carries the raw form values as strings so invalid input can
@@ -513,6 +526,56 @@ type PrizeImportView struct {
 	Error string
 	// RowErrors are per-row validation messages, e.g. "第 5 列：…".
 	RowErrors []string
+}
+
+// GatheringImagesView is the data for one gathering's image page: the
+// upload form and the images already stored, grouped by purpose.
+type GatheringImagesView struct {
+	Nav
+
+	Gathering model.Gathering
+
+	// Groups holds one group per purpose, in the order the upload form
+	// offers them — a purpose with no image included, so the page always
+	// says what can be uploaded instead of hiding the section.
+	Groups []GatheringImageGroup
+
+	// Count is the total number of images across the groups, for the
+	// header summary.
+	Count int
+
+	// Action is where the upload form posts: /gatherings/{id}/images.
+	Action string
+
+	// Types fill the purpose select, in form order.
+	Types []model.GatheringImageType
+
+	// SelectedType echoes the chosen purpose after a failed upload so
+	// the select keeps the host's choice; blank selects the first type.
+	SelectedType model.GatheringImageType
+
+	// Error is an optional validation message shown above the form.
+	Error string
+}
+
+// GatheringImageGroup is the images of one purpose, in display order.
+type GatheringImageGroup struct {
+	Type   model.GatheringImageType
+	Images []GatheringImageItem
+}
+
+// GatheringImageItem is one stored image paired with its file's
+// metadata — never its bytes, which the page fetches through the image's
+// own URL per thumbnail.
+type GatheringImageItem struct {
+	Image model.GatheringImage
+	File  model.File
+
+	// URL serves the bytes; the page uses it as the thumbnail's src.
+	URL string
+
+	// DeleteAction is where the tile's delete button posts.
+	DeleteAction string
 }
 
 // SeatedTable is one table on the seating page together with the guests
@@ -591,6 +654,20 @@ type DashboardView struct {
 // DatetimeLocalLayout is the value format of <input type="datetime-local">
 // (YYYY-MM-DDTHH:MM), used both for parsing submissions and prefilling.
 const DatetimeLocalLayout = "2006-01-02T15:04"
+
+// fileSize renders a stored file's byte count for image listings:
+// "812 B", "240 KB", "3.4 MB". Stored sizes are always positive (see
+// model.File), so the zero case never renders in practice.
+func fileSize(size int64) string {
+	switch {
+	case size < 1024:
+		return strconv.FormatInt(size, 10) + " B"
+	case size < 1<<20:
+		return strconv.FormatFloat(float64(size)/1024, 'f', 0, 64) + " KB"
+	default:
+		return strconv.FormatFloat(float64(size)/(1<<20), 'f', 1, 64) + " MB"
+	}
+}
 
 // commaInt renders i grouped in threes: 12000 → "12,000", -12000 →
 // "-12,000", 600 → "600". Negative amounts never render today (the form

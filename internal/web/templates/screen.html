@@ -4,8 +4,8 @@
   <header class="draw-head">
     <p class="draw-gathering">{{.Gathering.Name}}</p>
   </header>
-  <div id="draw-status" data-events-url="{{.EventsURL}}">
-    {{template "draw-status" .}}
+  <div id="screen-status" data-events-url="{{.EventsURL}}">
+    {{template "screen-status" .}}
   </div>
 </div>
 <script>
@@ -21,7 +21,7 @@
   // stream also re-renders when a guest checks in or a winner is drawn —
   // so the roll is rebuilt from the freshly injected block each time.
   (function () {
-    var status = document.getElementById("draw-status");
+    var status = document.getElementById("screen-status");
     if (!status) {
       return;
     }
@@ -92,7 +92,7 @@
   })();
 </script>
 {{end}}
-{{define "draw-status"}}{{if .Prizes}}
+{{define "screen-status"}}{{with .BackgroundURL}}<div class="draw-bg" aria-hidden="true"><img src="{{.}}" alt=""></div>{{end}}{{if .Prizes}}
 <h1 class="draw-heading">{{if .Drawing}}抽獎進行中{{else}}即將抽獎{{end}}</h1>
 <ul class="draw-prizes">
   {{range .Prizes}}

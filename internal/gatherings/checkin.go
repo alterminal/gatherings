@@ -9,8 +9,9 @@ package gatherings
 // own lightweight session (a guest JWT in a /checkin-scoped cookie), and
 // re-opening the link shows their checked-in card without typing the pair
 // again. Check-ins are only recorded while the gathering runs (status
-// started): the poster QR is printable long before the event, so the page
-// refuses early — and post-end — submissions instead of recording them.
+// started or drawing): the poster QR is printable long before the event,
+// so the page refuses early — and post-end — submissions instead of
+// recording them.
 
 import (
 	"errors"
@@ -34,13 +35,13 @@ const (
 )
 
 // checkinClosedMsg reports why the gathering cannot take check-ins right
-// now, or "" while it can: a guest may check in only while the event runs.
-// The host flips the status from the dashboard, so before the start the
-// door QR is already in the wild but must not record arrivals, and after
-// the end it is too late to.
+// now, or "" while it can: a guest may check in while the event runs,
+// including its drawing phase. The host flips the status from the
+// dashboard, so before the start the door QR is already in the wild but
+// must not record arrivals, and after the end it is too late to.
 func checkinClosedMsg(g *model.Gathering) string {
 	switch g.Status {
-	case model.GatheringStarted:
+	case model.GatheringStarted, model.GatheringDrawing:
 		return ""
 	case model.GatheringEnded:
 		return checkinEndedMsg

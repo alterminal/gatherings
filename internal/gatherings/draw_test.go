@@ -5,6 +5,7 @@ package gatherings
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -25,9 +26,56 @@ func TestDrawScreenRequiresSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, drawPath(uuid.New()), nil))
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, screenPath(uuid.New()), nil))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
 		t.Errorf("GET draw anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// The screen is projected onto the venue's big screen, so the host's
+// uploaded 大屏背景 is what the audience sees behind the draw.
+func TestDrawScreenUsesUploadedBackground(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	// Backgrounds of other purposes belong to other pages: only the
+	// draw_background image decorates the screen.
+	uploadImage(t, db, srv, g, string(model.GatheringImageCheckinBackground), "簽到背景.png", pngBytes, ownerReq)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), `class="draw-bg"`) {
+		t.Error("draw screen used an image uploaded for another purpose")
+	}
+
+	bg := uploadImage(t, db, srv, g, string(model.GatheringImageDrawBackground), "大屏背景.png", pngBytes, ownerReq)
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	wantSrc := `src="` + imagesBase(g.ID) + "/" + bg.ID.String() + `"`
+	for _, want := range []string{`class="draw-bg"`, wantSrc} {
+		if !strings.Contains(body, want) {
+			t.Errorf("draw screen missing %q", want)
+		}
+	}
+
+	// The background URL the page embeds must actually serve the bytes,
+	// otherwise the projector shows an empty screen.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(imagesBase(g.ID)+"/"+bg.ID.String(), ownerReq))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), pngBytes) {
+		t.Errorf("background bytes = %d %d, want 200 with the uploaded image", rec.Code, rec.Body.Len())
 	}
 }
 
@@ -73,7 +121,7 @@ func TestDrawScreenShowsStagedPrizes(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(drawPath(g.ID), ownerReq))
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("draw screen status = %d, want 200", rec.Code)
 	}
@@ -86,7 +134,7 @@ func TestDrawScreenShowsStagedPrizes(t *testing.T) {
 		"三獎：保溫杯", "名額 10 名", "加碼獎：耳機", "名額 2 名",
 		// The checked-in guest is the pool the drawing cards roll through.
 		"王小明", `class="draw-roll"`, `class="draw-guests"`,
-		`data-events-url="` + drawPath(g.ID) + `/events"`, "EventSource",
+		`data-events-url="` + screenPath(g.ID) + `/events"`, "EventSource",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("draw screen missing %q", want)
@@ -138,7 +186,7 @@ func TestDrawScreenAnnouncesWaitingWithoutNames(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(drawPath(g.ID), ownerReq))
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("draw screen status = %d, want 200", rec.Code)
 	}
@@ -174,7 +222,7 @@ func TestDrawScreenEmptyWhenNothingIsDrawing(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(drawPath(g.ID), ownerReq))
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("draw screen status = %d, want 200", rec.Code)
 	}
@@ -202,7 +250,7 @@ func TestDrawScreenOwnershipEnforced(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(drawPath(foreign.ID), ownerReq))
+	srv.ServeHTTP(rec, get(screenPath(foreign.ID), ownerReq))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("foreign draw screen status = %d, want 404", rec.Code)
 	}
@@ -212,7 +260,7 @@ func TestDrawEventsRequiresSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, drawPath(uuid.New())+"/events", nil))
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, screenPath(uuid.New())+"/events", nil))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
 		t.Errorf("GET draw events anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
 	}
@@ -230,7 +278,7 @@ func TestDrawEventsOwnershipEnforced(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(drawPath(foreign.ID)+"/events", ownerReq))
+	srv.ServeHTTP(rec, get(screenPath(foreign.ID)+"/events", ownerReq))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("foreign draw events status = %d, want 404", rec.Code)
 	}
@@ -245,7 +293,7 @@ func newDrawStreamServer(t *testing.T, db *gorm.DB, refresh time.Duration) *http
 		t.Fatalf("renderer: %v", err)
 	}
 	h := NewHandler(db, session.New("test-secret"), render)
-	h.drawRefresh = refresh
+	h.screenRefresh = refresh
 	mux := http.NewServeMux()
 	h.Register(mux)
 	srv := httptest.NewServer(mux)
@@ -306,7 +354,7 @@ func TestDrawEventsPushStatusChanges(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+drawPath(g.ID)+"/events", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+screenPath(g.ID)+"/events", nil)
 	if err != nil {
 		t.Fatalf("build stream request: %v", err)
 	}

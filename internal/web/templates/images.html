@@ -1,0 +1,64 @@
+{{define "title"}}活動圖片 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card widest">
+  <div class="list-head">
+    <div>
+      <h1>活動圖片</h1>
+      <p class="sub">{{.Gathering.Name}}{{if .Count}} · 共 {{.Count}} 張{{end}}</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/dashboard">現場總覽</a>
+    </div>
+  </div>
+
+  {{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
+
+  <form class="form" method="post" action="{{.Action}}" enctype="multipart/form-data">
+    <div class="field-row">
+      <div class="field">
+        <label for="image-type">用途</label>
+        <select id="image-type" name="type">
+          {{range .Types}}
+          <option value="{{.}}"{{if eq . $.SelectedType}} selected{{end}}>{{.Label}}</option>
+          {{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="image-file">圖片檔</label>
+        <input id="image-file" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif" required>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn inline" type="submit">上傳圖片</button>
+      <span class="form-hint">PNG、JPEG、WebP 或 GIF，單張上限 10 MB；封面只保留一張，重新上傳會取代舊封面。</span>
+    </div>
+  </form>
+
+  <div class="image-groups">
+    {{range .Groups}}
+    <section class="image-group">
+      <h2 class="image-group-title">{{.Type.Label}}{{if .Images}} · {{len .Images}} 張{{end}}</h2>
+      {{if .Images}}
+      <ul class="image-grid">
+        {{range .Images}}
+        <li class="image-tile">
+          <img class="image-thumb" src="{{.URL}}" alt="{{.File.Name}}" loading="lazy">
+          <div class="image-meta">
+            <span class="image-name" title="{{.File.Name}}">{{.File.Name}}</span>
+            <span class="image-sub">{{fileSize .File.Size}}</span>
+            <form method="post" action="{{.DeleteAction}}">
+              <button class="btn-danger compact" type="submit"
+                      onclick="return confirm('確定要刪除這張{{$.Gathering.Name}}的圖片嗎？此操作無法復原。');">刪除</button>
+            </form>
+          </div>
+        </li>
+        {{end}}
+      </ul>
+      {{else}}
+      <p class="image-empty">尚未上傳{{.Type.Label}}。</p>
+      {{end}}
+    </section>
+    {{end}}
+  </div>
+</div>
+{{end}}

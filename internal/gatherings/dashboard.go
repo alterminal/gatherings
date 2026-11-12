@@ -187,7 +187,7 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	status := model.GatheringStatus(r.FormValue("status"))
 	switch status {
-	case model.GatheringNotStarted, model.GatheringStarted, model.GatheringEnded:
+	case model.GatheringNotStarted, model.GatheringStarted, model.GatheringDrawing, model.GatheringEnded:
 	default:
 		http.NotFound(w, r)
 		return

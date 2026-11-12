@@ -269,8 +269,8 @@ func TestRenderNav(t *testing.T) {
 			want: []string{"編輯獎品", "儲存變更", "刪除獎品", "/delete", "名額必須是 1 以上的整數。"},
 		},
 		{
-			page: "draw",
-			data: DrawView{
+			page: "screen",
+			data: ScreenView{
 				// The draw screen renders without navigation or controls.
 				Nav:       Nav{Hidden: true},
 				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
@@ -281,8 +281,8 @@ func TestRenderNav(t *testing.T) {
 			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`, "登出", "<form", "<button", "<a "},
 		},
 		{
-			page: "draw",
-			data: DrawView{
+			page: "screen",
+			data: ScreenView{
 				Nav:       Nav{Hidden: true},
 				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
 			},
@@ -349,10 +349,12 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 	}
 
 	nav := Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙"}
-	for _, page := range []string{"tables", "guests", "seating", "gifts", "prizes"} {
+	for _, page := range []string{"images", "tables", "guests", "seating", "gifts", "prizes"} {
 		nav.Active = page
 		var data any
 		switch page {
+		case "images":
+			data = GatheringImagesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "tables":
 			data = TablesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "guests":
@@ -370,7 +372,7 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 			t.Errorf("%s: status = %d, want %d", page, rec.Code, http.StatusOK)
 		}
 		body := rec.Body.String()
-		for _, sec := range []string{"edit", "tables", "guests", "seating", "gifts", "prizes"} {
+		for _, sec := range []string{"edit", "images", "tables", "guests", "seating", "gifts", "prizes"} {
 			want := `href="/gatherings/` + gid.String() + `/` + sec + `"`
 			if !strings.Contains(body, want) {
 				t.Errorf("%s page sidebar missing %q link", page, want)
