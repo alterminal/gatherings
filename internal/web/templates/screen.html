@@ -4,6 +4,7 @@
   <div id="screen-status" data-events-url="{{.EventsURL}}">
     {{template "screen-status" .}}
   </div>
+  <div id="screen-bubbles" class="draw-bubbles" aria-live="polite"></div>
 </div>
 <script>
   // The screen is projected and nobody operates it: follow the host's
@@ -21,12 +22,55 @@
   // "who will it be" flicker. The names come with the fragment — the
   // stream also re-renders when a guest checks in or a winner is drawn —
   // so the roll is rebuilt from the freshly injected block each time.
+  //
+  // Each guest who checks in at the door also gets a bubble in the corner
+  // of the screen: the stream names the arrival, the bubble pops in and
+  // fades out by itself. Nobody operates the projector, so nothing has to
+  // be dismissed.
   (function () {
     var status = document.getElementById("screen-status");
     if (!status) {
       return;
     }
     var rollTimer = null;
+
+    // The bubbles live beside the status block, not inside it: the block
+    // is swapped wholesale on every draw event and must not wipe them.
+    var bubbles = document.getElementById("screen-bubbles");
+    var bubbleLife = 4200;
+    var bubbleFade = 600;
+    var bubbleMax = 4;
+
+    // showBubble pops one arrival in and schedules its own fade-out. The
+    // oldest bubble goes first when a crowd checks in at once, so the
+    // stack never grows past what the room can read.
+    function showBubble(name) {
+      if (!bubbles) {
+        return;
+      }
+      var bubble = document.createElement("div");
+      bubble.className = "draw-bubble";
+      var who = document.createElement("span");
+      who.className = "draw-bubble-name";
+      who.textContent = name;
+      var label = document.createElement("span");
+      label.className = "draw-bubble-label";
+      label.textContent = "已簽到";
+      bubble.appendChild(who);
+      bubble.appendChild(label);
+      bubbles.appendChild(bubble);
+      while (bubbles.children.length > bubbleMax) {
+        bubbles.removeChild(bubbles.firstChild);
+      }
+      setTimeout(function () {
+        bubble.classList.add("draw-bubble-out");
+        setTimeout(function () {
+          if (bubble.parentNode) {
+            bubble.parentNode.removeChild(bubble);
+          }
+        }, bubbleFade);
+      }, bubbleLife);
+    }
 
     // startRolls (re)builds the rolling display inside every prize card.
     // The previous timer is stopped first: the block that named its pool
@@ -88,6 +132,17 @@
       if (typeof update.html === "string") {
         status.innerHTML = update.html;
         startRolls();
+      }
+    });
+    source.addEventListener("checkin", function (event) {
+      var arrival;
+      try {
+        arrival = JSON.parse(event.data);
+      } catch (e) {
+        return;
+      }
+      if (typeof arrival.name === "string" && arrival.name !== "") {
+        showBubble(arrival.name);
       }
     });
   })();

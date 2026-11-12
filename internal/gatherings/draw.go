@@ -13,7 +13,9 @@ package gatherings
 // carries nothing but its backdrop, so the audience never sees a prize
 // before the host puts it on stage. The screen follows all of that on its
 // own: an SSE stream (/screen/events) pushes the tiers, the pool and the
-// winners whenever they change, so nobody has to reload the projector.
+// winners whenever they change, so nobody has to reload the projector. The
+// same stream announces each guest who checks in at the door, so the room
+// sees a bubble with their name pop up and fade while the party goes on.
 
 import (
 	"context"
@@ -97,6 +99,19 @@ func (h *Handler) screenEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The stream announces the guests who check in from here on: everyone
+	// already at the party is the door backlog and stays quiet, so opening
+	// the screen mid-event does not replay the whole queue as bubbles.
+	seen := make(map[uuid.UUID]bool)
+	backlog, err := h.checkedInGuests(r.Context(), g.ID)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	for _, guest := range backlog {
+		seen[guest.ID] = true
+	}
+
 	// An event stream must not be buffered: each write has to reach the
 	// screen as it happens.
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -108,7 +123,8 @@ func (h *Handler) screenEvents(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	last := ""
-	// update re-reads the tiers and the guest pool and pushes the status
+	// update re-reads the tiers, the guest pool and the arrivals, pushes a
+	// "checkin" event per guest who just walked in, and pushes the status
 	// block only when it changed. It reports false once the stream can no
 	// longer continue.
 	update := func() bool {
@@ -120,24 +136,49 @@ func (h *Handler) screenEvents(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return false
 		}
-		if html == last {
+		arrived, err := h.checkedInGuests(ctx, g.ID)
+		if err != nil {
+			return false
+		}
+		// emit writes one named event; it reports false once the stream
+		// can no longer continue.
+		emit := func(event string, data any) bool {
+			payload, err := json.Marshal(data)
+			if err != nil {
+				return false
+			}
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, payload); err != nil {
+				return false
+			}
+			return true
+		}
+		wrote := false
+		// Arrivals travel on their own event: with no tier on stage the
+		// status block is only the backdrop and stays byte-identical as
+		// guests keep checking in.
+		for _, name := range newArrivals(arrived, seen) {
+			if !emit("checkin", struct {
+				Name string `json:"name"`
+			}{Name: name}) {
+				return false
+			}
+			wrote = true
+		}
+		if html != last {
+			last = html
+			if !emit("draw", struct {
+				HTML string `json:"html"`
+			}{HTML: html}) {
+				return false
+			}
+			wrote = true
+		}
+		if !wrote {
 			// An idle comment keeps intermediaries from closing a stream
 			// that has nothing new to say.
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return false
 			}
-			flusher.Flush()
-			return true
-		}
-		last = html
-		payload, err := json.Marshal(struct {
-			HTML string `json:"html"`
-		}{HTML: html})
-		if err != nil {
-			return false
-		}
-		if _, err := fmt.Fprintf(w, "event: draw\ndata: %s\n\n", payload); err != nil {
-			return false
 		}
 		flusher.Flush()
 		return true
@@ -158,6 +199,44 @@ func (h *Handler) screenEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// checkedInGuests lists the guests who checked in at the door, in arrival
+// order. The screen stream diffs the list between ticks to announce each
+// new arrival — the bubble with the guest's name that pops up on the
+// projector — so the room sees people trickling in.
+func (h *Handler) checkedInGuests(ctx context.Context, gatheringID uuid.UUID) ([]model.Guest, error) {
+	var guests []model.Guest
+	err := h.db.WithContext(ctx).
+		Select("id", "name", "checkin_at").
+		Where("gathering_id = ? AND checkin_at IS NOT NULL", gatheringID).
+		Order("checkin_at ASC, name ASC").
+		Find(&guests).Error
+	return guests, err
+}
+
+// newArrivals updates seen with the guests currently checked in and returns
+// the names it had not recorded before — the arrivals the screen has not
+// announced yet. A guest whose check-in the host undid drops out of seen,
+// so checking them in again is announced again.
+func newArrivals(arrived []model.Guest, seen map[uuid.UUID]bool) []string {
+	present := make(map[uuid.UUID]bool, len(arrived))
+	var names []string
+	for _, guest := range arrived {
+		present[guest.ID] = true
+		if !seen[guest.ID] {
+			names = append(names, guest.Name)
+		}
+	}
+	for id := range seen {
+		if !present[id] {
+			delete(seen, id)
+		}
+	}
+	for id := range present {
+		seen[id] = true
+	}
+	return names
 }
 
 // drawingPrizes loads the tiers the screen (大屏) shows: the gathering's

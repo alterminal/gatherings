@@ -131,6 +131,8 @@ func TestDrawScreenShowsTiersBeingDrawn(t *testing.T) {
 		"三獎：保溫杯", "名額 10 名", "加碼獎：耳機", "名額 2 名",
 		// The checked-in guest is the pool the drawing cards roll through.
 		"王小明", `class="draw-roll"`, `class="draw-guests"`,
+		// Check-in bubbles pop up in the screen's corner on arrivals.
+		`id="screen-bubbles"`, `class="draw-bubbles"`, "showBubble",
 		`data-events-url="` + screenPath(g.ID) + `/events"`, "EventSource",
 	} {
 		if !strings.Contains(body, want) {
@@ -287,9 +289,11 @@ func newDrawStreamServer(t *testing.T, db *gorm.DB, refresh time.Duration) *http
 }
 
 // readDrawEvent reads the next draw event's HTML fragment, skipping the
-// retry/keep-alive blocks that carry no data.
+// check-in announcements and the retry/keep-alive blocks that carry no
+// draw payload.
 func readDrawEvent(t *testing.T, r *bufio.Reader) string {
 	t.Helper()
+	event := ""
 	var data strings.Builder
 	for {
 		line, err := r.ReadString('\n')
@@ -299,16 +303,52 @@ func readDrawEvent(t *testing.T, r *bufio.Reader) string {
 		line = strings.TrimRight(line, "\r\n")
 		switch {
 		case line == "":
-			if data.Len() == 0 {
-				continue
+			if event == "draw" && data.Len() > 0 {
+				var update struct {
+					HTML string `json:"html"`
+				}
+				if err := json.Unmarshal([]byte(data.String()), &update); err != nil {
+					t.Fatalf("decode draw event %q: %v", data.String(), err)
+				}
+				return update.HTML
 			}
-			var update struct {
-				HTML string `json:"html"`
+			event = ""
+			data.Reset()
+		case strings.HasPrefix(line, "event: "):
+			event = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			data.WriteString(strings.TrimPrefix(line, "data: "))
+		}
+	}
+}
+
+// readCheckinEvent reads the next check-in announcement's guest name,
+// skipping the draw events and keep-alive blocks in between.
+func readCheckinEvent(t *testing.T, r *bufio.Reader) string {
+	t.Helper()
+	event := ""
+	var data strings.Builder
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read check-in event stream: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		switch {
+		case line == "":
+			if event == "checkin" && data.Len() > 0 {
+				var arrival struct {
+					Name string `json:"name"`
+				}
+				if err := json.Unmarshal([]byte(data.String()), &arrival); err != nil {
+					t.Fatalf("decode check-in event %q: %v", data.String(), err)
+				}
+				return arrival.Name
 			}
-			if err := json.Unmarshal([]byte(data.String()), &update); err != nil {
-				t.Fatalf("decode draw event %q: %v", data.String(), err)
-			}
-			return update.HTML
+			event = ""
+			data.Reset()
+		case strings.HasPrefix(line, "event: "):
+			event = strings.TrimPrefix(line, "event: ")
 		case strings.HasPrefix(line, "data: "):
 			data.WriteString(strings.TrimPrefix(line, "data: "))
 		}
@@ -414,5 +454,69 @@ func TestDrawEventsPushStatusChanges(t *testing.T) {
 		if strings.Contains(cleared, notWant) {
 			t.Errorf("event after the draw stopped unexpectedly shows %q: %q", notWant, cleared)
 		}
+	}
+}
+
+// Each guest who checks in at the door is announced by name, the bubble the
+// screen pops up and fades on its own. Whoever was already in when the
+// screen opened stays quiet — the projector must not replay the backlog —
+// and a check-in the host undid is announced again on the next arrival.
+func TestDrawEventsAnnounceCheckins(t *testing.T) {
+	db := testDB(t)
+	srv := newDrawStreamServer(t, db, 20*time.Millisecond)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create checked-in guest: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+screenPath(g.ID)+"/events", nil)
+	if err != nil {
+		t.Fatalf("build stream request: %v", err)
+	}
+	req.Header.Set("Cookie", ownerReq.Header.Get("Cookie"))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("open draw events: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("draw events status = %d, want 200", resp.StatusCode)
+	}
+	reader := bufio.NewReader(resp.Body)
+
+	// 王小明 was already in when the screen went up, so the stream must
+	// not announce them: the first bubble is the next guest's. Nothing is
+	// on stage here, so the live block stays empty and the stream carries
+	// no draw event at all.
+	lee := model.Guest{GatheringID: g.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB", CheckinAt: &arrived}
+	if err := db.Create(&lee).Error; err != nil {
+		t.Fatalf("create checked-in guest: %v", err)
+	}
+	if got := readCheckinEvent(t, reader); got != "李小美" {
+		t.Errorf("check-in announcement = %q, want 李小美", got)
+	}
+
+	// Undoing the check-in drops the guest from the announced set, so
+	// checking them in again bubbles again.
+	if err := db.Model(&lee).Update("checkin_at", nil).Error; err != nil {
+		t.Fatalf("undo check-in: %v", err)
+	}
+	// Give the stream a tick to see the guest leave before they return.
+	time.Sleep(100 * time.Millisecond)
+	again := time.Now().Truncate(time.Microsecond)
+	if err := db.Model(&lee).Update("checkin_at", again).Error; err != nil {
+		t.Fatalf("re-check-in: %v", err)
+	}
+	if got := readCheckinEvent(t, reader); got != "李小美" {
+		t.Errorf("re-check-in announcement = %q, want 李小美", got)
 	}
 }
