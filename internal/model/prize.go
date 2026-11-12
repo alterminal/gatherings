@@ -42,9 +42,9 @@ type Prize struct {
 	Position int `gorm:"not null;index:idx_gathering_prizes_gathering_id_position,priority:2" json:"position"`
 
 	// Status is the tier's draw lifecycle stage. It starts at
-	// PrizePending, moves to PrizeWaiting to announce the upcoming tier on
-	// the draw screen (without rolling guest names), then to PrizeDrawing
-	// while the tier is being drawn on stage and PrizeDrawn once its whole
+	// PrizePending, moves to PrizeWaiting to mark the next tier the host is
+	// about to draw (still off the screen), then to PrizeDrawing while the
+	// tier is being drawn on the draw screen and PrizeDrawn once its whole
 	// quota has been handed out. The database defaults new rows to
 	// PrizePending; the host switches it on the prize list. Like the
 	// gathering status, transitions are unrestricted so a mistaken switch
@@ -63,8 +63,9 @@ const (
 	// tier is not shown on the draw screen yet.
 	PrizePending PrizeStatus = "pending"
 
-	// PrizeWaiting announces the tier on the draw screen before its draw
-	// starts: the card is shown, but it does not roll guest names yet.
+	// PrizeWaiting marks the next tier the host is about to draw. The draw
+	// screen only shows tiers that are 正在抽獎, so a waiting tier stays off
+	// the projector until the host switches it on stage.
 	PrizeWaiting PrizeStatus = "waiting"
 
 	// PrizeDrawing marks the tier as currently being drawn.

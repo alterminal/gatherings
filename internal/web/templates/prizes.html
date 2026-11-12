@@ -13,6 +13,14 @@
     </div>
   </div>
   {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
+  <form class="gen-bar" data-random-prizes data-action="/gatherings/{{.Gathering.ID}}/prizes">
+    <label class="gen-label" for="random-prize-count">隨機生成（測試用）</label>
+    <input class="gen-count" id="random-prize-count" name="count" type="number"
+           value="5" min="1" max="30" inputmode="numeric">
+    <span class="gen-unit">個獎項</span>
+    <button class="btn-ghost compact" type="submit">生成</button>
+    <span class="gen-status" role="status"></span>
+  </form>
   {{if .Prizes}}
   <ul class="gathering-list">
     {{range .Prizes}}
@@ -81,4 +89,61 @@
   </div>
   {{end}}
 </div>
+{{end}}
+{{define "scripts"}}
+<script>
+// Random prize tiers for testing (隨機生成): posts one random tier per
+// prize to the regular create endpoint, leaving the position blank so
+// the server appends each tier after the current last one.
+(() => {
+  const form = document.querySelector('[data-random-prizes]');
+  if (!form) return;
+  const count = form.querySelector('input[name="count"]');
+  const button = form.querySelector('button');
+  const status = form.querySelector('.gen-status');
+
+  const tiers = '頭獎 貳獎 參獎 肆獎 伍獎 特別獎 幸運獎 加碼獎 安慰獎 普獎'.split(' ');
+  const items = ['iPhone 17', 'iPad Air', 'AirPods Pro', 'Apple Watch', '藍牙喇叭', '行動電源',
+    '保溫杯', '咖啡機', '掃地機器人', '行李箱', '智慧手錶', '禮券 500 元',
+    '超商禮券 1000 元', '電風扇', '藍牙耳機', '氣炸鍋', '電競滑鼠', '機械鍵盤'];
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+
+  const names = new Set();
+  const randomTier = () => {
+    let name = '';
+    do {
+      name = pick(tiers) + ' ' + pick(items);
+    } while (names.has(name));
+    names.add(name);
+    return name;
+  };
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const total = Math.min(30, Math.max(1, parseInt(count.value, 10) || 1));
+    if (!confirm(`確定要新增 ${total} 個隨機獎項嗎？`)) return;
+
+    button.disabled = true;
+    status.className = 'gen-status';
+    for (let i = 0; i < total; i++) {
+      status.textContent = `生成中… ${i}/${total}`;
+      const body = new FormData();
+      body.append('name', randomTier());
+      body.append('quantity', String(1 + Math.floor(Math.random() * 3)));
+      try {
+        const response = await fetch(form.dataset.action, { method: 'POST', body });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+      } catch (err) {
+        status.className = 'gen-status error';
+        status.textContent = `已新增 ${i} 個，第 ${i + 1} 個失敗（${err.message}）`;
+        button.disabled = false;
+        return;
+      }
+    }
+    status.className = 'gen-status ok';
+    status.textContent = `已新增 ${total} 個，重新整理中…`;
+    location.reload();
+  });
+})();
+</script>
 {{end}}

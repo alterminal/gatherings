@@ -11,6 +11,14 @@
       <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">+ 新增賓客</a>
     </div>
   </div>
+  <form class="gen-bar" data-random-guests data-action="/gatherings/{{.Gathering.ID}}/guests">
+    <label class="gen-label" for="random-guest-count">隨機生成（測試用）</label>
+    <input class="gen-count" id="random-guest-count" name="count" type="number"
+           value="10" min="1" max="100" inputmode="numeric">
+    <span class="gen-unit">位賓客</span>
+    <button class="btn-ghost compact" type="submit">生成</button>
+    <span class="gen-status" role="status"></span>
+  </form>
   {{if .Guests}}
   <ul class="gathering-list">
     {{range .Guests}}
@@ -45,4 +53,59 @@
   </div>
   {{end}}
 </div>
+{{end}}
+{{define "scripts"}}
+<script>
+// Random guests for testing (隨機生成): posts one random name per guest to
+// the regular create endpoint, letting the server generate the check-in
+// account and password, then reloads the list.
+(() => {
+  const form = document.querySelector('[data-random-guests]');
+  if (!form) return;
+  const count = form.querySelector('input[name="count"]');
+  const button = form.querySelector('button');
+  const status = form.querySelector('.gen-status');
+
+  const surnames = '陳林黃張李王吳劉蔡楊許鄭謝洪邱曾廖賴徐周葉蘇莊江呂何蕭羅高潘簡朱鍾游詹沈傅彭余盧'.split('');
+  const given = '志建俊雅美子怡家永淑明秀佩冠姿柏郁珮書思語芯'.split('');
+  const given2 = '豪呈宇蓁玲婷軒宏慧芬霖君瑄綺誠惠翔瑋涵蓉珊傑均'.split('');
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+
+  const names = new Set();
+  const randomName = () => {
+    let name = '';
+    do {
+      name = pick(surnames) + pick(given) + pick(given2);
+    } while (names.has(name));
+    names.add(name);
+    return name;
+  };
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const total = Math.min(100, Math.max(1, parseInt(count.value, 10) || 1));
+    if (!confirm(`確定要新增 ${total} 位隨機賓客嗎？`)) return;
+
+    button.disabled = true;
+    status.className = 'gen-status';
+    for (let i = 0; i < total; i++) {
+      status.textContent = `生成中… ${i}/${total}`;
+      const body = new FormData();
+      body.append('name', randomName());
+      try {
+        const response = await fetch(form.dataset.action, { method: 'POST', body });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+      } catch (err) {
+        status.className = 'gen-status error';
+        status.textContent = `已新增 ${i} 位，第 ${i + 1} 位失敗（${err.message}）`;
+        button.disabled = false;
+        return;
+      }
+    }
+    status.className = 'gen-status ok';
+    status.textContent = `已新增 ${total} 位，重新整理中…`;
+    location.reload();
+  });
+})();
+</script>
 {{end}}

@@ -87,6 +87,27 @@ func TestRenderNav(t *testing.T) {
 			want: []string{"編輯活動", "儲存變更", "刪除活動", "/delete", "結束時間必須晚於開始時間。"},
 		},
 		{
+			// The random guest generator is a front-end convenience on the
+			// guest list: it posts to the regular create endpoint, so it
+			// renders even when the list is still empty.
+			page: "guests",
+			data: GuestsView{
+				Nav:       Nav{SignedIn: true, Label: "王小明"},
+				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
+			},
+			want: []string{"還沒有任何賓客", "隨機生成", `data-random-guests`, `data-action="/gatherings/` + gid.String() + `/guests"`, "document.querySelector('[data-random-guests]')"},
+		},
+		{
+			page: "guests",
+			data: GuestsView{
+				Nav:            Nav{SignedIn: true, Label: "王小明"},
+				Gathering:      model.Gathering{ID: gid, Name: "年終尾牙"},
+				Guests:         []model.Guest{{ID: tid, Name: "王小明", Account: "ABC234", Password: "XYZ789"}},
+				CheckedInCount: 0,
+			},
+			want: []string{"賓客管理", "王小明", "ABC234", "隨機生成", "位賓客"},
+		},
+		{
 			page: "tables",
 			data: TablesView{
 				Nav:        Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙", Active: "tables"},
@@ -234,12 +255,12 @@ func TestRenderNav(t *testing.T) {
 				Prizes:        []model.Prize{{ID: tid, Name: "頭獎：iPhone 17", Quantity: 1, Position: 2}, {ID: uuid.New(), Name: "三獎：保溫杯", Quantity: 10, Position: 1}},
 				TotalQuantity: 11,
 			},
-			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, `/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/delete`, ">刪除</button>"},
+			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, `/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/delete`, ">刪除</button>", "隨機生成", `data-random-prizes`, `data-action="/gatherings/` + gid.String() + `/prizes"`},
 		},
 		{
 			page: "prizes",
 			data: PrizesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
-			want: []string{`<aside class="sidebar">`, "還沒有任何獎品", `/gatherings/` + gid.String() + `/prizes/new`},
+			want: []string{`<aside class="sidebar">`, "還沒有任何獎品", `/gatherings/` + gid.String() + `/prizes/new`, "隨機生成", "個獎項"},
 		},
 		{
 			page: "prize_form",
@@ -271,23 +292,24 @@ func TestRenderNav(t *testing.T) {
 		{
 			page: "screen",
 			data: ScreenView{
-				// The draw screen renders without navigation or controls.
-				Nav:       Nav{Hidden: true},
-				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
-				Prizes:    []StagedPrize{{Prize: model.Prize{ID: tid, Name: "三獎：保溫杯", Quantity: 10, Status: model.PrizeDrawing}}},
-				Drawing:   true,
+				// The draw screen renders without navigation or controls, and
+				// without the gathering's name.
+				Nav:    Nav{Hidden: true},
+				Prizes: []StagedPrize{{Prize: model.Prize{ID: tid, Name: "三獎：保溫杯", Quantity: 10, Status: model.PrizeDrawing}}},
 			},
-			want:    []string{"年終尾牙", "抽獎進行中", "三獎：保溫杯", "名額 10 名"},
-			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`, "登出", "<form", "<button", "<a "},
+			want:    []string{"抽獎進行中", "三獎：保溫杯", "名額 10 名"},
+			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`, "登出", "<form", "<button", "<a ", "年終尾牙", `class="draw-gathering"`},
 		},
 		{
+			// With nothing being drawn the screen shows no draw content at
+			// all — not even a placeholder line or the gathering's name —
+			// only its backdrop.
 			page: "screen",
 			data: ScreenView{
-				Nav:       Nav{Hidden: true},
-				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
+				Nav: Nav{Hidden: true},
 			},
-			want:    []string{"年終尾牙", "目前沒有進行中的抽獎"},
-			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, "<form", "<button", "<a ", "抽獎進行中"},
+			want:    []string{`class="draw-screen"`},
+			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, "<form", "<button", "<a ", "抽獎進行中", "目前沒有進行中的抽獎", "年終尾牙"},
 		},
 	}
 	for _, tc := range cases {

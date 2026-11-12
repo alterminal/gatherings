@@ -417,24 +417,18 @@ type PrizesView struct {
 }
 
 // ScreenView is the data for one gathering's projected screen (大屏). It
-// carries only the tiers on stage — 等待抽獎 and 正在抽獎 — paired with the
-// winner names already drawn for them; the screen has no navigation and no
-// controls.
+// carries only the tiers being drawn — 正在抽獎 — paired with the winner
+// names already drawn for them. The screen is projected, not operated, so
+// it carries no navigation, no controls and no gathering name: nothing is
+// on it but the draw itself.
 type ScreenView struct {
 	Nav
 
-	Gathering model.Gathering
-	Prizes    []StagedPrize
-
-	// Drawing reports whether any staged tier is being drawn. When true the
-	// screen is in the middle of a draw; when false the staged tiers are
-	// waiting announcements of what is coming up.
-	Drawing bool
+	Prizes []StagedPrize
 
 	// Guests holds the names of the guests a draw may still pick: checked
 	// in and not a winner yet. The cards of the tiers being drawn roll
-	// through them at random, the stage's "who will it be" flicker; waiting
-	// tiers are announced without names.
+	// through them at random, the stage's "who will it be" flicker.
 	Guests []string
 
 	// BackgroundURL is the host's uploaded 大屏背景, blank when the
@@ -446,26 +440,22 @@ type ScreenView struct {
 	EventsURL string
 }
 
-// StagedPrize is one tier on the draw screen paired with the winner names
-// already drawn for it, in draw order. The card shows those names while the
-// roll keeps flickering for the slots that remain open.
+// StagedPrize is one tier being drawn on the draw screen paired with the
+// winner names already drawn for it, in draw order. The card shows those
+// names while the roll keeps flickering for the slots that remain open.
 type StagedPrize struct {
 	Prize   model.Prize
 	Winners []string
 }
 
-// ScreenStatusView is the live part of the screen (大屏): the tiers on
-// stage (等待抽獎／正在抽獎) with the winners already drawn for each, and —
-// while a tier is being drawn — the names of the guests its card may still
-// roll through. The screen page renders it inline for the initial state and
-// the SSE stream re-renders it as the "screen-status" fragment after every
-// change.
+// ScreenStatusView is the live part of the screen (大屏): the tiers being
+// drawn (正在抽獎) with the winners already drawn for each, and the names of
+// the guests their cards may still roll through. The screen page renders it
+// inline for the initial state and the SSE stream re-renders it as the
+// "screen-status" fragment after every change. With no tier 正在抽獎 the
+// fragment carries nothing but the backdrop.
 type ScreenStatusView struct {
 	Prizes []StagedPrize
-
-	// Drawing reports whether any staged tier is being drawn, as on
-	// ScreenView.
-	Drawing bool
 
 	Guests []string
 
