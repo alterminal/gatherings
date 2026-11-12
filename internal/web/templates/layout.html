@@ -378,18 +378,19 @@
      cards meant to be read from across the room, with no navigation or
      controls. */
   .draw-screen { width: 100%; max-width: 1600px; text-align: center; }
-  /* The host's uploaded 大屏背景 fills the screen behind everything; the
-     light veil over it keeps the oversized type readable on a busy photo.
-     The negative z-index puts it under the page content without any
-     wrapper having to raise its own layer. */
+  /* The host's uploaded 大屏背景 fills the screen behind everything at its
+     original colours: no veil, tint or blur is laid over it. The negative
+     z-index puts it under the page content without any wrapper having to
+     raise its own layer. */
   .draw-bg { position: fixed; inset: 0; z-index: -1; }
   .draw-bg img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .draw-bg::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: rgba(255, 255, 255, 0.55);
-  }
+  /* The type that sits straight on the photo (the gathering name, the
+     heading, the empty-state line) carries a soft white glow so it still
+     reads on a busy background — the image itself keeps its original
+     colours. */
+  .draw-gathering,
+  .draw-heading,
+  .draw-empty { text-shadow: 0 0 8px rgba(255, 255, 255, 0.9), 0 2px 24px rgba(255, 255, 255, 0.8); }
   .draw-head { margin-bottom: clamp(24px, 5vh, 56px); }
   .draw-gathering {
     margin: 0 0 8px;
