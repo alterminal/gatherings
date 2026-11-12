@@ -13,9 +13,12 @@
   // html/template, so it is safe to inject; on a dropped connection
   // EventSource reconnects itself.
   //
-  // Only tiers the host has switched to 正在抽獎 reach the fragment; with
-  // none on stage the block is just the backdrop, so the stage stays quiet
-  // between draws instead of announcing prizes ahead of time.
+  // The draw is on stage only while the gathering is 抽獎中: in the
+  // event's other phases the status block is just the backdrop, whatever
+  // the tiers say. Within that phase only tiers the host has switched to
+  // 正在抽獎 reach the fragment; with none on stage the block is again just
+  // the backdrop, so the stage stays quiet between draws instead of
+  // announcing prizes ahead of time.
   //
   // While a tier is 正在抽獎 and still has open slots, its card rolls
   // through the names of the guests a draw may still pick, the stage's

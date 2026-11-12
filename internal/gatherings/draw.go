@@ -3,8 +3,10 @@ package gatherings
 // This file serves the big screen (大屏) of one of the account's
 // gatherings — the page the host projects during the event — and runs
 // the lottery draw itself. The screen shows only the prize tiers the host
-// has switched to 正在抽獎, with no navigation and no controls; switching a
-// tier's status on the prize management page is what puts it on the screen,
+// has switched to 正在抽獎, and only while the gathering itself is 抽獎中,
+// with no navigation and no controls; switching the gathering's phase on the
+// dashboard, or a tier's status on the prize management page, is what puts
+// the draw on the screen,
 // and that page's 抽出一位 button is what draws: one guest, picked at
 // random from those who have checked in and not won yet, recorded as a
 // winner for the tier. A tier being drawn rolls through the pool's names at
@@ -49,11 +51,13 @@ func (h *Handler) registerScreenRoutes(mux *http.ServeMux) {
 }
 
 // screen renders the projected 大屏 view: the tiers being drawn — 正在抽獎 —
-// in draw order, and nothing else. Every other status stays off the screen,
-// and so does the gathering's name: the audience only sees what is actually
-// being handed out at this moment; with no tier on stage the screen is just
-// its backdrop. While a tier is being drawn its card rolls through the
-// checked-in guests' names, showing the audience that the draw is running.
+// in draw order, and nothing else. The draw appears only while the gathering
+// itself is 抽獎中; in its other phases, and for every tier of another
+// status, the screen stays off, and so does the gathering's name: the
+// audience only sees what is actually being handed out at this moment; with
+// no tier on stage the screen is just its backdrop. While a tier is being
+// drawn its card rolls through the checked-in guests' names, showing the
+// audience that the draw is running.
 func (h *Handler) screen(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -123,10 +127,10 @@ func (h *Handler) screenEvents(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	last := ""
-	// update re-reads the tiers, the guest pool and the arrivals, pushes a
-	// "checkin" event per guest who just walked in, and pushes the status
-	// block only when it changed. It reports false once the stream can no
-	// longer continue.
+	// update re-reads the gathering's phase, the tiers, the guest pool and
+	// the arrivals, pushes a "checkin" event per guest who just walked in,
+	// and pushes the status block only when it changed. It reports false
+	// once the stream can no longer continue.
 	update := func() bool {
 		status, err := h.screenStatus(ctx, g.ID)
 		if err != nil {
@@ -254,9 +258,31 @@ func (h *Handler) drawingPrizes(ctx context.Context, gatheringID uuid.UUID) ([]m
 // screenStatus assembles the live part of the screen: the tiers being drawn
 // (正在抽獎) with the winner names already drawn for each, and the pool of
 // guests a draw may still pick — checked in and not a winner yet — whose
-// names their cards roll through. With no tier 正在抽獎 nothing is drawn and
-// no name is loaded: the fragment is just the backdrop.
+// names their cards roll through. The draw goes on stage only while the
+// gathering itself is 抽獎中 and at least one tier is 正在抽獎: in every
+// other phase, or with no tier on stage, nothing is drawn and no name is
+// loaded — the fragment is just the backdrop.
 func (h *Handler) screenStatus(ctx context.Context, gatheringID uuid.UUID) (web.ScreenStatusView, error) {
+	// The gathering's phase is re-read on every call — the stream asks
+	// again on each tick — so the host switching the gathering to 抽獎中
+	// puts the draw on the projector, and switching it away takes the
+	// draw off, without anyone reloading the unattended screen.
+	var g model.Gathering
+	err := h.db.WithContext(ctx).Select("id", "status").
+		Take(&g, "id = ?", gatheringID).Error
+	if err != nil {
+		return web.ScreenStatusView{}, err
+	}
+	// The backdrop travels with the status block so the projected screen
+	// picks up a background the host uploads mid-event on its next push.
+	background, err := h.backgroundImageURL(ctx, gatheringID, model.GatheringImageDrawBackground)
+	if err != nil {
+		return web.ScreenStatusView{}, err
+	}
+	view := web.ScreenStatusView{BackgroundURL: background}
+	if g.Status != model.GatheringDrawing {
+		return view, nil
+	}
 	prizeRows, err := h.drawingPrizes(ctx, gatheringID)
 	if err != nil {
 		return web.ScreenStatusView{}, err
@@ -294,13 +320,9 @@ func (h *Handler) screenStatus(ctx context.Context, gatheringID uuid.UUID) (web.
 			guests = append(guests, guest.Name)
 		}
 	}
-	// The backdrop travels with the status block so the projected screen
-	// picks up a background the host uploads mid-event on its next push.
-	background, err := h.backgroundImageURL(ctx, gatheringID, model.GatheringImageDrawBackground)
-	if err != nil {
-		return web.ScreenStatusView{}, err
-	}
-	return web.ScreenStatusView{Prizes: staged, Guests: guests, BackgroundURL: background}, nil
+	view.Prizes = staged
+	view.Guests = guests
+	return view, nil
 }
 
 // drawPool lists the gathering's guests a draw may still pick: checked in

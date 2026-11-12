@@ -86,7 +86,7 @@ func TestDrawScreenShowsTiersBeingDrawn(t *testing.T) {
 	owner, ownerReq := signIn(t, db, "owner@example.com")
 	other, _ := signIn(t, db, "other@example.com")
 
-	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
 	foreign := model.Gathering{OwnerID: other.ID, Name: "別人的活動"}
 	for _, gathering := range []*model.Gathering{&g, &foreign} {
 		if err := db.Create(gathering).Error; err != nil {
@@ -169,10 +169,11 @@ func TestDrawScreenShowsTiersBeingDrawn(t *testing.T) {
 	}
 }
 
-// The screen only carries the tiers the host has switched to 正在抽獎: a
-// tier that is merely waiting — or still pending, or already drawn — puts
-// nothing on the projector, not even the prize's name, so the audience
-// never sees a prize before it is drawn.
+// The screen only carries the tiers the host has switched to 正在抽獎, and
+// only while the gathering itself is 抽獎中: a tier that is merely waiting —
+// or still pending, or already drawn — puts nothing on the projector, not
+// even the prize's name, so the audience never sees a prize before it is
+// drawn.
 func TestDrawScreenBlankUnlessATierIsDrawing(t *testing.T) {
 	for _, status := range []model.PrizeStatus{model.PrizePending, model.PrizeWaiting, model.PrizeDrawn} {
 		t.Run(string(status), func(t *testing.T) {
@@ -180,7 +181,7 @@ func TestDrawScreenBlankUnlessATierIsDrawing(t *testing.T) {
 			srv := newServer(t, db)
 
 			owner, ownerReq := signIn(t, db, "owner@example.com")
-			g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+			g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
 			if err := db.Create(&g).Error; err != nil {
 				t.Fatalf("create gathering: %v", err)
 			}
@@ -216,6 +217,73 @@ func TestDrawScreenBlankUnlessATierIsDrawing(t *testing.T) {
 			} {
 				if strings.Contains(body, notWant) {
 					t.Errorf("%s screen unexpectedly shows %q", status, notWant)
+				}
+			}
+		})
+	}
+}
+
+// The draw goes on stage only while the gathering itself is 抽獎中: with the
+// event merely 未開始、已開始 or 已結束 a tier left 正在抽獎 still stays off the
+// projector, so the hall never sees the draw before the lottery starts or
+// after it is called off. Switching the gathering to 抽獎中 is what puts the
+// draw elements on the screen.
+func TestDrawScreenOnlyDuringDrawingPhase(t *testing.T) {
+	for _, phase := range []model.GatheringStatus{model.GatheringNotStarted, model.GatheringStarted, model.GatheringEnded} {
+		t.Run(string(phase), func(t *testing.T) {
+			db := testDB(t)
+			srv := newServer(t, db)
+
+			owner, ownerReq := signIn(t, db, "owner@example.com")
+			g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: phase}
+			if err := db.Create(&g).Error; err != nil {
+				t.Fatalf("create gathering: %v", err)
+			}
+			prize := model.Prize{GatheringID: g.ID, Name: "頭獎：iPhone", Quantity: 1, Position: 1, Status: model.PrizeDrawing}
+			if err := db.Create(&prize).Error; err != nil {
+				t.Fatalf("create prize: %v", err)
+			}
+			arrived := time.Now().Truncate(time.Microsecond)
+			wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+			if err := db.Create(&wang).Error; err != nil {
+				t.Fatalf("create checked-in guest: %v", err)
+			}
+
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s screen status = %d, want 200", phase, rec.Code)
+			}
+			body := rec.Body.String()
+			// The page and its stream stay; the draw elements do not.
+			for _, want := range []string{`class="draw-screen"`, `data-events-url="` + screenPath(g.ID) + `/events"`} {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s screen missing %q", phase, want)
+				}
+			}
+			for _, notWant := range []string{
+				"抽獎進行中", "頭獎：iPhone", "名額 1 名", "王小明",
+				`class="draw-prize"`, `class="draw-roll"`, `class="draw-guests"`,
+			} {
+				if strings.Contains(body, notWant) {
+					t.Errorf("%s screen unexpectedly shows %q", phase, notWant)
+				}
+			}
+
+			// The host moves the event into its 抽獎中 phase: the tier that
+			// was left 正在抽獎 now shows, on the next load of the screen.
+			if err := db.Model(&g).Update("status", model.GatheringDrawing).Error; err != nil {
+				t.Fatalf("switch gathering to drawing: %v", err)
+			}
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("drawing screen status = %d, want 200", rec.Code)
+			}
+			body = rec.Body.String()
+			for _, want := range []string{"抽獎進行中", "頭獎：iPhone", "名額 1 名", "王小明", `class="draw-prize"`} {
+				if !strings.Contains(body, want) {
+					t.Errorf("drawing screen missing %q", want)
 				}
 			}
 		})
@@ -360,7 +428,7 @@ func TestDrawEventsPushStatusChanges(t *testing.T) {
 	srv := newDrawStreamServer(t, db, 20*time.Millisecond)
 
 	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
@@ -438,6 +506,32 @@ func TestDrawEventsPushStatusChanges(t *testing.T) {
 	enlarged := readDrawEvent(t, reader)
 	if !strings.Contains(enlarged, "王小明") || !strings.Contains(enlarged, "李小美") {
 		t.Errorf("event after a check-in missing the guest pool: %q", enlarged)
+	}
+
+	// The gathering's phase gates the whole draw: moving the event out of
+	// 抽獎中 clears the stage without touching the tier, and moving it back
+	// brings the same tier — still 正在抽獎 — back on screen. The projector
+	// follows both by itself.
+	if err := db.Model(&g).Update("status", model.GatheringStarted).Error; err != nil {
+		t.Fatalf("end the drawing phase: %v", err)
+	}
+	paused := readDrawEvent(t, reader)
+	for _, notWant := range []string{
+		"頭獎：iPhone", "名額 1 名", "抽獎進行中", "王小明", "李小美",
+		`class="draw-prize"`, `class="draw-roll"`, `class="draw-guests"`,
+	} {
+		if strings.Contains(paused, notWant) {
+			t.Errorf("event after leaving the drawing phase unexpectedly shows %q: %q", notWant, paused)
+		}
+	}
+	if err := db.Model(&g).Update("status", model.GatheringDrawing).Error; err != nil {
+		t.Fatalf("return to the drawing phase: %v", err)
+	}
+	resumed := readDrawEvent(t, reader)
+	for _, want := range []string{"頭獎：iPhone", "名額 1 名", "抽獎進行中", "王小明", "李小美"} {
+		if !strings.Contains(resumed, want) {
+			t.Errorf("event after returning to the drawing phase missing %q: %q", want, resumed)
+		}
 	}
 
 	// Switching the tier back to waiting takes it off the stage: the live

@@ -391,7 +391,7 @@ func TestDrawScreenShowsDrawnWinners(t *testing.T) {
 	srv := newServer(t, db)
 
 	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
@@ -466,7 +466,7 @@ func TestDrawEventsPushWinnerDrawn(t *testing.T) {
 	srv := newDrawStreamServer(t, db, 20*time.Millisecond)
 
 	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}

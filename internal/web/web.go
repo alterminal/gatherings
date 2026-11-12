@@ -418,9 +418,10 @@ type PrizesView struct {
 
 // ScreenView is the data for one gathering's projected screen (大屏). It
 // carries only the tiers being drawn — 正在抽獎 — paired with the winner
-// names already drawn for them. The screen is projected, not operated, so
-// it carries no navigation, no controls and no gathering name: nothing is
-// on it but the draw itself.
+// names already drawn for them, and only while the gathering itself is
+// 抽獎中; in its other phases the screen carries no draw content at all.
+// The screen is projected, not operated, so it carries no navigation, no
+// controls and no gathering name: nothing is on it but the draw itself.
 type ScreenView struct {
 	Nav
 
@@ -452,8 +453,8 @@ type StagedPrize struct {
 // drawn (正在抽獎) with the winners already drawn for each, and the names of
 // the guests their cards may still roll through. The screen page renders it
 // inline for the initial state and the SSE stream re-renders it as the
-// "screen-status" fragment after every change. With no tier 正在抽獎 the
-// fragment carries nothing but the backdrop.
+// "screen-status" fragment after every change. Unless the gathering is 抽獎中
+// and a tier is 正在抽獎 the fragment carries nothing but the backdrop.
 type ScreenStatusView struct {
 	Prizes []StagedPrize
 
