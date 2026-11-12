@@ -7,9 +7,9 @@
       <p class="sub">{{.Gathering.Name}} · 資料時間 {{.UpdatedAt.Format "15:04:05"}}</p>
     </div>
     <div class="row-actions">
-      <!-- target=_blank：QR 清單與抽獎大屏是給列印／投影用的分頁，現場總覽本身留在原分頁。 -->
+      <!-- target=_blank：QR 清單與大屏是給列印／投影用的分頁，現場總覽本身留在原分頁。 -->
       <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/qrcodes" target="_blank" rel="noopener">簽到 QRCode</a>
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw" target="_blank" rel="noopener">抽獎大屏</a>
+      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw" target="_blank" rel="noopener">大屏</a>
       <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/dashboard">重新整理</a>
     </div>
   </div>
@@ -39,9 +39,7 @@
     <section class="stat-card">
       <span class="stat-label">簽到進度</span>
       <span class="stat-value">{{.CheckedIn}}<span class="stat-unit"> / {{.GuestTotal}} 位</span></span>
-      <div class="progress" role="progressbar" aria-valuenow="{{.CheckinPercent}}" aria-valuemin="0" aria-valuemax="100">
-        <span style="width: {{.CheckinPercent}}%"></span>
-      </div>
+      <progress class="progress" value="{{.CheckinPercent}}" max="100" aria-label="簽到進度">{{.CheckinPercent}}%</progress>
       <span class="stat-sub">已簽到 {{.CheckinPercent}}% · 未簽到 {{.NotCheckedIn}} 位</span>
     </section>
 

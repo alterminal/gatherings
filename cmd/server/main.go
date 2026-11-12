@@ -1,6 +1,7 @@
 // Command server runs the gatherings web application: OIDC sign-in backed
-// by PostgreSQL, configured entirely through environment variables
-// (see .env.example).
+// by PostgreSQL, configured through a .env file in the working directory
+// (which wins over process environment variables) or environment variables
+// alone (see .env.example).
 package main
 
 import (
@@ -47,7 +48,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("connect database: %w", err)
 	}
-	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}, &model.File{}, &model.GatheringImage{}); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 

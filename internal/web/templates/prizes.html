@@ -7,7 +7,7 @@
       <p class="sub">{{.Gathering.Name}}{{if .Prizes}} · 共 {{len .Prizes}} 個獎項 · 總名額 {{.TotalQuantity}} 名{{end}}</p>
     </div>
     <div class="row-actions">
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw" target="_blank" rel="noopener">抽獎大屏</a>
+      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw" target="_blank" rel="noopener">大屏</a>
       <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/prizes/import">匯入獎品</a>
       <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">+ 新增獎品</a>
     </div>

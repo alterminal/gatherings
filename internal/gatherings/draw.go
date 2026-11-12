@@ -1,19 +1,20 @@
 package gatherings
 
-// This file serves the draw screen (抽獎大屏) of one of the account's
-// gatherings — the page the host projects during the lottery — and runs
-// the draw itself. The screen lists the prize tiers that are on stage —
-// 等待抽獎 and 正在抽獎 — with no navigation and no controls; switching a
-// tier's status on the prize management page is what puts it on the screen,
-// and that page's 抽出一位 button is what draws: one guest, picked at
-// random from those who have checked in and not won yet, recorded as a
-// winner for the tier. A waiting tier is the announcement of the prize
-// coming up, shown as a card that does not roll guest names; a tier being
-// drawn rolls through the pool's names at random and shows the winners
-// already drawn beneath, so the room sees that the draw is running and who
-// has won. The screen follows all of that on its own: an SSE stream
-// (/draw/events) pushes the tiers, the pool and the winners whenever they
-// change, so nobody has to reload the projector.
+// This file serves the big screen (大屏) of one of the account's
+// gatherings — the page the host projects during the event — and runs
+// the lottery draw itself. The screen lists the prize tiers that are on
+// stage — 等待抽獎 and 正在抽獎 — with no navigation and no controls;
+// switching a tier's status on the prize management page is what puts it
+// on the screen, and that page's 抽出一位 button is what draws: one
+// guest, picked at random from those who have checked in and not won
+// yet, recorded as a winner for the tier. A waiting tier is the
+// announcement of the prize coming up, shown as a card that does not
+// roll guest names; a tier being drawn rolls through the pool's names at
+// random and shows the winners already drawn beneath, so the room sees
+// that the draw is running and who has won. The screen follows all of
+// that on its own: an SSE stream (/draw/events) pushes the tiers, the
+// pool and the winners whenever they change, so nobody has to reload the
+// projector.
 
 import (
 	"context"

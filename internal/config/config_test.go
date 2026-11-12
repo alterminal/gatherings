@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -138,5 +140,27 @@ func TestLoadTrimsTrailingSlash(t *testing.T) {
 	}
 	if cfg.OIDCIssuer != "https://alterminal.com" {
 		t.Errorf("OIDCIssuer = %q, want %q", cfg.OIDCIssuer, "https://alterminal.com")
+	}
+}
+
+// TestLoadEnvFileOverridesEnvironment pins the precedence rule: a .env entry
+// wins over an already-set process environment variable.
+func TestLoadEnvFileOverridesEnvironment(t *testing.T) {
+	setEnv(t, validEnv())
+
+	const fromFile = "postgres://file:file@127.0.0.1:5432/from_env_file"
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("DATABASE_URL="+fromFile+"\n"), 0o600); err != nil {
+		t.Fatalf("write .env: %v", err)
+	}
+	t.Chdir(dir)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DatabaseURL != fromFile {
+		t.Errorf("DatabaseURL = %q, want the .env value %q", cfg.DatabaseURL, fromFile)
 	}
 }

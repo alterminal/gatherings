@@ -67,11 +67,12 @@ func testDB(t *testing.T) *gorm.DB {
 	// Check-in keys, prizes, gifts, tables and guests drop first and
 	// migrate last: they reference gatherings (gifts reference guests
 	// too, and check-in keys reference gatherings); winners reference
-	// gatherings, prizes and guests, so they drop before all of those.
-	if err := db.Migrator().DropTable(&model.Winner{}, &model.CheckinKey{}, &model.Prize{}, &model.Gift{}, &model.Guest{}, &model.Table{}, &model.Gathering{}, &model.OIDCIdentity{}, &model.Account{}); err != nil {
+	// gatherings, prizes and guests, and gathering images reference
+	// gatherings and files, so they drop before all of those.
+	if err := db.Migrator().DropTable(&model.GatheringImage{}, &model.Winner{}, &model.CheckinKey{}, &model.Prize{}, &model.Gift{}, &model.Guest{}, &model.Table{}, &model.Gathering{}, &model.OIDCIdentity{}, &model.Account{}, &model.File{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}, &model.File{}, &model.GatheringImage{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db

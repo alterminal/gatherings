@@ -2,8 +2,9 @@
 //
 // Values come from process environment variables; a .env file in the working
 // directory is loaded first (if present) so local development keeps all
-// connection settings in one place. Real environment variables win over
-// .env entries.
+// connection settings in one place. Entries in .env win over already-set
+// process environment variables, so the file is the single source of truth
+// whenever it exists.
 package config
 
 import (
@@ -41,8 +42,9 @@ type Config struct {
 
 // Load reads the environment (after an optional .env file) and validates it.
 func Load() (*Config, error) {
-	// Ignore a missing .env; environment variables alone are also fine.
-	_ = godotenv.Load()
+	// Overload (not Load) so .env entries replace inherited environment
+	// variables; a missing .env is fine and leaves the environment as is.
+	_ = godotenv.Overload()
 
 	// JWT_SECRET is the canonical name; SESSION_SECRET is the legacy
 	// cookie-store name, still honored so existing .env files keep working.

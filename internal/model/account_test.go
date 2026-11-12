@@ -56,12 +56,12 @@ func testDB(t *testing.T) *gorm.DB {
 	})
 
 	// Drop children before parents so the reset works on every run.
-	// Winners reference gatherings, prizes and guests, so they drop first
-	// and migrate last.
-	if err := db.Migrator().DropTable(&Winner{}, &CheckinKey{}, &Prize{}, &Gift{}, &Guest{}, &Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}); err != nil {
+	// Gathering images reference gatherings and files, winners reference
+	// gatherings, prizes and guests, so they drop first and migrate last.
+	if err := db.Migrator().DropTable(&GatheringImage{}, &Winner{}, &CheckinKey{}, &Prize{}, &Gift{}, &Guest{}, &Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}, &File{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
 	}
-	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &Guest{}, &CheckinKey{}, &Gift{}, &Prize{}, &Winner{}); err != nil {
+	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &Guest{}, &CheckinKey{}, &Gift{}, &Prize{}, &Winner{}, &File{}, &GatheringImage{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db
