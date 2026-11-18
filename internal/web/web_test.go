@@ -360,6 +360,59 @@ func TestCommaInt(t *testing.T) {
 	}
 }
 
+// 群組頁面直接執行完整模板，避免 Render 忽略模板錯誤造成截斷。
+func TestGuestGroupTemplates(t *testing.T) {
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav := Nav{SignedIn: true, Label: "主辦方", GatheringID: gid, GatheringName: "婚宴", Active: "groups"}
+	base := "/gatherings/" + gid.String() + "/groups"
+	item := base + "/" + tid.String()
+	guestID := uuid.New()
+	cases := []struct {
+		page string
+		data any
+		want []string
+		omit []string
+	}{
+		{"groups", GuestGroupsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "婚宴"}},
+			[]string{"還沒有任何群組", base + "/new"}, nil},
+		{"groups", GuestGroupsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "婚宴"},
+			Groups: []GuestGroupSummary{{Group: model.GuestGroup{ID: tid, Name: "公司同事"}, MemberCount: 2}}},
+			[]string{"共 1 個群組", "2 位成員", item + "/members", item + "/delete"}, nil},
+		{"group_form", GuestGroupFormView{Nav: nav, GatheringID: gid, Title: "新增群組", SubmitLabel: "新增群組", Action: base},
+			[]string{"新增群組", `action="` + base + `"`, `maxlength="255"`}, []string{"刪除群組"}},
+		{"group_form", GuestGroupFormView{Nav: nav, GatheringID: gid, Title: "編輯群組", SubmitLabel: "儲存變更", Action: item,
+			Name: `<script>alert("x")</script>`, DeleteAction: item + "/delete", MembersAction: item + "/members", Error: "這場活動已有同名群組。"},
+			[]string{"編輯群組", "儲存變更", "刪除群組", item + "/members", "這場活動已有同名群組。", "&lt;script&gt;"}, []string{`<script>alert("x")</script>`}},
+		{"group_members", GuestGroupMembersView{Nav: nav, Gathering: model.Gathering{ID: gid}, Group: model.GuestGroup{ID: tid, Name: "同事"}, Action: item + "/members", Saved: true, MemberCount: 1,
+			Guests: []GuestGroupChoice{{Guest: model.Guest{ID: guestID, Name: "王小明", Account: "WANG", Password: "secret"}, Selected: true},
+				{Guest: model.Guest{ID: uuid.New(), Name: "李小美", Account: "LEE"}}}},
+			[]string{`value="` + guestID.String() + `" checked`, "李小美", `name="guest_ids"`, "成員名單已儲存", "儲存成員", "帳號 WANG"}, []string{"secret"}},
+		{"group_members", GuestGroupMembersView{Nav: nav, Gathering: model.Gathering{ID: gid}, Group: model.GuestGroup{ID: tid}},
+			[]string{"還沒有任何賓客", "/guests/new", "返回群組列表"}, []string{`name="guest_ids"`}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.page, func(t *testing.T) {
+			var body strings.Builder
+			if err := r.templates[tc.page].ExecuteTemplate(&body, "layout.html", tc.data); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range append(tc.want, `class="side-link active" href="`+base+`"`, "</html>") {
+				if !strings.Contains(body.String(), want) {
+					t.Errorf("模板缺少 %q", want)
+				}
+			}
+			for _, omit := range tc.omit {
+				if strings.Contains(body.String(), omit) {
+					t.Errorf("模板不應包含 %q", omit)
+				}
+			}
+		})
+	}
+}
+
 // TestFeaturePagesSidebarLinks renders every feature page with the
 // gathering's sidebar context and checks the sidebar links to every
 // section, so each page can reach the whole feature set without
@@ -371,7 +424,7 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 	}
 
 	nav := Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙"}
-	for _, page := range []string{"images", "tables", "guests", "seating", "gifts", "prizes"} {
+	for _, page := range []string{"images", "tables", "guests", "groups", "seating", "gifts", "prizes"} {
 		nav.Active = page
 		var data any
 		switch page {
@@ -381,6 +434,8 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 			data = TablesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "guests":
 			data = GuestsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
+		case "groups":
+			data = GuestGroupsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "seating":
 			data = SeatingView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "gifts":
@@ -394,7 +449,7 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 			t.Errorf("%s: status = %d, want %d", page, rec.Code, http.StatusOK)
 		}
 		body := rec.Body.String()
-		for _, sec := range []string{"edit", "images", "tables", "guests", "seating", "gifts", "prizes"} {
+		for _, sec := range []string{"edit", "images", "tables", "guests", "groups", "seating", "gifts", "prizes"} {
 			want := `href="/gatherings/` + gid.String() + `/` + sec + `"`
 			if !strings.Contains(body, want) {
 				t.Errorf("%s page sidebar missing %q link", page, want)

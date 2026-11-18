@@ -252,6 +252,16 @@
   .card.widest { max-width: 860px; }
   .card.dashboard { max-width: 960px; }
 
+  /* 群組成員採原生勾選框，樣式限於此區塊，不影響一般表單。 */
+  .group-choices { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .group-choices legend { font-size: 14px; font-weight: 600; margin-bottom: 12px; }
+  .group-member-list { list-style: none; padding: 0; margin: 0; }
+  .group-member-list li + li { border-top: 1px solid var(--border); }
+  .group-member { display: flex; align-items: center; gap: 12px; padding: 12px 0; cursor: pointer; }
+  .group-member input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--accent); }
+  .group-member > span { min-width: 0; overflow-wrap: anywhere; }
+  .group-saved { color: var(--ok-text); font-size: 14px; }
+
   .status-bar {
     display: flex;
     align-items: center;
@@ -782,6 +792,7 @@
           <a class="side-link{{if eq .Nav.Active "images"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/images">活動圖片</a>
           <a class="side-link{{if eq .Nav.Active "tables"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/tables">桌次管理</a>
           <a class="side-link{{if eq .Nav.Active "guests"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/guests">賓客管理</a>
+          <a class="side-link{{if eq .Nav.Active "groups"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/groups">群組管理</a>
           <a class="side-link{{if eq .Nav.Active "seating"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/seating">座位安排</a>
           <a class="side-link{{if eq .Nav.Active "gifts"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/gifts">禮物登記</a>
           <a class="side-link{{if eq .Nav.Active "prizes"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/prizes">獎品管理</a>

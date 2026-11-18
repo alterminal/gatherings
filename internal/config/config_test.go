@@ -23,7 +23,7 @@ func setEnv(t *testing.T, env map[string]string) {
 	t.Helper()
 	// clearEnv covers keys not present in the given map.
 	for _, key := range []string{
-		"PORT", "DATABASE_URL", "JWT_SECRET", "SESSION_SECRET", "OIDC_WELL_KNOWN",
+		"PORT", "DATABASE_DRIVER", "DATABASE_URL", "JWT_SECRET", "SESSION_SECRET", "OIDC_WELL_KNOWN",
 		"OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URL",
 	} {
 		t.Setenv(key, env[key]) // empty string unsets, as read by os.Getenv
@@ -46,6 +46,38 @@ func TestLoadValid(t *testing.T) {
 	}
 	if cfg.DatabaseURL != env["DATABASE_URL"] {
 		t.Errorf("DatabaseURL = %q, want %q", cfg.DatabaseURL, env["DATABASE_URL"])
+	}
+	if cfg.DatabaseDriver != "postgres" {
+		t.Errorf("DatabaseDriver = %q, want default %q when DATABASE_DRIVER is unset", cfg.DatabaseDriver, "postgres")
+	}
+}
+
+func TestLoadSQLiteDriver(t *testing.T) {
+	env := validEnv()
+	env["DATABASE_DRIVER"] = " SQLite "
+	env["DATABASE_URL"] = "data/gatherings.db"
+	setEnv(t, env)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DatabaseDriver != "sqlite" {
+		t.Errorf("DatabaseDriver = %q, want %q", cfg.DatabaseDriver, "sqlite")
+	}
+	if cfg.DatabaseURL != env["DATABASE_URL"] {
+		t.Errorf("DatabaseURL = %q, want %q", cfg.DatabaseURL, env["DATABASE_URL"])
+	}
+}
+
+func TestLoadUnknownDriverRejected(t *testing.T) {
+	env := validEnv()
+	env["DATABASE_DRIVER"] = "mysql"
+	setEnv(t, env)
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_DRIVER") {
+		t.Fatalf("Load error = %v, want it to mention DATABASE_DRIVER", err)
 	}
 }
 

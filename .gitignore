@@ -1,1 +1,6 @@
 .env
+
+# Local SQLite databases (DATABASE_DRIVER=sqlite)
+*.db
+*.db-shm
+*.db-wal

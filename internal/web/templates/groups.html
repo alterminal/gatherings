@@ -1,0 +1,38 @@
+{{define "title"}}群組管理 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card wider">
+  <div class="list-head">
+    <div>
+      <h1>群組管理</h1>
+      <p class="sub">{{.Gathering.Name}} · 共 {{len .Groups}} 個群組</p>
+    </div>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/groups/new">+ 新增群組</a>
+  </div>
+  <p class="sub">依親友、同事等分類賓客；同一位賓客可以加入多個群組。</p>
+  {{if .Groups}}
+  <ul class="gathering-list">
+    {{range .Groups}}
+    <li>
+      <div class="list-row">
+        <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/groups/{{.Group.ID}}/edit">
+          <span class="gathering-name">{{.Group.Name}}</span>
+          <span class="gathering-meta">{{.MemberCount}} 位成員</span>
+        </a>
+        <a class="btn-ghost compact" href="/gatherings/{{$.Gathering.ID}}/groups/{{.Group.ID}}/members">管理成員</a>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/groups/{{.Group.ID}}/delete">
+          <button class="btn-danger compact" type="submit"
+                  onclick="return confirm('確定要刪除「{{.Group.Name}}」嗎？只會移除群組及其成員關聯，不會刪除賓客。');">刪除</button>
+        </form>
+      </div>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何群組</p>
+    <p class="sub">建立群組後，即可勾選賓客加入群組。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/groups/new">新增第一個群組</a>
+  </div>
+  {{end}}
+</div>
+{{end}}

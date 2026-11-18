@@ -1,0 +1,47 @@
+{{define "title"}}管理成員 · {{.Group.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card wider">
+  <div class="list-head">
+    <div>
+      <h1>管理成員 · {{.Group.Name}}</h1>
+      <p class="sub">{{.Gathering.Name}} · 目前 {{.MemberCount}} 位成員 · 共 {{len .Guests}} 位賓客</p>
+    </div>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/groups/{{.Group.ID}}/edit">編輯群組</a>
+  </div>
+  <p class="sub">勾選要加入本群組的賓客；取消勾選後儲存即可移出。全部取消可清空本群組，賓客在其他群組的成員資格不受影響。</p>
+  {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
+  {{if .Saved}}<p class="group-saved" role="status">成員名單已儲存。</p>{{end}}
+  {{if .Guests}}
+  <form class="form" method="post" action="{{.Action}}">
+    <fieldset class="group-choices">
+      <legend>選擇群組成員（可複選）</legend>
+      <ul class="group-member-list">
+        {{range .Guests}}
+        <li>
+          <label class="group-member" for="member-{{.Guest.ID}}">
+            <input id="member-{{.Guest.ID}}" type="checkbox" name="guest_ids" value="{{.Guest.ID}}"{{if .Selected}} checked{{end}}>
+            <span>
+              <span class="gathering-name">{{.Guest.Name}}</span>
+              <span class="gathering-meta">帳號 {{.Guest.Account}}</span>
+            </span>
+          </label>
+        </li>
+        {{end}}
+      </ul>
+    </fieldset>
+    <div class="form-actions">
+      <span class="spacer"></span>
+      <a class="btn-ghost" href="/gatherings/{{.Gathering.ID}}/groups">返回群組列表</a>
+      <button class="btn inline" type="submit">儲存成員</button>
+    </div>
+  </form>
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">還沒有任何賓客</p>
+    <p class="sub">先新增賓客，再回來選擇群組成員。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">新增第一位賓客</a>
+  </div>
+  <p><a class="btn-ghost" href="/gatherings/{{.Gathering.ID}}/groups">返回群組列表</a></p>
+  {{end}}
+</div>
+{{end}}

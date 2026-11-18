@@ -1,7 +1,7 @@
 // Command server runs the gatherings web application: OIDC sign-in backed
-// by PostgreSQL, configured through a .env file in the working directory
-// (which wins over process environment variables) or environment variables
-// alone (see .env.example).
+// by PostgreSQL or SQLite (DATABASE_DRIVER), configured through a .env file
+// in the working directory (which wins over process environment variables)
+// or environment variables alone (see .env.example).
 package main
 
 import (
@@ -14,12 +14,12 @@ import (
 	"syscall"
 	"time"
 
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"gatherings/internal/auth"
 	"gatherings/internal/config"
+	"gatherings/internal/database"
 	"gatherings/internal/gatherings"
 	"gatherings/internal/model"
 	"gatherings/internal/session"
@@ -42,13 +42,13 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{
+	db, err := database.Open(cfg.DatabaseDriver, cfg.DatabaseURL, &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Warn),
 	})
 	if err != nil {
-		return fmt.Errorf("connect database: %w", err)
+		return fmt.Errorf("connect %s database: %w", cfg.DatabaseDriver, err)
 	}
-	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}, &model.File{}, &model.GatheringImage{}); err != nil {
+	if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.GuestGroup{}, &model.Guest{}, &model.GuestGroupMember{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}, &model.File{}, &model.GatheringImage{}); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 

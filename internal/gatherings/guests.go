@@ -14,9 +14,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
+	"gatherings/internal/database"
 	"gatherings/internal/model"
 	"gatherings/internal/web"
 )
@@ -37,7 +37,7 @@ const (
 	// gathering's list.
 	guestCreateAttempts = 5
 
-	// The unique indexes a guest write can violate; matching PostgreSQL's
+	// The unique indexes a guest write can violate; matching the
 	// constraint name tells a duplicate account from a duplicate password.
 	accountUniqueIndex  = "uq_gathering_guests_gathering_id_account"
 	passwordUniqueIndex = "uq_gathering_guests_gathering_id_password"
@@ -343,23 +343,18 @@ const (
 )
 
 // uniqueConstraint returns the name of the unique constraint err
-// violated, or "" when err is nil or not PostgreSQL's unique-violation
-// error (23505). Guest writes can hit the (gathering_id, account) and
-// (gathering_id, password) indexes.
+// violated, or "" when err is nil or not a unique violation. Guest writes
+// can hit the (gathering_id, account) and (gathering_id, password)
+// indexes.
 func uniqueConstraint(err error) string {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return pgErr.ConstraintName
-	}
-	return ""
+	return database.UniqueConstraint(err)
 }
 
-// isForeignKeyViolation reports whether err is PostgreSQL's
-// foreign-key-violation error (23503). A guest import hits it when a
-// table it resolved is deleted between validation and the batch insert.
+// isForeignKeyViolation reports whether err is a foreign-key violation. A
+// guest import hits it when a table it resolved is deleted between
+// validation and the batch insert.
 func isForeignKeyViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23503"
+	return database.IsForeignKeyViolation(err)
 }
 
 // parseGuestForm reads and validates the create/edit form. It returns

@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -100,8 +100,8 @@ type Nav struct {
 	GatheringName string
 
 	// Active names the sidebar link to highlight: one of "home",
-	// "dashboard", "edit", "images", "tables", "guests", "seating",
-	// "gifts", "prizes"; "" highlights nothing.
+	// "dashboard", "edit", "images", "tables", "guests", "groups",
+	// "seating", "gifts", "prizes"; "" highlights nothing.
 	Active string
 }
 
@@ -279,6 +279,48 @@ type TableBatchFormView struct {
 
 	// Error is an optional validation message shown above the fields.
 	Error string
+}
+
+// GuestGroupsView 提供群組列表與各群組的成員人數。
+type GuestGroupsView struct {
+	Nav
+	Gathering model.Gathering
+	Groups    []GuestGroupSummary
+}
+
+type GuestGroupSummary struct {
+	Group       model.GuestGroup
+	MemberCount int64
+}
+
+// GuestGroupFormView 用於新增及編輯群組名稱。
+type GuestGroupFormView struct {
+	Nav
+	GatheringID   uuid.UUID
+	Name          string
+	Action        string
+	Title         string
+	SubmitLabel   string
+	DeleteAction  string
+	MembersAction string
+	Error         string
+}
+
+// GuestGroupMembersView 只列出同場活動的賓客，並標示目前群組的成員。
+type GuestGroupMembersView struct {
+	Nav
+	Gathering   model.Gathering
+	Group       model.GuestGroup
+	Guests      []GuestGroupChoice
+	MemberCount int
+	Action      string
+	Error       string
+	Saved       bool
+}
+
+type GuestGroupChoice struct {
+	Guest    model.Guest
+	Selected bool
 }
 
 // GuestsView is the data for one gathering's guest management page.

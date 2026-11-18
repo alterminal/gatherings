@@ -3,13 +3,15 @@ package model
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"gatherings/internal/database"
 )
 
 // testSchemaLockKey serializes schema resets across test binaries; it
@@ -18,15 +20,37 @@ import (
 const testSchemaLockKey = int64(918273645)
 
 // testDB connects to the local test database and resets the schema.
-// Set TEST_DATABASE_URL to override the default local development DSN.
+// Set TEST_DATABASE_URL to override the default local development DSN,
+// or TEST_DATABASE_DRIVER=sqlite to run against a fresh SQLite file per
+// test instead.
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
+
+	if os.Getenv("TEST_DATABASE_DRIVER") == database.SQLite {
+		// A private database file per test: nothing is shared, so there
+		// is no schema to lock or reset.
+		db, err := database.Open(database.SQLite, filepath.Join(t.TempDir(), "test.db"), &gorm.Config{
+			Logger: logger.Default.LogMode(logger.Silent),
+		})
+		if err != nil {
+			t.Fatalf("open sqlite test database: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("get underlying sql.DB: %v", err)
+		}
+		t.Cleanup(func() { sqlDB.Close() })
+		if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &GuestGroup{}, &Guest{}, &GuestGroupMember{}, &CheckinKey{}, &Gift{}, &Prize{}, &Winner{}, &File{}, &GatheringImage{}); err != nil {
+			t.Fatalf("auto migrate: %v", err)
+		}
+		return db
+	}
 
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		dsn = "postgres://postgres:postgres@127.0.0.1:5432/gatherings_test"
 	}
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+	db, err := database.Open(database.Postgres, dsn, &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
@@ -56,12 +80,13 @@ func testDB(t *testing.T) *gorm.DB {
 	})
 
 	// Drop children before parents so the reset works on every run.
-	// Gathering images reference gatherings and files, winners reference
+	// Guest group memberships reference groups and guests, gathering
+	// images reference gatherings and files, winners reference
 	// gatherings, prizes and guests, so they drop first and migrate last.
-	if err := db.Migrator().DropTable(&GatheringImage{}, &Winner{}, &CheckinKey{}, &Prize{}, &Gift{}, &Guest{}, &Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}, &File{}); err != nil {
+	if err := db.Migrator().DropTable(&GuestGroupMember{}, &GatheringImage{}, &Winner{}, &CheckinKey{}, &Prize{}, &Gift{}, &Guest{}, &GuestGroup{}, &Table{}, &Gathering{}, &OIDCIdentity{}, &Account{}, &File{}); err != nil {
 		t.Fatalf("drop tables: %v", err)
 	}
-	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &Guest{}, &CheckinKey{}, &Gift{}, &Prize{}, &Winner{}, &File{}, &GatheringImage{}); err != nil {
+	if err := db.AutoMigrate(&Account{}, &OIDCIdentity{}, &Gathering{}, &Table{}, &GuestGroup{}, &Guest{}, &GuestGroupMember{}, &CheckinKey{}, &Gift{}, &Prize{}, &Winner{}, &File{}, &GatheringImage{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	return db

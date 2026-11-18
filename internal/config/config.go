@@ -11,10 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
+
+	"gatherings/internal/database"
 )
 
 // wellKnownSuffix is appended to an issuer to form the standard OIDC
@@ -26,7 +29,12 @@ type Config struct {
 	// Port the HTTP server listens on.
 	Port int
 
-	// DatabaseURL is the PostgreSQL DSN used by GORM.
+	// DatabaseDriver selects the database: "postgres" (the default) or
+	// "sqlite".
+	DatabaseDriver string
+
+	// DatabaseURL is the DSN handed to the driver: a PostgreSQL connection
+	// URL, or a SQLite database file path.
 	DatabaseURL string
 
 	// JWTSecret signs the login JWTs (HS256; hex or raw bytes).
@@ -54,6 +62,7 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{
+		DatabaseDriver:  strings.ToLower(strings.TrimSpace(os.Getenv("DATABASE_DRIVER"))),
 		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		JWTSecret:       secret,
 		OIDCWellKnown:   strings.TrimRight(os.Getenv("OIDC_WELL_KNOWN"), "/"),
@@ -61,8 +70,15 @@ func Load() (*Config, error) {
 		OIDCSecret:      os.Getenv("OIDC_CLIENT_SECRET"),
 		OIDCRedirectURL: os.Getenv("OIDC_REDIRECT_URL"),
 	}
+	if cfg.DatabaseDriver == "" {
+		cfg.DatabaseDriver = database.Postgres
+	}
 
 	var errs []error
+	if !slices.Contains(database.Drivers, cfg.DatabaseDriver) {
+		errs = append(errs, fmt.Errorf("DATABASE_DRIVER must be one of %s, got %q",
+			strings.Join(database.Drivers, ", "), cfg.DatabaseDriver))
+	}
 	if cfg.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}

@@ -63,6 +63,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerImageRoutes(mux)
 	h.registerTableRoutes(mux)
 	h.registerGuestRoutes(mux)
+	h.registerGuestGroupRoutes(mux)
 	h.registerSeatingRoutes(mux)
 	h.registerGiftRoutes(mux)
 	h.registerPrizeRoutes(mux)

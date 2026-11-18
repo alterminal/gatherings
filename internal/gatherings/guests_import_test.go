@@ -5,6 +5,7 @@ package gatherings
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -42,7 +43,7 @@ func importWorkbook(t *testing.T, rows [][]any) []byte {
 }
 
 // importHeader is the header row every import workbook must start with.
-var importHeader = []any{"姓名", "帳號", "密碼", "桌次"}
+var importHeader = []any{"姓名", "帳號", "密碼", "桌次", "群組"}
 
 // postImport builds a multipart POST of workbook to the import path with
 // the session cookie from base. filename defaults to guests.xlsx.
@@ -247,7 +248,7 @@ func TestImportGuestsFileProblems(t *testing.T) {
 			build: func() *http.Request {
 				return postImport(t, importBase(g.ID), importWorkbook(t, [][]any{{"Name", "Account", "Password"}, {"王小明", "", ""}}), "", ownerReq)
 			},
-			error: "第一列欄位須為「姓名、帳號、密碼、桌次」",
+			error: "第一列欄位須為「姓名、帳號、密碼、桌次、群組」",
 		},
 		{
 			name: "header only",
@@ -486,6 +487,9 @@ func TestGuestImportTemplateDownload(t *testing.T) {
 		`action="` + importBase(g.ID) + `"`,
 		`enctype="multipart/form-data"`,
 		`href="` + importBase(g.ID) + `/template"`,
+		"姓名、帳號、密碼、桌次、群組",
+		"半形逗號（,）分隔",
+		"不存在的群組會自動建立",
 	} {
 		if !strings.Contains(form.Body.String(), want) {
 			t.Errorf("import form missing %q", want)
@@ -514,7 +518,191 @@ func TestGuestImportTemplateDownload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read template rows: %v", err)
 	}
-	if len(rows) != 1 || len(rows[0]) < 4 || rows[0][0] != "姓名" || rows[0][1] != "帳號" || rows[0][2] != "密碼" || rows[0][3] != "桌次" {
+	if len(rows) != 1 || len(rows[0]) != 5 || rows[0][0] != "姓名" || rows[0][1] != "帳號" || rows[0][2] != "密碼" || rows[0][3] != "桌次" || rows[0][4] != "群組" {
 		t.Errorf("template rows = %v, want the single header row", rows)
+	}
+}
+
+func TestSplitImportGroups(t *testing.T) {
+	cases := []struct {
+		name, cell string
+		want       []string
+	}{
+		{"留空", "", nil},
+		{"單一群組", "  親友  ", []string{"親友"}},
+		{"多個群組", "親友,同事", []string{"親友", "同事"}},
+		{"空白與重複", " , 親友 ,, 同事 ,親友,  ", []string{"親友", "同事"}},
+		{"全形逗號", "親友，同事,同學", []string{"親友", "同事", "同學"}},
+		{"只有分隔符", " , ， , ", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := splitImportGroups(tc.cell)
+			if len(got) != len(tc.want) {
+				t.Fatalf("群組 = %v，預期 %v", got, tc.want)
+			}
+			for i, name := range got {
+				if name != tc.want[i] {
+					t.Errorf("第 %d 個群組 = %q，預期 %q", i, name, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestImportGuestsJoinsNamedGroups(t *testing.T) {
+	f := guestGroupsSetup(t)
+	f.seedMember(t, f.group.ID, f.ming.ID)
+	foreign := model.GuestGroup{GatheringID: f.other.ID, Name: "別場群組"}
+	if err := f.db.Create(&foreign).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.seedMember(t, foreign.ID, f.outsider.ID)
+	table := model.Table{GatheringID: f.g.ID, Name: "主桌", Seats: 12}
+	if err := f.db.Create(&table).Error; err != nil {
+		t.Fatal(err)
+	}
+	workbook := importWorkbook(t, [][]any{
+		importHeader,
+		{"新增甲", "NEW001", "PASS01", "主桌", " 新郎親友, 公司同事,同學, 新郎親友,, "},
+		{"新增乙", "NEW002", "PASS02", "", "同學，別場群組"},
+		{"未分組", "", "", "", ""},
+		{"只有逗號", "", "", "", ", ，,"},
+	})
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, postImport(t, importBase(f.g.ID), workbook, "", f.ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestsBase(f.g.ID) {
+		t.Fatalf("匯入狀態 = %d：%s", rec.Code, rec.Body.String())
+	}
+	var guests []model.Guest
+	if err := f.db.Where("gathering_id = ?", f.g.ID).Find(&guests).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(guests) != 6 {
+		t.Fatalf("賓客數 = %d，預期 6", len(guests))
+	}
+	byName := make(map[string]model.Guest)
+	for _, guest := range guests {
+		byName[guest.Name] = guest
+	}
+	first, second := byName["新增甲"], byName["新增乙"]
+	if first.TableID == nil || *first.TableID != table.ID {
+		t.Errorf("新增甲桌次 = %v，預期 %s", first.TableID, table.ID)
+	}
+	f.assertMembers(t, f.group.ID, f.ming.ID, first.ID)
+	f.assertMembers(t, f.peers.ID, first.ID)
+	var groups []model.GuestGroup
+	if err := f.db.Where("gathering_id = ?", f.g.ID).Find(&groups).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 4 {
+		t.Fatalf("群組數 = %d，預期 4", len(groups))
+	}
+	for _, group := range groups {
+		switch group.Name {
+		case "同學":
+			f.assertMembers(t, group.ID, first.ID, second.ID)
+		case "別場群組":
+			if group.ID == foreign.ID {
+				t.Error("錯誤使用其他活動的群組")
+			}
+			f.assertMembers(t, group.ID, second.ID)
+		}
+	}
+	f.assertMembers(t, foreign.ID, f.outsider.ID)
+	for _, name := range []string{"未分組", "只有逗號"} {
+		var count int64
+		if err := f.db.Model(&model.GuestGroupMember{}).Where("guest_id = ?", byName[name].ID).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Errorf("%s 成員關聯數 = %d，預期 0", name, count)
+		}
+	}
+}
+
+func TestImportGuestsGroupNameLength(t *testing.T) {
+	// 每個名稱各自限制 255 字；多個合法名稱的總長度可以超過 255 字。
+	name := strings.Repeat("組", maxNameRunes)
+	workbook := importWorkbook(t, [][]any{importHeader, {"賓客", "", "", "", name + "," + strings.Repeat("友", maxNameRunes)}})
+	rows, rowErrs, msg := readImportRows(postImport(t, "/", workbook, "", nil))
+	if msg != "" || len(rowErrs) != 0 || len(rows) != 1 || len(rows[0].groups) != 2 {
+		t.Fatalf("合法群組未通過驗證：rows=%v errors=%v msg=%q", rows, rowErrs, msg)
+	}
+}
+
+func TestImportGuestsGroupErrorsAreAtomic(t *testing.T) {
+	f := guestGroupsSetup(t)
+	f.seedMember(t, f.group.ID, f.ming.ID)
+	workbook := importWorkbook(t, [][]any{
+		importHeader,
+		{"合法賓客", "", "", "", "不應建立"},
+		{"過長群組", "", "", "", "合法群組," + strings.Repeat("組", maxNameRunes+1)},
+		{"", "", "", "", "群組而無姓名"},
+		{"", "", "", "", ",,"},
+	})
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, postImport(t, importBase(f.g.ID), workbook, "", f.ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("匯入狀態 = %d，預期 422", rec.Code)
+	}
+	for _, want := range []string{"第 3 列：群組名稱", "不得超過 255 字", "第 4 列：請輸入賓客姓名", "第 5 列：請輸入賓客姓名"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("缺少錯誤訊息 %q", want)
+		}
+	}
+	if count := countGatheringGuests(t, f.db, f.g); count != 2 {
+		t.Errorf("驗證失敗後賓客數 = %d，預期 2", count)
+	}
+	var groups int64
+	if err := f.db.Model(&model.GuestGroup{}).Where("gathering_id = ?", f.g.ID).Count(&groups).Error; err != nil {
+		t.Fatal(err)
+	}
+	if groups != 2 {
+		t.Errorf("驗證失敗後群組數 = %d，預期 2", groups)
+	}
+	f.assertMembers(t, f.group.ID, f.ming.ID)
+}
+
+func TestImportGuestsGroupWritesRollback(t *testing.T) {
+	for _, schema := range []string{"GuestGroup", "Guest", "GuestGroupMember"} {
+		t.Run(schema, func(t *testing.T) {
+			f := guestGroupsSetup(t)
+			old := f.seedMember(t, f.group.ID, f.ming.ID)
+			callback := "test:reject_import_" + schema
+			if err := f.db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
+				if tx.Statement.Schema != nil && tx.Statement.Schema.Name == schema {
+					tx.AddError(errors.New("模擬匯入寫入失敗"))
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.db.Callback().Create().Remove(callback) })
+			workbook := importWorkbook(t, [][]any{
+				importHeader,
+				{"新增賓客", "NEW001", "PASS01", "", "新郎親友,新群組"},
+			})
+			rec := httptest.NewRecorder()
+			f.srv.ServeHTTP(rec, postImport(t, importBase(f.g.ID), workbook, "", f.ownerReq))
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("寫入失敗狀態 = %d，預期 500", rec.Code)
+			}
+			if count := countGatheringGuests(t, f.db, f.g); count != 2 {
+				t.Errorf("回滾後賓客數 = %d，預期 2", count)
+			}
+			var groups int64
+			if err := f.db.Model(&model.GuestGroup{}).Where("gathering_id = ?", f.g.ID).Count(&groups).Error; err != nil {
+				t.Fatal(err)
+			}
+			if groups != 2 {
+				t.Errorf("回滾後群組數 = %d，預期 2", groups)
+			}
+			f.assertMembers(t, f.group.ID, f.ming.ID)
+			f.assertMembers(t, f.peers.ID)
+			var kept model.GuestGroupMember
+			if err := f.db.First(&kept, "group_id = ? AND guest_id = ?", old.GroupID, old.GuestID).Error; err != nil || !kept.CreatedAt.Equal(old.CreatedAt) {
+				t.Fatalf("回滾後既有加入時間被改動：%v", err)
+			}
+		})
 	}
 }

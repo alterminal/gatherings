@@ -3,13 +3,14 @@ package auth
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"gatherings/internal/database"
 	"gatherings/internal/model"
 	"gatherings/internal/session"
 	"gatherings/internal/web"
@@ -21,15 +22,36 @@ import (
 const testSchemaLockKey = int64(918273645)
 
 // testDB connects to the local test database and resets the schema,
-// mirroring internal/model's test setup.
+// mirroring internal/model's test setup (including its
+// TEST_DATABASE_DRIVER=sqlite mode).
 func testDB(t *testing.T) *gorm.DB {
 	t.Helper()
+
+	if os.Getenv("TEST_DATABASE_DRIVER") == database.SQLite {
+		// A private database file per test: nothing is shared, so there
+		// is no schema to lock or reset.
+		db, err := database.Open(database.SQLite, filepath.Join(t.TempDir(), "test.db"), &gorm.Config{
+			Logger: logger.Default.LogMode(logger.Silent),
+		})
+		if err != nil {
+			t.Fatalf("open sqlite test database: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("get underlying sql.DB: %v", err)
+		}
+		t.Cleanup(func() { sqlDB.Close() })
+		if err := db.AutoMigrate(&model.Account{}, &model.OIDCIdentity{}); err != nil {
+			t.Fatalf("auto migrate: %v", err)
+		}
+		return db
+	}
 
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		dsn = "postgres://postgres:postgres@127.0.0.1:5432/gatherings_test"
 	}
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+	db, err := database.Open(database.Postgres, dsn, &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {

@@ -1,10 +1,6 @@
 package gatherings
 
-// This file serves the guest list import page nested under one of the
-// account's gatherings: uploading an Excel workbook that creates many
-// guests at once — seating each at a named table of the gathering when
-// the row asks for one — and downloading the template the workbook must
-// follow.
+// 提供活動的賓客 Excel 匯入與範本下載，依列資料安排桌次及多個群組。
 
 import (
 	"bytes"
@@ -19,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/xuri/excelize/v2"
+	"gorm.io/gorm"
 
 	"gatherings/internal/model"
 	"gatherings/internal/web"
@@ -49,23 +46,22 @@ const (
 	maxImportRowErrors = 10
 )
 
-// importHeaders are the column titles the workbook's first row must
-// carry, in order. The download template ships exactly these, so a file
-// that disagrees was not built from it. The 桌次 column names one of the
-// gathering's tables; blank leaves the guest unseated for the seating
-// page.
-var importHeaders = []string{"姓名", "帳號", "密碼", "桌次"}
+// importHeaders 是範本第一列的固定欄位順序。桌次填活動內既有名稱，
+// 群組以逗號分隔；兩欄均可留空。
+var importHeaders = []string{"姓名", "帳號", "密碼", "桌次", "群組"}
 
-// importRow is one guest candidate read from the workbook. row is the
-// row's 1-based number in the sheet — the header is row 1 — so messages
-// point at the row Excel itself displays. table is the raw 桌次 cell,
-// settled against the gathering's tables by resolveImportTables.
+// 同時接受半形及全形逗號，方便中文輸入。
+const importGroupSeparators = ",，"
+
+// importRow 保留 Excel 列號，讓錯誤訊息對應原始位置。
+// table 是桌次名稱，groups 是拆分並去重後的群組名稱。
 type importRow struct {
 	row      int
 	name     string
 	account  string
 	password string
 	table    string
+	groups   []string
 }
 
 // importGuestsForm renders the upload form.
@@ -83,10 +79,8 @@ func (h *Handler) importGuestsForm(w http.ResponseWriter, r *http.Request) {
 	h.render.Render(w, http.StatusOK, "guest_import", view)
 }
 
-// importGuests stores the guests of an uploaded workbook. The whole file
-// is validated before anything is written and inserted with one Create,
-// so a file with any bad row imports nothing — the host fixes the listed
-// rows and re-uploads rather than winding up with a half-imported list.
+// importGuests 先驗證整份檔案，再以單一交易新增群組、賓客及成員關聯，
+// 任一列錯誤或任一步寫入失敗，整批都不匯入。
 func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -129,29 +123,54 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 		h.renderGuestImportError(w, acc, g, guestImportView(g.ID), msg, rowErrs)
 		return
 	}
+	groupIDs, newGroups, err := h.resolveImportGroups(r.Context(), g, rows)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
 
+	// 預先產生賓客 ID，讓同批成員關聯直接引用。
 	guests := make([]model.Guest, len(rows))
+	var members []model.GuestGroupMember
 	for i, row := range rows {
-		guests[i] = model.Guest{GatheringID: g.ID, Name: row.name, Account: row.account, Password: row.password}
+		guests[i] = model.Guest{ID: uuid.New(), GatheringID: g.ID, Name: row.name, Account: row.account, Password: row.password}
 		if row.table != "" {
 			id := tableIDs[row.table]
 			guests[i].TableID = &id
 		}
+		for _, name := range row.groups {
+			members = append(members, model.GuestGroupMember{GroupID: groupIDs[name], GuestID: guests[i].ID})
+		}
 	}
-	// One Create call inserts the whole batch atomically. Validation ran
-	// against a preloaded snapshot, so a violation here means another
-	// request changed the gathered state in between — ask for a retry
-	// rather than guessing which row lost the race.
-	if err := h.db.WithContext(r.Context()).Create(&guests).Error; err != nil {
+	// 群組、賓客與成員關聯一併提交；驗證後若發生併發衝突，
+	// 回滾整批並請使用者重新上傳。
+	err = h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if len(newGroups) > 0 {
+			if err := tx.CreateInBatches(&newGroups, 100).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Create(&guests).Error; err != nil {
+			return err
+		}
+		if len(members) > 0 {
+			return tx.CreateInBatches(&members, 500).Error
+		}
+		return nil
+	})
+	if err != nil {
 		if isForeignKeyViolation(err) {
 			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
-				"上傳時指定的桌次已被刪除（可能有其他人同時編輯），請重新上傳。", nil)
+				"上傳時指定的桌次或群組已被刪除（可能有其他人同時編輯），請重新上傳。", nil)
 			return
 		}
 		switch uniqueConstraint(err) {
 		case accountUniqueIndex, passwordUniqueIndex:
 			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
 				"上傳時帳號或密碼與其他賓客重複（可能有其他人同時編輯），請重新上傳。", nil)
+		case groupNameUniqueIndex:
+			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
+				"上傳時有同名群組被建立（可能有其他人同時編輯），請重新上傳。", nil)
 		default:
 			h.serverError(w, r, acc)
 		}
@@ -160,9 +179,7 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
 }
 
-// guestsImportTemplate streams the .xlsx template the upload must
-// follow: one header row of the four column titles and nothing else —
-// an example guest row would risk being imported verbatim.
+// guestsImportTemplate 只提供五欄標題，避免範例賓客被誤匯入。
 func (h *Handler) guestsImportTemplate(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -174,11 +191,15 @@ func (h *Handler) guestsImportTemplate(w http.ResponseWriter, r *http.Request) {
 
 	book := excelize.NewFile()
 	sheet := book.GetSheetName(0)
-	if err := book.SetSheetRow(sheet, "A1", &[]any{"姓名", "帳號", "密碼", "桌次"}); err != nil {
+	header := make([]any, len(importHeaders))
+	for i, title := range importHeaders {
+		header[i] = title
+	}
+	if err := book.SetSheetRow(sheet, "A1", &header); err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
-	for col, width := range map[string]float64{"A": 18, "B": 16, "C": 16, "D": 18} {
+	for col, width := range map[string]float64{"A": 18, "B": 16, "C": 16, "D": 18, "E": 28} {
 		if err := book.SetColWidth(sheet, col, col, width); err != nil {
 			h.serverError(w, r, acc)
 			return
@@ -213,21 +234,23 @@ func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg st
 		return nil, nil, msg
 	}
 	if len(sheetRows) == 0 || !importHeaderMatches(sheetRows[0], importHeaders) {
-		return nil, nil, "第一列欄位須為「姓名、帳號、密碼、桌次」，建議先下載範本填寫。"
+		return nil, nil, "第一列欄位須為「姓名、帳號、密碼、桌次、群組」，建議先下載範本填寫。"
 	}
 
 	// GetRows indexes rows by their sheet number — skipped spacer rows
 	// come back as empty rows — so i+2 is the row's number as Excel
 	// shows it, the header being row 1.
 	for i, cells := range sheetRows[1:] {
+		groups := importCell(cells, 4)
 		row := importRow{
 			row:      i + 2,
 			name:     importCell(cells, 0),
 			account:  importCell(cells, 1),
 			password: importCell(cells, 2),
 			table:    importCell(cells, 3),
+			groups:   splitImportGroups(groups),
 		}
-		if row.name == "" && row.account == "" && row.password == "" && row.table == "" {
+		if row.name == "" && row.account == "" && row.password == "" && row.table == "" && groups == "" {
 			continue // a spacer row between entries is harmless
 		}
 		switch {
@@ -247,9 +270,40 @@ func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg st
 			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：桌次名稱不得超過 255 字。", row.row))
 			continue
 		}
+		if name, ok := longGroupName(row.groups); ok {
+			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：群組名稱「%s…」不得超過 255 字。", row.row, string([]rune(name)[:10])))
+			continue
+		}
 		rows = append(rows, row)
 	}
 	return rows, rowErrs, ""
+}
+
+// splitImportGroups 以逗號拆分群組名稱，去除前後空白、空項與重複名稱。
+func splitImportGroups(cell string) []string {
+	var names []string
+	seen := make(map[string]bool)
+	for _, name := range strings.FieldsFunc(cell, func(r rune) bool {
+		return strings.ContainsRune(importGroupSeparators, r)
+	}) {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names
+}
+
+// longGroupName 回傳第一個超過群組表單長度限制的名稱。
+func longGroupName(names []string) (string, bool) {
+	for _, name := range names {
+		if utf8.RuneCountInString(name) > maxNameRunes {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // resolveImportCredentials settles every row's account and password
@@ -347,6 +401,33 @@ func (h *Handler) resolveImportTables(ctx context.Context, g *model.Gathering, r
 		}
 	}
 	return msgs, ids, nil
+}
+
+// resolveImportGroups 只匹配同場活動的群組；不存在的名稱預先分配 ID，
+// 回傳待新增群組，由呼叫端與賓客一併交易寫入。
+func (h *Handler) resolveImportGroups(ctx context.Context, g *model.Gathering, rows []importRow) (ids map[string]uuid.UUID, newGroups []model.GuestGroup, err error) {
+	var groups []model.GuestGroup
+	if err := h.db.WithContext(ctx).
+		Where("gathering_id = ?", g.ID).
+		Select("id", "name").
+		Find(&groups).Error; err != nil {
+		return nil, nil, err
+	}
+	ids = make(map[string]uuid.UUID, len(groups))
+	for _, group := range groups {
+		ids[group.Name] = group.ID
+	}
+	for _, row := range rows {
+		for _, name := range row.groups {
+			if _, ok := ids[name]; ok {
+				continue
+			}
+			group := model.GuestGroup{ID: uuid.New(), GatheringID: g.ID, Name: name}
+			ids[name] = group.ID
+			newGroups = append(newGroups, group)
+		}
+	}
+	return ids, newGroups, nil
 }
 
 // generateImportCode draws a code that misses every value the import has

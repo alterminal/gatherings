@@ -1,0 +1,25 @@
+{{define "title"}}{{.Title}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card wide">
+  <h1>{{.Title}}</h1>
+  <p class="sub">群組名稱必填，且在同一場活動中不得重複。賓客可同時加入多個群組。</p>
+  {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
+  <form class="form" method="post" action="{{.Action}}">
+    <div class="field">
+      <label for="name">群組名稱</label>
+      <input id="name" name="name" type="text" value="{{.Name}}"
+             maxlength="255" required placeholder="例如：新郎親友、公司同事">
+    </div>
+    {{with .MembersAction}}<p><a class="btn-ghost" href="{{.}}">管理成員</a></p>{{end}}
+    <div class="form-actions">
+      {{with .DeleteAction}}
+      <button class="btn-danger" type="submit" formaction="{{.}}" formnovalidate
+              onclick="return confirm('確定要刪除這個群組嗎？只會移除群組及其成員關聯，不會刪除賓客。');">刪除群組</button>
+      {{end}}
+      <span class="spacer"></span>
+      <a class="btn-ghost" href="/gatherings/{{.GatheringID}}/groups">取消</a>
+      <button class="btn inline" type="submit">{{.SubmitLabel}}</button>
+    </div>
+  </form>
+</div>
+{{end}}

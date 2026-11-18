@@ -11,11 +11,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
+	"gatherings/internal/database"
 	"gatherings/internal/model"
 	"gatherings/internal/session"
 	"gatherings/internal/web"
+
+	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 )
@@ -331,9 +332,8 @@ func secureEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// isUniqueViolation reports a PostgreSQL unique-constraint failure, which
-// signals a concurrent login created the same rows first.
+// isUniqueViolation reports a unique-constraint failure, which signals a
+// concurrent login created the same rows first.
 func isUniqueViolation(err error) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23505"
+	return database.IsUniqueViolation(err)
 }

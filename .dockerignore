@@ -13,3 +13,8 @@ README.md
 Dockerfile
 docker-compose.yml
 .dockerignore
+
+# Local SQLite databases (DATABASE_DRIVER=sqlite)
+*.db
+*.db-shm
+*.db-wal

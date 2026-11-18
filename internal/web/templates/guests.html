@@ -7,6 +7,7 @@
       <p class="sub">{{.Gathering.Name}}{{if .Guests}} · 共 {{len .Guests}} 位賓客 · 已簽到 {{.CheckedInCount}}{{end}}</p>
     </div>
     <div class="row-actions">
+      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/groups">群組管理</a>
       <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/guests/import">匯入賓客</a>
       <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">+ 新增賓客</a>
     </div>

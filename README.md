@@ -24,7 +24,7 @@
 ## 技術棧
 
 - **語言**：Go 1.26（stdlib `net/http`，Go 1.22+ method routing，不使用框架）
-- **資料庫**：PostgreSQL + GORM（啟動時 AutoMigrate）
+- **資料庫**：PostgreSQL 或 SQLite（`DATABASE_DRIVER` 切換）+ GORM（啟動時 AutoMigrate）；SQLite 使用純 Go 驅動 [glebarez/sqlite](https://github.com/glebarez/sqlite)，不需 CGO
 - **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入
 - **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
 - **前端**：server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏另以 Server-Sent Events 接收即時更新
@@ -35,7 +35,7 @@
 ### 前置需求
 
 - Go 1.26+
-- PostgreSQL（本機開發使用 5432 port）
+- PostgreSQL（本機開發使用 5432 port）；或改用 SQLite，不需另外安裝資料庫
 
 ### 設定
 
@@ -52,6 +52,8 @@ openssl rand -hex 32
 ```sql
 CREATE DATABASE gatherings_dev;
 ```
+
+若改用 SQLite，在 `.env` 設定 `DATABASE_DRIVER=sqlite`，`DATABASE_URL` 填資料庫檔案路徑（如 `gatherings.db`），檔案不存在時會自動建立。連線預設開啟外鍵約束、WAL 與 `busy_timeout`，交易以 `BEGIN IMMEDIATE` 開始（SQLite 沒有 `SELECT ... FOR UPDATE`，靠交易寫鎖序列化抽獎等讀後寫流程）；需要時可在路徑後以 `?_pragma=...`、`_txlock=...` 覆寫。SQLite 適合單機、單一程序的小型部署；多實例或高併發寫入請用 PostgreSQL。
 
 ### 啟動
 
@@ -85,7 +87,8 @@ docker run --rm -p 3000:3000 --env-file .env \
 | 變數 | 說明 | 範例 |
 |---|---|---|
 | `PORT` | HTTP 監聽 port（預設 `3000`） | `3000` |
-| `DATABASE_URL` | PostgreSQL 連線字串 | `postgres://postgres:postgres@127.0.0.1:5432/gatherings_dev` |
+| `DATABASE_DRIVER` | 資料庫驅動：`postgres`（預設）或 `sqlite` | `sqlite` |
+| `DATABASE_URL` | PostgreSQL 連線字串；SQLite 時為資料庫檔案路徑 | `postgres://postgres:postgres@127.0.0.1:5432/gatherings_dev`、`gatherings.db` |
 | `JWT_SECRET` | 登入 JWT 的 HS256 簽章金鑰（`openssl rand -hex 32`；相容舊名 `SESSION_SECRET`） | |
 | `OIDC_WELL_KNOWN` | OIDC discovery 文件 URL，須以 `/.well-known/openid-configuration` 結尾 | `https://example.com/.well-known/openid-configuration` |
 | `OIDC_CLIENT_ID` | OIDC client ID | |
@@ -145,6 +148,7 @@ docker run --rm -p 3000:3000 --env-file .env \
 ```
 cmd/server/main.go            # 組裝 config、DB、handlers，啟動 HTTP server
 internal/config/              # .env 載入與環境變數驗證
+internal/database/            # 依 DATABASE_DRIVER 開啟 PostgreSQL／SQLite 連線，統一兩者的約束違反錯誤判斷
 internal/auth/                # OIDC 流程、callback 處理、帳號佈建
 internal/gatherings/          # 活動、現場總覽、活動圖片、桌次、賓客、座位、禮物與獎品管理頁面（列表、建立、編輯、刪除，含抽出中獎與取消重抽），以及賓客自助簽到頁、簽到 QRCode 頁與大屏
 internal/session/             # 登入 JWT 簽發與驗證（主辦方與賓客兩種權杖，HttpOnly cookie，主辦方另支援 Bearer header）
@@ -161,3 +165,9 @@ go test ./...
 ```
 
 資料庫相關測試需要本機 PostgreSQL 上的 `gatherings_test` 資料庫，沒有時會自動 skip。套件測試以資料庫 advisory lock 序列化存取該資料庫，直接 `go test ./...` 平行執行亦安全。
+
+改以 SQLite 跑同一套測試（每個測試使用各自的暫存資料庫檔案，不需要 PostgreSQL）：
+
+```bash
+TEST_DATABASE_DRIVER=sqlite go test ./...
+```
