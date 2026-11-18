@@ -334,6 +334,70 @@ func TestRenderNav(t *testing.T) {
 	}
 }
 
+// 跑馬燈保留候選名單與名額條件，初始頁面和 SSE 片段使用同一份模板。
+func TestRenderScreenMarquee(t *testing.T) {
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	cases := []struct {
+		name     string
+		guests   []string
+		winners  []string
+		wantRoll bool
+	}{
+		{name: "單一嘉賓", guests: []string{"王小明"}, wantRoll: true},
+		{name: "多位嘉賓", guests: []string{"王小明", "李小美", "陳大同"}, wantRoll: true},
+		{name: "姓名安全轉義", guests: []string{`<img src=x onerror=alert(1)>`}, wantRoll: true},
+		{name: "候選名單為空"},
+		{name: "名額已滿", guests: []string{"李小美"}, winners: []string{"王小明"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prizes := []StagedPrize{{
+				Prize:   model.Prize{Name: "頭獎", Quantity: 1, Status: model.PrizeDrawing},
+				Winners: tc.winners,
+			}}
+			fragment, err := r.Fragment("screen", "screen-status", ScreenStatusView{Prizes: prizes, Guests: tc.guests})
+			if err != nil {
+				t.Fatalf("Fragment: %v", err)
+			}
+			if got := strings.Contains(fragment, `class="draw-roll"`); got != tc.wantRoll {
+				t.Errorf("跑馬燈存在 = %v，預期 %v", got, tc.wantRoll)
+			}
+			for _, name := range tc.guests {
+				if !strings.Contains(fragment, "<li>"+template.HTMLEscapeString(name)+"</li>") {
+					t.Errorf("候選名單缺少已轉義姓名 %q", name)
+				}
+			}
+
+			rec := httptest.NewRecorder()
+			r.Render(rec, http.StatusOK, "screen", ScreenView{Nav: Nav{Hidden: true}, Prizes: prizes, Guests: tc.guests})
+			body := rec.Body.String()
+			for _, want := range []string{
+				`track.className = "draw-roll-track"`,
+				`group.className = "draw-roll-group"`,
+				`name.textContent = pool.children[i].textContent`,
+				`track.appendChild(group.cloneNode(true))`,
+				`--draw-marquee-duration`,
+				`linear infinite`, `translateX(-50%)`,
+				`prefers-reduced-motion: reduce`,
+				"status.innerHTML = update.html;\n        startRolls();",
+				`window.addEventListener("resize", startRolls)`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("跑馬燈頁面缺少 %q", want)
+				}
+			}
+			for _, notWant := range []string{"draw-roll-tick", "rollTimer", "setInterval", `<img src=x onerror=alert(1)>`} {
+				if strings.Contains(body, notWant) {
+					t.Errorf("跑馬燈頁面不應包含 %q", notWant)
+				}
+			}
+		})
+	}
+}
+
 // int64ptr and strptr seed a gift's optional amount and description
 // columns in the view fixtures above.
 func int64ptr(v int64) *int64 { return &v }

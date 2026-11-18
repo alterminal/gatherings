@@ -20,11 +20,8 @@
   // the backdrop, so the stage stays quiet between draws instead of
   // announcing prizes ahead of time.
   //
-  // While a tier is 正在抽獎 and still has open slots, its card rolls
-  // through the names of the guests a draw may still pick, the stage's
-  // "who will it be" flicker. The names come with the fragment — the
-  // stream also re-renders when a guest checks in or a winner is drawn —
-  // so the roll is rebuilt from the freshly injected block each time.
+  // 獎項正在抽獎且仍有名額時，卡片以跑馬燈連續展示可抽獎的嘉賓。
+  // 姓名隨 SSE 片段更新：新簽到者加入，中獎者移除，再建立循環軌道。
   //
   // Each guest who checks in at the door also gets a bubble in the corner
   // of the screen: the stream names the arrival, the bubble pops in and
@@ -35,8 +32,6 @@
     if (!status) {
       return;
     }
-    var rollTimer = null;
-
     // The bubbles live beside the status block, not inside it: the block
     // is swapped wholesale on every draw event and must not wipe them.
     var bubbles = document.getElementById("screen-bubbles");
@@ -75,51 +70,49 @@
       }, bubbleLife);
     }
 
-    // startRolls (re)builds the rolling display inside every prize card.
-    // The previous timer is stopped first: the block that named its pool
-    // may have just been replaced.
+    // SSE 替換片段後重新建立跑馬燈；舊節點的 CSS 動畫會隨節點移除。
     function startRolls() {
-      if (rollTimer !== null) {
-        clearInterval(rollTimer);
-        rollTimer = null;
-      }
       var pool = status.querySelector(".draw-guests");
       var rolls = status.querySelectorAll(".draw-roll");
-      if (!pool || rolls.length === 0) {
+      if (!pool || rolls.length === 0 || pool.children.length === 0) {
         return;
-      }
-      var names = [];
-      for (var i = 0; i < pool.children.length; i++) {
-        names.push(pool.children[i].textContent);
-      }
-      if (names.length === 0) {
-        return;
-      }
-      // pick returns a random name, avoiding the one already shown so the
-      // flicker visibly changes even with a short guest list.
-      function pick(current) {
-        var name = names[Math.floor(Math.random() * names.length)];
-        for (var tries = 0; name === current && names.length > 1 && tries < 8; tries++) {
-          name = names[Math.floor(Math.random() * names.length)];
-        }
-        return name;
       }
       for (var j = 0; j < rolls.length; j++) {
-        rolls[j].textContent = pick("");
-      }
-      rollTimer = setInterval(function () {
-        for (var k = 0; k < rolls.length; k++) {
-          var roll = rolls[k];
-          roll.textContent = pick(roll.textContent);
-          // Restart the swap animation from the beginning.
-          roll.classList.remove("draw-roll-tick");
-          void roll.offsetWidth;
-          roll.classList.add("draw-roll-tick");
+        var roll = rolls[j];
+        var track = document.createElement("span");
+        track.className = "draw-roll-track";
+        var group = document.createElement("span");
+        group.className = "draw-roll-group";
+        for (var i = 0; i < pool.children.length; i++) {
+          var name = document.createElement("span");
+          name.className = "draw-roll-name";
+          name.textContent = pool.children[i].textContent;
+          group.appendChild(name);
         }
-        // Slow enough to read a name from across the room before it swaps.
-      }, 300);
+        track.appendChild(group);
+        roll.textContent = "";
+        roll.appendChild(track);
+
+        // 名單較短時重複填滿可視區，只有一位嘉賓也不會出現整段空白。
+        var groupWidth = group.getBoundingClientRect().width;
+        if (groupWidth > 0) {
+          var repeats = Math.ceil(roll.clientWidth / groupWidth);
+          var originals = Array.prototype.slice.call(group.children);
+          for (var repeat = 1; repeat < repeats; repeat++) {
+            for (var k = 0; k < originals.length; k++) {
+              group.appendChild(originals[k].cloneNode(true));
+            }
+          }
+        }
+        // 兩組名單寬度相同，平移半條軌道後即可無縫重新開始。
+        track.appendChild(group.cloneNode(true));
+        // 固定約每秒 100px，避免名單越長、移動速度越快。
+        var distance = group.getBoundingClientRect().width;
+        track.style.setProperty("--draw-marquee-duration", Math.max(distance / 100, 1) + "s");
+      }
     }
     startRolls();
+    window.addEventListener("resize", startRolls);
 
     if (!window.EventSource) {
       return;
