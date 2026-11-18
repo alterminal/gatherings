@@ -142,6 +142,12 @@ type CheckinView struct {
 	// claiming a fresh check-in.
 	AlreadyCheckedIn bool
 
+	// TableName is the table the guest is seated at, empty while the
+	// host has not seated them yet. The success card names it so the
+	// guest walks straight to their seat instead of hunting for the
+	// seating chart at the door.
+	TableName string
+
 	// Error is an optional validation message shown above the fields.
 	Error string
 

@@ -364,6 +364,18 @@
   }
   .checkin-done .done-name { font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .checkin-done .done-time { color: var(--ok-text); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  /* The guest's table on the check-in success card: read at the door, so
+     the number is oversized and the label stays quiet. */
+  .checkin-table {
+    margin: 0 0 16px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .checkin-table strong { display: block; margin-top: 2px; color: var(--text); font-size: 24px; font-weight: 700; }
 
   /* The door check-in QR page (/gatherings/{id}/qrcodes): one shared,
      printable poster card for the whole gathering. */

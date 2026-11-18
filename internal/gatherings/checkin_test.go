@@ -158,6 +158,66 @@ func TestCheckinSubmitChecksIn(t *testing.T) {
 	}
 }
 
+// TestCheckinCardShowsTable covers the card's table line: a seated guest
+// is told which table to walk to, an unseated one is pointed at the staff
+// instead of at a blank, and a table reference from another gathering —
+// which only inconsistent data can produce — never leaks its name.
+func TestCheckinCardShowsTable(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+
+	submit := func(form url.Values) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, w.path, form, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	if body := submit(url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}}); !strings.Contains(body, "尚未安排桌次") {
+		t.Error("unseated guest's card must point at the staff instead of naming a table")
+	}
+
+	table := &model.Table{GatheringID: w.banquet.ID, Name: "第三桌", Seats: 10, Position: 1}
+	if err := db.Create(table).Error; err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	if err := db.Model(w.lee).Update("table_id", table.ID).Error; err != nil {
+		t.Fatalf("seat guest: %v", err)
+	}
+	body := submit(url.Values{"account": {"LEE02"}, "password": {"BBBBBB"}})
+	for _, want := range []string{"您的桌次", "第三桌"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("seated guest's card missing %q", want)
+		}
+	}
+	if strings.Contains(body, "尚未安排桌次") {
+		t.Error("seated guest's card still claims no table was assigned")
+	}
+
+	other := &model.Gathering{OwnerID: w.banquet.OwnerID, Name: "其他尾牙", Status: model.GatheringStarted}
+	if err := db.Create(other).Error; err != nil {
+		t.Fatalf("create other gathering: %v", err)
+	}
+	foreign := &model.Table{GatheringID: other.ID, Name: "別場的桌", Seats: 6, Position: 1}
+	if err := db.Create(foreign).Error; err != nil {
+		t.Fatalf("create other gathering's table: %v", err)
+	}
+	if err := db.Model(w.wang).Update("table_id", foreign.ID).Error; err != nil {
+		t.Fatalf("point guest at a foreign table: %v", err)
+	}
+	body = submit(url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}})
+	if strings.Contains(body, "別場的桌") {
+		t.Error("card leaked another gathering's table name")
+	}
+	if !strings.Contains(body, "尚未安排桌次") {
+		t.Error("a foreign table reference must fall back to the unseated card")
+	}
+}
+
 // TestCheckinSubmitWrongCredentials checks that a mismatch re-renders the
 // form with a message, echoing the account but never any password, and
 // checks nobody in.

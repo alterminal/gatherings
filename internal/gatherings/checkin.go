@@ -195,7 +195,8 @@ func (h *Handler) checkinSubmit(w http.ResponseWriter, r *http.Request) {
 // named — by credentials just submitted, or by the guest session a
 // re-visit presented — and renders the success card. It writes checkin_at
 // only when absent so a repeat keeps the original time; the card then
-// reports the earlier state instead of claiming a fresh check-in.
+// reports the earlier state instead of claiming a fresh check-in. The
+// card also names the table the host seated the guest at, if any.
 func (h *Handler) completeCheckin(w http.ResponseWriter, r *http.Request, g *model.Gathering, guest *model.Guest) {
 	view := web.CheckinView{
 		Nav:       web.Nav{Hidden: true},
@@ -204,6 +205,20 @@ func (h *Handler) completeCheckin(w http.ResponseWriter, r *http.Request, g *mod
 		Guest:     guest,
 	}
 	view.AlreadyCheckedIn = guest.CheckinAt != nil
+	if guest.TableID != nil {
+		// Scoped to the gathering so a stale or foreign table reference
+		// shows the unseated card instead of another event's table name.
+		var table model.Table
+		err := h.db.WithContext(r.Context()).
+			First(&table, "id = ? AND gathering_id = ?", *guest.TableID, g.ID).Error
+		switch {
+		case err == nil:
+			view.TableName = table.Name
+		case !errors.Is(err, gorm.ErrRecordNotFound):
+			h.serverError(w, r, nil)
+			return
+		}
+	}
 	if !view.AlreadyCheckedIn {
 		now := time.Now()
 		if err := h.db.WithContext(r.Context()).
