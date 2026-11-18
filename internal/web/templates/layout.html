@@ -525,6 +525,81 @@
     to { opacity: 0; transform: translateY(-0.4em) scale(0.9); }
   }
 
+  /* The draw control page (抽獎控制，/gatherings/{id}/draw): held in the
+     host's hand, usually a phone, so no sidebar, the tier being drawn in
+     large type and a thumb-sized 抽出一位 button. */
+  .card.draw-ctl { max-width: 480px; }
+  .draw-ctl-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .draw-ctl-hint {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: #eef2ff;
+    color: var(--accent);
+    font-size: 14px;
+  }
+  .draw-ctl-prize {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    margin-top: 16px;
+    padding: 24px 16px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    text-align: center;
+  }
+  .draw-ctl-label { color: var(--ok-text); font-size: 13px; font-weight: 600; letter-spacing: 0.08em; }
+  .draw-ctl-name { margin: 0; font-size: 26px; line-height: 1.25; overflow-wrap: anywhere; }
+  .draw-ctl-quota { color: var(--muted); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .draw-ctl-winners {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+  }
+  .draw-ctl-winner {
+    padding: 3px 12px;
+    border: 2px solid var(--accent);
+    border-radius: 999px;
+    color: var(--accent);
+    font-size: 15px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  /* The newest winner — the one the last tap drew — stands out. */
+  .draw-ctl-winner:last-child { background: var(--accent); color: #fff; }
+  .draw-ctl-prize form { width: 100%; margin: 8px 0 0; }
+  .btn.draw-ctl-btn {
+    width: 100%;
+    margin-top: 8px;
+    padding: 20px 16px;
+    border-radius: 14px;
+    font-size: 22px;
+    letter-spacing: 0.08em;
+    touch-action: manipulation;
+  }
+  .draw-ctl-prize form .btn.draw-ctl-btn { margin-top: 0; }
+  .btn.draw-ctl-btn[disabled] { opacity: 0.5; cursor: default; }
+  .btn.draw-ctl-btn[disabled]:hover { background: var(--accent); }
+  @media (max-width: 520px) {
+    /* On a phone the card spans the screen's width and stays centred
+       vertically; dvh tracks the visible area as the mobile address bar
+       shows and hides, so the card does not sit below centre. */
+    body:has(> .page > .draw-ctl) { min-height: 100dvh; }
+    .page:has(> .draw-ctl) { padding: 12px; align-items: center; }
+    .card.draw-ctl { padding: 20px 16px; }
+  }
+
   .list-head {
     display: flex;
     align-items: flex-start;
@@ -753,6 +828,7 @@
   @media (max-width: 520px) {
     .field-row { grid-template-columns: 1fr; }
     .list-head { flex-direction: column; }
+    .list-head .row-actions { flex-wrap: wrap; }
     .seat-list li { flex-wrap: wrap; }
     /* The gathering rows carry four feature buttons; let the actions
        wrap under the name instead of overflowing the viewport. */

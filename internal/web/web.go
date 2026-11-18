@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -489,6 +489,33 @@ type ScreenView struct {
 type StagedPrize struct {
 	Prize   model.Prize
 	Winners []string
+}
+
+// DrawControlView is the data for one gathering's draw control page
+// (抽獎控制): the hand-held page — usually a phone — the host draws from
+// while the big screen shows the roll. It carries no sidebar (Nav is
+// always Nav{Hidden: true}), only a back link to the dashboard, the tiers
+// being drawn (正在抽獎) with their winners so far, and a 抽出一位 button.
+type DrawControlView struct {
+	Nav
+
+	Gathering model.Gathering
+
+	// Prizes are the tiers being drawn, in draw order; empty while the
+	// host has not put any tier on stage.
+	Prizes []StagedPrize
+
+	// PoolSize is how many guests a draw may still pick: checked in and
+	// not a winner yet.
+	PoolSize int
+
+	// Back is the draw form's "back" value that brings the host back to
+	// this page after the draw instead of to the prize list.
+	Back string
+
+	// Error is a banner message shown above the tiers; set when a draw
+	// was refused, carried back by the ?draw= redirect parameter.
+	Error string
 }
 
 // ScreenStatusView is the live part of the screen (大屏): the tiers being

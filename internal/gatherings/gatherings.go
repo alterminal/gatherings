@@ -68,6 +68,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerGiftRoutes(mux)
 	h.registerPrizeRoutes(mux)
 	h.registerScreenRoutes(mux)
+	h.registerDrawControlRoutes(mux)
 	h.registerCheckinRoutes(mux)
 	h.registerQRCodeRoutes(mux)
 }

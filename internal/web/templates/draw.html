@@ -1,0 +1,67 @@
+{{define "title"}}抽獎控制 · {{.Gathering.Name}} · Gatherings{{end}}
+{{define "content"}}
+<div class="card draw-ctl">
+  <div class="draw-ctl-top">
+    <!-- 手持操作頁沒有側邊欄：返回鈕是離開本頁的唯一入口。 -->
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/dashboard">← 返回控制面板</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw">重新整理</a>
+  </div>
+  <h1>抽獎控制</h1>
+  <p class="sub">{{.Gathering.Name}} · 可抽賓客 {{.PoolSize}} 位</p>
+  {{if ne .Gathering.Status "drawing"}}
+  <p class="draw-ctl-hint">活動目前為「{{.Gathering.Status.Label}}」，切換為「抽獎中」後大屏才會顯示抽獎。</p>
+  {{end}}
+  {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
+  {{if .Prizes}}
+  {{range .Prizes}}
+  <section class="draw-ctl-prize">
+    <span class="draw-ctl-label">正在抽獎</span>
+    <h2 class="draw-ctl-name">{{.Prize.Name}}</h2>
+    <span class="draw-ctl-quota">已抽 {{len .Winners}} / {{.Prize.Quantity}} 名</span>
+    {{if .Winners}}
+    <ol class="draw-ctl-winners">
+      {{range .Winners}}<li class="draw-ctl-winner">{{.}}</li>{{end}}
+    </ol>
+    {{end}}
+    {{if ge (len .Winners) .Prize.Quantity}}
+    <button class="btn draw-ctl-btn" type="button" disabled>名額已抽完</button>
+    {{else if eq $.PoolSize 0}}
+    <button class="btn draw-ctl-btn" type="button" disabled>沒有可抽的賓客</button>
+    {{else}}
+    <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.Prize.ID}}/draw" data-draw-form>
+      <input type="hidden" name="back" value="{{$.Back}}">
+      <button class="btn draw-ctl-btn" type="submit">抽出一位</button>
+    </form>
+    {{end}}
+  </section>
+  {{end}}
+  {{else}}
+  <div class="empty">
+    <p class="empty-title">目前沒有正在抽獎的獎項</p>
+    <p class="sub">請到獎品管理把獎項切換為「正在抽獎」，再回到這裡抽獎。</p>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes">前往獎品管理</a>
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{define "scripts"}}
+<script>
+// A phone tap can easily land twice: lock the draw button as soon as the
+// form is submitted, so one tap draws exactly one winner. The server
+// still guards the quota on its own.
+(() => {
+  document.querySelectorAll('[data-draw-form]').forEach((form) => {
+    form.addEventListener('submit', (event) => {
+      if (form.dataset.sent) {
+        event.preventDefault();
+        return;
+      }
+      form.dataset.sent = '1';
+      const button = form.querySelector('button');
+      button.disabled = true;
+      button.textContent = '抽出中…';
+    });
+  });
+})();
+</script>
+{{end}}

@@ -392,7 +392,9 @@ func (d drawRefusal) Error() string {
 // winner record. The whole draw happens in one transaction with the tier
 // locked, so two rapid clicks cannot hand out more winners than the tier's
 // quota. A refusal (tier not 正在抽獎， quota exhausted, empty pool)
-// redirects back to the prize list with a banner instead of drawing.
+// redirects back to the prize list with a banner instead of drawing. A
+// form posted from the draw control page (back=control) lands back there
+// instead, refusal banner included.
 func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -459,7 +461,7 @@ func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
-	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+	http.Redirect(w, r, drawReturnPath(r, g.ID), http.StatusSeeOther)
 }
 
 // deleteWinner cancels one winner record (重抽): the tier's quota counts the
@@ -493,8 +495,9 @@ func (h *Handler) deleteWinner(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
 }
 
-// redirectDrawRefused sends the host back to the prize list with the
-// refusal's banner parameter.
+// redirectDrawRefused sends the host back to the page the draw came from —
+// the prize list or the draw control page — with the refusal's banner
+// parameter.
 func (h *Handler) redirectDrawRefused(w http.ResponseWriter, r *http.Request, gatheringID uuid.UUID, refusal drawRefusal) {
-	http.Redirect(w, r, prizesPath(gatheringID)+"?draw="+string(refusal), http.StatusSeeOther)
+	http.Redirect(w, r, drawReturnPath(r, gatheringID)+"?draw="+string(refusal), http.StatusSeeOther)
 }
