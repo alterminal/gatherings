@@ -471,6 +471,32 @@
   @media (prefers-reduced-motion: reduce) {
     .draw-roll-track { animation: none; }
   }
+  /* 中獎動畫：跑馬燈加速到後段時加上動態模糊，停下後軌道收起，
+     原地彈出中獎者的名字並發光，停留片刻後才落進得獎名單。 */
+  .draw-roll-track { transition: filter 0.3s; }
+  .draw-roll-spin .draw-roll-track { filter: blur(2px); }
+  .draw-roll-reveal { overflow: visible; }
+  .draw-roll-reveal .draw-roll-track { display: none; }
+  .draw-roll-winner {
+    display: block;
+    font-size: 1.5em;
+    letter-spacing: 0.06em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-shadow: 0 0 12px rgba(255, 255, 255, 0.9), 0 0 28px currentColor;
+    animation: draw-roll-win 0.6s cubic-bezier(0.2, 1.4, 0.4, 1) both,
+      draw-roll-glow 1.2s ease-in-out 0.6s infinite alternate;
+  }
+  @keyframes draw-roll-win {
+    from { opacity: 0; transform: scale(0.4); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes draw-roll-glow {
+    to { transform: scale(1.06); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .draw-roll-winner { animation: none; }
+  }
   /* 已抽出的中獎者保持靜止顯示，剩餘名額繼續播放嘉賓跑馬燈。 */
   .draw-winners {
     display: flex;

@@ -383,8 +383,15 @@ func TestRenderScreenMarquee(t *testing.T) {
 				`--draw-marquee-duration`,
 				`linear infinite`, `translateX(-50%)`,
 				`prefers-reduced-motion: reduce`,
-				"status.innerHTML = update.html;\n        startRolls();",
-				`window.addEventListener("resize", startRolls)`,
+				"status.innerHTML = html;\n      startRolls();",
+				`window.addEventListener("resize", function () {`,
+				// 新中獎者先演出加速動畫，再原地揭曉名字。
+				`data-prize-id="`,
+				`window.requestAnimationFrame(frame)`,
+				`winner.className = "draw-roll-winner"`,
+				`winner.textContent = names.join("、")`,
+				`pending = update.html`,
+				`@keyframes draw-roll-win`,
 			} {
 				if !strings.Contains(body, want) {
 					t.Errorf("跑馬燈頁面缺少 %q", want)

@@ -24,6 +24,11 @@
   // 設有限定群組的獎項只展示該群組的嘉賓。
   // 姓名隨 SSE 片段更新：新簽到者加入，中獎者移除，再建立循環軌道。
   //
+  // 片段帶來新的中獎者時先不替換：該獎項的跑馬燈由目前位置接手加速，
+  // 衝到最高速後停下，原地換成中獎者的名字，停留片刻再換上新片段，
+  // 名字才落進下方的得獎名單。動畫期間到達的片段只保留最新一份，
+  // 動畫結束後再比對處理，連續抽出的每一位都會輪到自己的揭曉。
+  //
   // Each guest who checks in at the door also gets a bubble in the corner
   // of the screen: the stream names the arrival, the bubble pops in and
   // fades out by itself. Nobody operates the projector, so nothing has to
@@ -73,6 +78,8 @@
 
     // SSE 替換片段後重新建立跑馬燈；舊節點的 CSS 動畫會隨節點移除。
     // 每個獎項各帶自己的候選名單：限定群組的獎項只輪播該群組的嘉賓。
+    // 跑馬燈平時的速度（px/s），中獎動畫也由這個速度起步加速。
+    var marqueeSpeed = 100;
     function startRolls() {
       var rolls = status.querySelectorAll(".draw-roll");
       for (var j = 0; j < rolls.length; j++) {
@@ -110,11 +117,147 @@
         track.appendChild(group.cloneNode(true));
         // 固定約每秒 100px，避免名單越長、移動速度越快。
         var distance = group.getBoundingClientRect().width;
-        track.style.setProperty("--draw-marquee-duration", Math.max(distance / 100, 1) + "s");
+        track.style.setProperty("--draw-marquee-duration", Math.max(distance / marqueeSpeed, 1) + "s");
       }
     }
     startRolls();
-    window.addEventListener("resize", startRolls);
+
+    // 中獎動畫：加速 spinUp 毫秒到 spinTop 的速度（px/s），維持 spinHold
+    // 毫秒後揭曉中獎者，名字停留 revealHold 毫秒再換上新片段。
+    var spinUp = 2200;
+    var spinHold = 600;
+    var spinTop = 3000;
+    var revealHold = 3200;
+    var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var celebrating = false;
+    var pending = null;
+
+    // 動畫進行中不重建跑馬燈，否則會拆掉正在加速的軌道。
+    window.addEventListener("resize", function () {
+      if (!celebrating) {
+        startRolls();
+      }
+    });
+
+    // newWinners 比對畫面上的獎項卡與新片段：得獎名單依抽出順序排列，
+    // 新片段比目前多出的尾段就是剛抽出的中獎者。只有目前仍在跑馬燈的
+    // 卡片才演出動畫；分頁在背景時不演出，直接換上新片段。
+    function newWinners(html) {
+      var wins = [];
+      if (document.hidden) {
+        return wins;
+      }
+      var next = document.createElement("template");
+      next.innerHTML = html;
+      var cards = next.content.querySelectorAll(".draw-prize[data-prize-id]");
+      for (var i = 0; i < cards.length; i++) {
+        var current = status.querySelector('.draw-prize[data-prize-id="' + cards[i].dataset.prizeId + '"]');
+        if (!current) {
+          continue;
+        }
+        var roll = current.querySelector(".draw-roll");
+        if (!roll) {
+          continue;
+        }
+        var before = current.querySelectorAll(".draw-winner").length;
+        var after = cards[i].querySelectorAll(".draw-winner");
+        if (after.length <= before) {
+          continue;
+        }
+        var names = [];
+        for (var j = before; j < after.length; j++) {
+          names.push(after[j].textContent);
+        }
+        wins.push({ roll: roll, names: names });
+      }
+      return wins;
+    }
+
+    // celebrate 從跑馬燈目前的位置接手，改由腳本逐格推進並加速，
+    // 再把軌道換成中獎者的名字；名字以 textContent 寫入，不經 HTML 解析。
+    function celebrate(roll, names, done) {
+      function reveal() {
+        roll.classList.remove("draw-roll-spin");
+        roll.classList.add("draw-roll-reveal");
+        var winner = document.createElement("span");
+        winner.className = "draw-roll-winner";
+        winner.textContent = names.join("、");
+        roll.appendChild(winner);
+        setTimeout(done, revealHold);
+      }
+      var track = roll.querySelector(".draw-roll-track");
+      if (!track || !track.firstChild || reduceMotion) {
+        reveal();
+        return;
+      }
+      var lap = track.firstChild.getBoundingClientRect().width;
+      var transform = window.getComputedStyle(track).transform;
+      var offset = 0;
+      if (transform && transform !== "none" && window.DOMMatrixReadOnly) {
+        offset = -new DOMMatrixReadOnly(transform).m41;
+      }
+      track.style.animation = "none";
+      track.style.transform = "translateX(" + (-offset) + "px)";
+      var start = null;
+      var last = null;
+      function frame(now) {
+        if (start === null) {
+          start = now;
+          last = now;
+        }
+        var elapsed = now - start;
+        var progress = Math.min(elapsed / spinUp, 1);
+        var speed = marqueeSpeed + (spinTop - marqueeSpeed) * progress * progress;
+        offset += speed * (now - last) / 1000;
+        last = now;
+        if (lap > 0) {
+          offset = offset % lap;
+        }
+        track.style.transform = "translateX(" + (-offset) + "px)";
+        if (progress > 0.5) {
+          roll.classList.add("draw-roll-spin");
+        }
+        if (elapsed < spinUp + spinHold) {
+          window.requestAnimationFrame(frame);
+          return;
+        }
+        reveal();
+      }
+      window.requestAnimationFrame(frame);
+    }
+
+    function swap(html) {
+      status.innerHTML = html;
+      startRolls();
+    }
+
+    // apply 換上一份片段；有新中獎者時先演完所有卡片的動畫再換上，
+    // 之後接著處理動畫期間到達的最新片段。
+    function apply(html) {
+      var wins = newWinners(html);
+      if (wins.length === 0) {
+        swap(html);
+        return;
+      }
+      celebrating = true;
+      var remaining = wins.length;
+      function finished() {
+        remaining--;
+        if (remaining > 0) {
+          return;
+        }
+        celebrating = false;
+        swap(html);
+        if (pending !== null) {
+          var next = pending;
+          pending = null;
+          apply(next);
+        }
+      }
+      for (var i = 0; i < wins.length; i++) {
+        celebrate(wins[i].roll, wins[i].names, finished);
+      }
+    }
 
     if (!window.EventSource) {
       return;
@@ -127,10 +270,14 @@
       } catch (e) {
         return;
       }
-      if (typeof update.html === "string") {
-        status.innerHTML = update.html;
-        startRolls();
+      if (typeof update.html !== "string") {
+        return;
       }
+      if (celebrating) {
+        pending = update.html;
+        return;
+      }
+      apply(update.html);
     });
     source.addEventListener("checkin", function (event) {
       var arrival;
@@ -150,7 +297,7 @@
 <h1 class="draw-heading">抽獎進行中</h1>
 <ul class="draw-prizes">
   {{range .Prizes}}
-  <li class="draw-prize">
+  <li class="draw-prize" data-prize-id="{{.Prize.ID}}">
     <span class="draw-prize-name">{{.Prize.Name}}</span>
     <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}}{{end}}</span>
     {{if .Winners}}<p class="draw-winners">{{range .Winners}}<span class="draw-winner">{{.}}</span>{{end}}</p>{{end}}
