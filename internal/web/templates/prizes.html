@@ -7,7 +7,7 @@
       <p class="sub">{{.Gathering.Name}}{{if .Prizes}} · 共 {{len .Prizes}} 個獎項 · 總名額 {{.TotalQuantity}} 名{{end}}</p>
     </div>
     <div class="row-actions">
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw" target="_blank" rel="noopener">大屏</a>
+      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/screen" target="_blank" rel="noopener">大屏</a>
       <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/prizes/import">匯入獎品</a>
       <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">+ 新增獎品</a>
     </div>
@@ -28,7 +28,7 @@
       <div class="list-row">
         <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/edit">
           <span class="gathering-name">{{.Name}}</span>
-          <span class="gathering-meta">{{.Quantity}} 名{{if index $.Winners .ID}} · 已抽 {{len (index $.Winners .ID)}}/{{.Quantity}}{{end}} · 順序 {{.Position}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
+          <span class="gathering-meta">{{.Quantity}} 名{{if index $.Winners .ID}} · 已抽 {{len (index $.Winners .ID)}}/{{.Quantity}}{{end}} · 順序 {{.Position}} · {{.DrawMethod.Label}}抽獎 · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
         </a>
         <div class="status-actions" role="group" aria-label="切換「{{.Name}}」的抽獎狀態">
           <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">

@@ -4,8 +4,9 @@ package gatherings
 // the account's gatherings: listing the lottery's prize tiers in draw
 // order, creating, editing and deleting them, and switching each tier's
 // draw status (等待／等待抽獎／正在抽獎／已抽完) by hand. The tiers define what a
-// draw will hand out — see model.Prize; the draw screen shows the tiers
-// marked 正在抽獎, while winner records will build on check-in later.
+// draw will hand out — see model.Prize; the draw screen shows the tier
+// marked 正在抽獎 — only one at a time — while winner records will build
+// on check-in later.
 
 import (
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"gatherings/internal/model"
 	"gatherings/internal/web"
@@ -25,6 +27,13 @@ import (
 // stays well below the int4 column range so a syntactically valid form
 // can never overflow at the database and surface as a 500.
 const maxQuantity = 9999
+
+// prizeDrawMethods are the draw methods the prize form offers, in form
+// order. The first is the default a blank submission falls back to.
+var prizeDrawMethods = []model.PrizeDrawMethod{
+	model.PrizeDrawNormal,
+	model.PrizeDrawGroup,
+}
 
 // registerPrizeRoutes mounts the prize routes on mux. They nest under
 // /gatherings/{id} and reuse the {id} segment name the gathering routes
@@ -149,6 +158,7 @@ func (h *Handler) createPrize(w http.ResponseWriter, r *http.Request) {
 		Name:        f.Name,
 		Quantity:    f.quantity,
 		Position:    *position,
+		DrawMethod:  f.drawMethod,
 	}
 	if err := h.db.WithContext(r.Context()).Create(&prize).Error; err != nil {
 		h.serverError(w, r, acc)
@@ -198,6 +208,7 @@ func (h *Handler) updatePrize(w http.ResponseWriter, r *http.Request) {
 	}
 	prize.Name = f.Name
 	prize.Quantity = f.quantity
+	prize.DrawMethod = f.drawMethod
 	if f.position != nil {
 		prize.Position = *f.position
 	}
@@ -233,7 +244,9 @@ func (h *Handler) deletePrize(w http.ResponseWriter, r *http.Request) {
 // prize list's per-row controls (等待／等待抽獎／正在抽獎／已抽完). The posted
 // value must be one of the model's statuses; anything else is tampering
 // and gets a plain 404, like the gathering status route. Transitions are
-// unrestricted so the host can correct a mistaken switch.
+// unrestricted so the host can correct a mistaken switch, with one rule:
+// only one tier of a gathering is 正在抽獎 at a time, so putting a tier on
+// stage takes the one already there off — see demoteDrawingPrizes.
 func (h *Handler) updatePrizeStatus(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -255,12 +268,56 @@ func (h *Handler) updatePrizeStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prize.Status != status {
-		if err := h.db.WithContext(r.Context()).Model(prize).Update("status", status).Error; err != nil {
+		err := h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+			if status == model.PrizeDrawing {
+				// Lock the gathering so two tiers switched on stage at
+				// the same moment cannot both end up 正在抽獎.
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Select("id").Take(&model.Gathering{}, "id = ?", g.ID).Error; err != nil {
+					return err
+				}
+				if err := demoteDrawingPrizes(tx, g.ID, prize.ID); err != nil {
+					return err
+				}
+			}
+			return tx.Model(prize).Update("status", status).Error
+		})
+		if err != nil {
 			h.serverError(w, r, acc)
 			return
 		}
 	}
 	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+}
+
+// demoteDrawingPrizes takes every 正在抽獎 tier of the gathering except
+// keep off stage, so the tier the host is switching on is the only one
+// being drawn. A tier whose quota its winners already cover moves on to
+// 已抽完; one with open slots goes back to 等待抽獎 so the host can put it
+// on stage again later.
+func demoteDrawingPrizes(tx *gorm.DB, gatheringID, keep uuid.UUID) error {
+	var staged []model.Prize
+	err := tx.Where("gathering_id = ? AND status = ? AND id <> ?", gatheringID, model.PrizeDrawing, keep).
+		Find(&staged).Error
+	if err != nil {
+		return err
+	}
+	for i := range staged {
+		var drawn int64
+		if err := tx.Model(&model.Winner{}).
+			Where("prize_id = ?", staged[i].ID).
+			Count(&drawn).Error; err != nil {
+			return err
+		}
+		next := model.PrizeWaiting
+		if int(drawn) >= staged[i].Quantity {
+			next = model.PrizeDrawn
+		}
+		if err := tx.Model(&staged[i]).Update("status", next).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ownedPrize loads the prize addressed by the route, provided it belongs
@@ -291,19 +348,23 @@ func (h *Handler) ownedPrize(w http.ResponseWriter, r *http.Request, acc *model.
 // input.
 type prizeForm struct {
 	web.PrizeForm
-	quantity int
-	position *int
+	quantity   int
+	position   *int
+	drawMethod model.PrizeDrawMethod
 }
 
 // parsePrizeForm reads and validates the create/edit form. It returns
 // the form (always, for re-rendering) and a user-facing error message,
 // empty when the submission is valid. Quantity is capped at
-// maxQuantity so a valid form always fits the column.
+// maxQuantity so a valid form always fits the column. A blank draw
+// method falls back to 普通, so posts that predate the field — such as
+// the list page's random generator — keep working.
 func parsePrizeForm(r *http.Request) (prizeForm, string) {
 	var f prizeForm
 	f.Name = strings.TrimSpace(r.FormValue("name"))
 	f.Quantity = strings.TrimSpace(r.FormValue("quantity"))
 	f.Position = strings.TrimSpace(r.FormValue("position"))
+	f.DrawMethod = strings.TrimSpace(r.FormValue("draw_method"))
 
 	if f.Name == "" {
 		return f, "請輸入獎品名稱。"
@@ -330,7 +391,27 @@ func parsePrizeForm(r *http.Request) (prizeForm, string) {
 		}
 		f.position = &pos
 	}
+
+	method, ok := parsePrizeDrawMethod(f.DrawMethod)
+	if !ok {
+		return f, "抽獎方法必須是普通或群組。"
+	}
+	f.drawMethod = method
 	return f, ""
+}
+
+// parsePrizeDrawMethod resolves a submitted draw method value, blank
+// meaning the default 普通. ok is false for a value the form never offers.
+func parsePrizeDrawMethod(value string) (model.PrizeDrawMethod, bool) {
+	if value == "" {
+		return prizeDrawMethods[0], true
+	}
+	for _, known := range prizeDrawMethods {
+		if model.PrizeDrawMethod(value) == known {
+			return known, true
+		}
+	}
+	return "", false
 }
 
 // prizesPath is the prize management page of one gathering.
@@ -343,6 +424,7 @@ func createPrizeView(gatheringID uuid.UUID, f web.PrizeForm) web.PrizeFormView {
 	return web.PrizeFormView{
 		GatheringID: gatheringID,
 		Form:        f,
+		DrawMethods: prizeDrawMethods,
 		Action:      prizesPath(gatheringID),
 		Title:       "新增獎品",
 		SubmitLabel: "新增獎品",
@@ -355,6 +437,7 @@ func editPrizeView(gatheringID, prizeID uuid.UUID, f web.PrizeForm) web.PrizeFor
 	return web.PrizeFormView{
 		GatheringID:  gatheringID,
 		Form:         f,
+		DrawMethods:  prizeDrawMethods,
 		Action:       action,
 		Title:        "編輯獎品",
 		SubmitLabel:  "儲存變更",
@@ -365,9 +448,10 @@ func editPrizeView(gatheringID, prizeID uuid.UUID, f web.PrizeForm) web.PrizeFor
 // formFromPrize prefills the edit form's raw field values.
 func formFromPrize(prize *model.Prize) web.PrizeForm {
 	return web.PrizeForm{
-		Name:     prize.Name,
-		Quantity: strconv.Itoa(prize.Quantity),
-		Position: strconv.Itoa(prize.Position),
+		Name:       prize.Name,
+		Quantity:   strconv.Itoa(prize.Quantity),
+		Position:   strconv.Itoa(prize.Position),
+		DrawMethod: string(prize.DrawMethod),
 	}
 }
 

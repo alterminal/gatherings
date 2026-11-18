@@ -27,7 +27,7 @@ func TestCreatePrize(t *testing.T) {
 	if grand.ID == uuid.Nil {
 		t.Fatal("expected database-generated ID to be backfilled after create")
 	}
-	mugs := Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
+	mugs := Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1, DrawMethod: PrizeDrawGroup}
 	if err := db.Create(&mugs).Error; err != nil {
 		t.Fatalf("create mug tier: %v", err)
 	}
@@ -51,6 +51,9 @@ func TestCreatePrize(t *testing.T) {
 	if gotGrand.Status != PrizePending {
 		t.Errorf("Status = %q, want %q (database default)", gotGrand.Status, PrizePending)
 	}
+	if gotGrand.DrawMethod != PrizeDrawNormal {
+		t.Errorf("DrawMethod = %q, want %q (database default)", gotGrand.DrawMethod, PrizeDrawNormal)
+	}
 
 	var gotMugs Prize
 	if err := db.First(&gotMugs, mugs.ID).Error; err != nil {
@@ -58,6 +61,9 @@ func TestCreatePrize(t *testing.T) {
 	}
 	if gotMugs.Quantity != 10 {
 		t.Errorf("Quantity = %d, want 10", gotMugs.Quantity)
+	}
+	if gotMugs.DrawMethod != PrizeDrawGroup {
+		t.Errorf("DrawMethod = %q, want %q", gotMugs.DrawMethod, PrizeDrawGroup)
 	}
 }
 

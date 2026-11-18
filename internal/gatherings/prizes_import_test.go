@@ -19,7 +19,8 @@ import (
 )
 
 // prizeImportHeader is the header row every prize import workbook must
-// start with.
+// start with. It leaves out the optional 抽獎方法 column, so the tests
+// using it also check that three-column files keep importing.
 var prizeImportHeader = []any{"獎品名稱", "名額", "順序"}
 
 // prizeImportBase is the prize import path of one gathering.
@@ -97,6 +98,64 @@ func TestImportPrizes(t *testing.T) {
 		if prize.Quantity != w.quantity || prize.Position != w.position {
 			t.Errorf("prize %q = quantity %d position %d, want %d/%d",
 				prize.Name, prize.Quantity, prize.Position, w.quantity, w.position)
+		}
+	}
+}
+
+func TestImportPrizesDrawMethod(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	header := []any{"獎品名稱", "名額", "順序", "抽獎方法"}
+
+	// An unknown method fails its row and imports nothing.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, postImport(t, prizeImportBase(g.ID), importWorkbook(t, [][]any{
+		header,
+		{"頭獎", 1, "", "普通"},
+		{"桌獎", 1, "", "group"}, // row 3: the value, not the label
+	}), "prizes.xlsx", ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad method import status = %d, want 422", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "第 3 列：抽獎方法必須是普通或群組。") {
+		t.Error("body missing the draw method row error")
+	}
+	if count := countGatheringPrizes(t, db, g); count != 0 {
+		t.Fatalf("prizes stored after failed import = %d, want 0", count)
+	}
+
+	// The labels map to their methods; a blank cell is 普通.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, postImport(t, prizeImportBase(g.ID), importWorkbook(t, [][]any{
+		header,
+		{"頭獎", 1, "", "普通"},
+		{"桌獎", 1, "", "群組"},
+		{"安慰獎", 5, "", ""},
+	}), "prizes.xlsx", ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("import status = %d, want 303", rec.Code)
+	}
+	var prizes []model.Prize
+	if err := db.Where("gathering_id = ?", g.ID).Find(&prizes).Error; err != nil {
+		t.Fatalf("load prizes: %v", err)
+	}
+	want := map[string]model.PrizeDrawMethod{
+		"頭獎":  model.PrizeDrawNormal,
+		"桌獎":  model.PrizeDrawGroup,
+		"安慰獎": model.PrizeDrawNormal,
+	}
+	if len(prizes) != len(want) {
+		t.Fatalf("stored prizes = %d, want %d", len(prizes), len(want))
+	}
+	for _, prize := range prizes {
+		if prize.DrawMethod != want[prize.Name] {
+			t.Errorf("prize %q DrawMethod = %q, want %q", prize.Name, prize.DrawMethod, want[prize.Name])
 		}
 	}
 }
@@ -347,7 +406,7 @@ func TestPrizeImportTemplateDownload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read template rows: %v", err)
 	}
-	if len(rows) != 1 || len(rows[0]) < 3 || rows[0][0] != "獎品名稱" || rows[0][1] != "名額" || rows[0][2] != "順序" {
+	if len(rows) != 1 || len(rows[0]) < 4 || rows[0][0] != "獎品名稱" || rows[0][1] != "名額" || rows[0][2] != "順序" || rows[0][3] != "抽獎方法" {
 		t.Errorf("template rows = %v, want the single header row", rows)
 	}
 }

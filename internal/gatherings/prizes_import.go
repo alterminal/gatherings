@@ -26,6 +26,11 @@ import (
 // file that disagrees was not built from it.
 var prizeImportHeaders = []string{"獎品名稱", "名額", "順序"}
 
+// prizeImportMethodHeader titles the optional fourth column, 抽獎方法.
+// The template ships it, but a workbook built before the column existed
+// still imports, its tiers all drawn 普通.
+const prizeImportMethodHeader = "抽獎方法"
+
 // prizeImportTemplateName is the filename the prize template download
 // suggests, carried as filename* for browsers that understand RFC 5987.
 const prizeImportTemplateName = "獎品匯入範本.xlsx"
@@ -35,10 +40,11 @@ const prizeImportTemplateName = "獎品匯入範本.xlsx"
 // messages point at the row Excel itself displays. position is nil when
 // the cell was left blank.
 type prizeImportRow struct {
-	row      int
-	name     string
-	quantity int
-	position *int
+	row        int
+	name       string
+	quantity   int
+	position   *int
+	drawMethod model.PrizeDrawMethod
 }
 
 // importPrizesForm renders the upload form.
@@ -116,6 +122,7 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 			Name:        row.name,
 			Quantity:    row.quantity,
 			Position:    pos,
+			DrawMethod:  row.drawMethod,
 		}
 	}
 	// One Create call inserts the whole batch atomically. Prize tiers
@@ -130,7 +137,7 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 }
 
 // prizesImportTemplate streams the .xlsx template the upload must
-// follow: one header row of the three column titles and nothing else —
+// follow: one header row of the four column titles and nothing else —
 // an example tier would risk being imported verbatim.
 func (h *Handler) prizesImportTemplate(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
@@ -143,11 +150,11 @@ func (h *Handler) prizesImportTemplate(w http.ResponseWriter, r *http.Request) {
 
 	book := excelize.NewFile()
 	sheet := book.GetSheetName(0)
-	if err := book.SetSheetRow(sheet, "A1", &[]any{"獎品名稱", "名額", "順序"}); err != nil {
+	if err := book.SetSheetRow(sheet, "A1", &[]any{"獎品名稱", "名額", "順序", prizeImportMethodHeader}); err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
-	for col, width := range map[string]float64{"A": 28, "B": 10, "C": 10} {
+	for col, width := range map[string]float64{"A": 28, "B": 10, "C": 10, "D": 12} {
 		if err := book.SetColWidth(sheet, col, col, width); err != nil {
 			h.serverError(w, r, acc)
 			return
@@ -182,6 +189,9 @@ func readPrizeImportRows(r *http.Request) (rows []prizeImportRow, rowErrs []stri
 	if len(sheetRows) == 0 || !importHeaderMatches(sheetRows[0], prizeImportHeaders) {
 		return nil, nil, "第一列欄位須為「獎品名稱、名額、順序」，建議先下載範本填寫。"
 	}
+	// The 抽獎方法 column is read only when its header is present, so an
+	// older three-column file is not misread from whatever follows.
+	hasMethod := importCell(sheetRows[0], 3) == prizeImportMethodHeader
 
 	// GetRows indexes rows by their sheet number — skipped spacer rows
 	// come back as empty rows — so i+2 is the row's number as Excel
@@ -190,7 +200,11 @@ func readPrizeImportRows(r *http.Request) (rows []prizeImportRow, rowErrs []stri
 		name := importCell(cells, 0)
 		quantityText := importCell(cells, 1)
 		positionText := importCell(cells, 2)
-		if name == "" && quantityText == "" && positionText == "" {
+		methodText := ""
+		if hasMethod {
+			methodText = importCell(cells, 3)
+		}
+		if name == "" && quantityText == "" && positionText == "" && methodText == "" {
 			continue // a spacer row between entries is harmless
 		}
 		row := i + 2
@@ -223,9 +237,29 @@ func readPrizeImportRows(r *http.Request) (rows []prizeImportRow, rowErrs []stri
 			}
 			position = &pos
 		}
-		rows = append(rows, prizeImportRow{row: row, name: name, quantity: quantity, position: position})
+		method, ok := prizeImportDrawMethod(methodText)
+		if !ok {
+			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：抽獎方法必須是普通或群組。", row))
+			continue
+		}
+		rows = append(rows, prizeImportRow{row: row, name: name, quantity: quantity, position: position, drawMethod: method})
 	}
 	return rows, rowErrs, ""
+}
+
+// prizeImportDrawMethod resolves a 抽獎方法 cell. The workbook carries the
+// display labels the host reads on the prize list (普通／群組), blank
+// meaning 普通; ok is false for anything else.
+func prizeImportDrawMethod(text string) (model.PrizeDrawMethod, bool) {
+	if text == "" {
+		return prizeDrawMethods[0], true
+	}
+	for _, known := range prizeDrawMethods {
+		if text == known.Label() {
+			return known, true
+		}
+	}
+	return "", false
 }
 
 // prizeImportView builds the view for the import form.

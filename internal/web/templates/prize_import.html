@@ -2,7 +2,7 @@
 {{define "content"}}
 <div class="card wide">
   <h1>匯入獎品</h1>
-  <p class="sub">上傳 Excel（.xlsx）名單一次建立多個獎項。獎品名稱與名額必填（名額為 1–9999 的整數）；順序可留空，留空時依檔案順序排在現有獎項之後；單次最多 1000 個獎項。任一列有誤時整批不匯入，並列出列號與原因。</p>
+  <p class="sub">上傳 Excel（.xlsx）名單一次建立多個獎項。獎品名稱與名額必填（名額為 1–9999 的整數）；順序可留空，留空時依檔案順序排在現有獎項之後；抽獎方法填「普通」或「群組」，留空為普通；單次最多 1000 個獎項。任一列有誤時整批不匯入，並列出列號與原因。</p>
   {{with .Error}}<div class="alert">{{.}}</div>{{end}}
   {{if .RowErrors}}
   <div class="alert">請修正下列問題後重新上傳：
@@ -24,7 +24,7 @@
   </form>
   <div class="form-actions">
     <a class="btn-ghost" href="{{.TemplateAction}}">下載範本</a>
-    <span class="sub">第一列為欄位名稱（獎品名稱、名額、順序），獎項資料自第二列起。</span>
+    <span class="sub">第一列為欄位名稱（獎品名稱、名額、順序、抽獎方法），獎項資料自第二列起。</span>
   </div>
 </div>
 {{end}}

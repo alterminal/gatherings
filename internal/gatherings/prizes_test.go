@@ -95,6 +95,34 @@ func TestPrizesListSortedAndIsolated(t *testing.T) {
 	}
 }
 
+func TestPrizesListLinksToScreen(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("建立活動失敗：%v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("獎品管理頁面狀態 = %d，預期 200", rec.Code)
+	}
+	path := screenPath(g.ID)
+	want := `href="` + path + `" target="_blank" rel="noopener">大屏</a>`
+	if !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("獎品管理頁面缺少正確的大屏連結 %q", want)
+	}
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(path, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Errorf("大屏頁面狀態 = %d，預期 200", rec.Code)
+	}
+}
+
 func TestCreatePrize(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -127,9 +155,12 @@ func TestCreatePrize(t *testing.T) {
 	if got.Position != 2 {
 		t.Errorf("Position after blank submit = %d, want 2 (appended after the last tier)", got.Position)
 	}
+	if got.DrawMethod != model.PrizeDrawNormal {
+		t.Errorf("DrawMethod after blank submit = %q, want %q", got.DrawMethod, model.PrizeDrawNormal)
+	}
 
-	// An explicit position is stored verbatim.
-	form = url.Values{"name": {"二獎：耳機"}, "quantity": {"3"}, "position": {"5"}}
+	// An explicit position is stored verbatim, and so is the draw method.
+	form = url.Values{"name": {"二獎：耳機"}, "quantity": {"3"}, "position": {"5"}, "draw_method": {"group"}}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, prizesBase(g.ID), form, ownerReq))
 	if rec.Code != http.StatusSeeOther {
@@ -143,6 +174,19 @@ func TestCreatePrize(t *testing.T) {
 	}
 	if explicit.Position != 5 {
 		t.Errorf("Position = %d, want 5 (stored verbatim)", explicit.Position)
+	}
+	if explicit.DrawMethod != model.PrizeDrawGroup {
+		t.Errorf("DrawMethod = %q, want %q", explicit.DrawMethod, model.PrizeDrawGroup)
+	}
+
+	// The list shows each tier's draw method.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
+	body := rec.Body.String()
+	for _, want := range []string{"普通抽獎", "群組抽獎"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("prize list missing %q", want)
+		}
 	}
 }
 
@@ -206,6 +250,11 @@ func TestCreatePrizeValidation(t *testing.T) {
 			form:  url.Values{"name": {"頭獎"}, "quantity": {"1"}, "position": {"-1"}},
 			error: "順序必須是 0 以上的整數",
 		},
+		{
+			name:  "unknown draw method",
+			form:  url.Values{"name": {"頭獎"}, "quantity": {"1"}, "draw_method": {"lucky"}},
+			error: "抽獎方法必須是普通或群組",
+		},
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
@@ -241,7 +290,7 @@ func TestEditAndUpdatePrize(t *testing.T) {
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
-	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
+	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1, DrawMethod: model.PrizeDrawGroup}
 	if err := db.Create(&prize).Error; err != nil {
 		t.Fatalf("create prize: %v", err)
 	}
@@ -255,6 +304,7 @@ func TestEditAndUpdatePrize(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"value=\"三獎：保溫杯\"", "value=\"10\"", "value=\"1\"",
+		"<option value=\"group\" selected>群組</option>",
 		"/prizes/" + prize.ID.String() + "/delete",
 		"刪除獎品", "登出",
 	} {
@@ -264,7 +314,7 @@ func TestEditAndUpdatePrize(t *testing.T) {
 	}
 
 	// A blank position keeps the stored one, like the table form.
-	form := url.Values{"name": {"三獎：保溫杯"}, "quantity": {"5"}, "position": {""}}
+	form := url.Values{"name": {"三獎：保溫杯"}, "quantity": {"5"}, "position": {""}, "draw_method": {"normal"}}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+prize.ID.String(), form, ownerReq))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
@@ -279,6 +329,9 @@ func TestEditAndUpdatePrize(t *testing.T) {
 	}
 	if got.Position != 1 {
 		t.Errorf("Position after blanking = %d, want 1 (kept)", got.Position)
+	}
+	if got.DrawMethod != model.PrizeDrawNormal {
+		t.Errorf("DrawMethod after update = %q, want %q", got.DrawMethod, model.PrizeDrawNormal)
 	}
 
 	// Explicit values are saved, including the position.
@@ -460,6 +513,75 @@ func TestUpdatePrizeStatus(t *testing.T) {
 	}
 	if got.Status != model.PrizeDrawn {
 		t.Errorf("Status after invalid submissions = %q, want %q (unchanged)", got.Status, model.PrizeDrawn)
+	}
+}
+
+func TestUpdatePrizeStatusOnlyOneDrawing(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	other := model.Gathering{OwnerID: owner.ID, Name: "春酒"}
+	for _, gg := range []*model.Gathering{&g, &other} {
+		if err := db.Create(gg).Error; err != nil {
+			t.Fatalf("create gathering: %v", err)
+		}
+	}
+	open := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 3, Position: 1, Status: model.PrizeDrawing}
+	full := model.Prize{GatheringID: g.ID, Name: "貳獎：iPad", Quantity: 1, Position: 2, Status: model.PrizeDrawing}
+	next := model.Prize{GatheringID: g.ID, Name: "頭獎：iPhone", Quantity: 1, Position: 3, Status: model.PrizeWaiting}
+	elsewhere := model.Prize{GatheringID: other.ID, Name: "別場的獎", Quantity: 1, Status: model.PrizeDrawing}
+	for _, p := range []*model.Prize{&open, &full, &next, &elsewhere} {
+		if err := db.Create(p).Error; err != nil {
+			t.Fatalf("create prize %q: %v", p.Name, err)
+		}
+	}
+	winner := model.Winner{GatheringID: g.ID, PrizeID: full.ID, GuestName: "王小明"}
+	if err := db.Create(&winner).Error; err != nil {
+		t.Fatalf("create winner: %v", err)
+	}
+
+	// Putting the next tier on stage takes every other tier of the same
+	// gathering off: one with open slots goes back to waiting, one whose
+	// quota is covered becomes drawn. Other gatherings are untouched.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+next.ID.String()+"/status", url.Values{"status": {"drawing"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("switch to drawing = %d, want 303", rec.Code)
+	}
+	for _, tc := range []struct {
+		prize model.Prize
+		want  model.PrizeStatus
+	}{
+		{next, model.PrizeDrawing},
+		{open, model.PrizeWaiting},
+		{full, model.PrizeDrawn},
+		{elsewhere, model.PrizeDrawing},
+	} {
+		var got model.Prize
+		if err := db.First(&got, tc.prize.ID).Error; err != nil {
+			t.Fatalf("reload prize %q: %v", tc.prize.Name, err)
+		}
+		if got.Status != tc.want {
+			t.Errorf("%q status = %q, want %q", tc.prize.Name, got.Status, tc.want)
+		}
+	}
+
+	// Switching a tier to any other status leaves the one on stage alone.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+open.ID.String()+"/status", url.Values{"status": {"pending"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("switch to pending = %d, want 303", rec.Code)
+	}
+	var count int64
+	if err := db.Model(&model.Prize{}).
+		Where("gathering_id = ? AND status = ?", g.ID, model.PrizeDrawing).
+		Count(&count).Error; err != nil {
+		t.Fatalf("count drawing prizes: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("drawing prizes = %d, want 1", count)
 	}
 }
 

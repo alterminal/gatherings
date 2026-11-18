@@ -512,10 +512,12 @@ type ScreenStatusView struct {
 // PrizeForm carries the raw form values as strings so invalid input can
 // be echoed back into the form untouched. Quantity and Position are
 // numeric but arrive as free-form text and are parsed server-side.
+// DrawMethod is the selected method's value, blank meaning 普通.
 type PrizeForm struct {
-	Name     string
-	Quantity string
-	Position string
+	Name       string
+	Quantity   string
+	Position   string
+	DrawMethod string
 }
 
 // PrizeFormView drives the shared create/edit prize form template.
@@ -526,6 +528,9 @@ type PrizeFormView struct {
 	// gathering's prize list.
 	GatheringID uuid.UUID
 	Form        PrizeForm
+
+	// DrawMethods fill the draw method select, in form order.
+	DrawMethods []model.PrizeDrawMethod
 
 	// Action is where the form posts to: /gatherings/{gid}/prizes or
 	// /gatherings/{gid}/prizes/{prizeID}.

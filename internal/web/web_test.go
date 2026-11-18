@@ -267,12 +267,14 @@ func TestRenderNav(t *testing.T) {
 			data: PrizeFormView{
 				Nav:         Nav{SignedIn: true, Label: "王小明"},
 				GatheringID: gid,
-				Form:        PrizeForm{Name: "頭獎：iPhone 17", Quantity: "1", Position: "2"},
+				Form:        PrizeForm{Name: "頭獎：iPhone 17", Quantity: "1", Position: "2", DrawMethod: "group"},
+				DrawMethods: []model.PrizeDrawMethod{model.PrizeDrawNormal, model.PrizeDrawGroup},
 				Action:      "/gatherings/" + gid.String() + "/prizes",
 				Title:       "新增獎品",
 				SubmitLabel: "新增獎品",
 			},
-			want: []string{`<aside class="sidebar">`, "新增獎品", `action="/gatherings/` + gid.String() + `/prizes"`, `value="頭獎：iPhone 17"`, `value="1"`, `type="number"`},
+			want: []string{`<aside class="sidebar">`, "新增獎品", `action="/gatherings/` + gid.String() + `/prizes"`, `value="頭獎：iPhone 17"`, `value="1"`, `type="number"`,
+				`name="draw_method"`, `<option value="normal">普通</option>`, `<option value="group" selected>群組</option>`},
 			// Delete is only rendered when editing.
 			notWant: []string{"刪除獎品"},
 		},

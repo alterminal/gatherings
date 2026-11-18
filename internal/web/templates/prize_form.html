@@ -2,7 +2,7 @@
 {{define "content"}}
 <div class="card wide">
   <h1>{{.Title}}</h1>
-  <p class="sub">獎品名稱與名額必填；順序決定抽獎先後（小獎先抽、頭獎壓軸），留空時，新增會自動排在最後，編輯則保留原順序。</p>
+  <p class="sub">獎品名稱與名額必填；順序決定抽獎先後（小獎先抽、頭獎壓軸），留空時，新增會自動排在最後，編輯則保留原順序；抽獎方法分為普通與群組，預設為普通。</p>
   {{with .Error}}<div class="alert">{{.}}</div>{{end}}
   <form class="form" method="post" action="{{.Action}}">
     <div class="field">
@@ -21,6 +21,14 @@
         <input id="position" name="position" type="number" value="{{.Form.Position}}"
                min="0" inputmode="numeric" placeholder="自動排在最後">
       </div>
+    </div>
+    <div class="field">
+      <label for="draw_method">抽獎方法</label>
+      <select id="draw_method" name="draw_method">
+        {{range .DrawMethods}}
+        <option value="{{.}}"{{if eq (print .) $.Form.DrawMethod}} selected{{end}}>{{.Label}}</option>
+        {{end}}
+      </select>
     </div>
     <div class="form-actions">
       {{with .DeleteAction}}

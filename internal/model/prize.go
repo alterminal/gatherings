@@ -51,6 +51,12 @@ type Prize struct {
 	// can be corrected.
 	Status PrizeStatus `gorm:"size:32;not null;default:pending" json:"status"`
 
+	// DrawMethod is how the tier is drawn: PrizeDrawNormal (普通) or
+	// PrizeDrawGroup (群組). The database defaults rows to PrizeDrawNormal,
+	// so tiers created before the column existed keep drawing as they
+	// did; the host picks the method on the prize form.
+	DrawMethod PrizeDrawMethod `gorm:"size:32;not null;default:normal" json:"draw_method"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -68,7 +74,9 @@ const (
 	// the projector until the host switches it on stage.
 	PrizeWaiting PrizeStatus = "waiting"
 
-	// PrizeDrawing marks the tier as currently being drawn.
+	// PrizeDrawing marks the tier as currently being drawn. At most one
+	// tier of a gathering is in this state: switching another tier to it
+	// takes the previous one off stage.
 	PrizeDrawing PrizeStatus = "drawing"
 
 	// PrizeDrawn marks the tier as fully drawn.
@@ -86,6 +94,27 @@ func (s PrizeStatus) Label() string {
 		return "已抽完"
 	default:
 		return "等待"
+	}
+}
+
+// PrizeDrawMethod is how one prize tier's winners are picked.
+type PrizeDrawMethod string
+
+const (
+	// PrizeDrawNormal (普通) is the default method.
+	PrizeDrawNormal PrizeDrawMethod = "normal"
+
+	// PrizeDrawGroup (群組) marks a tier drawn by guest group.
+	PrizeDrawGroup PrizeDrawMethod = "group"
+)
+
+// Label returns the draw method's display name in Chinese.
+func (m PrizeDrawMethod) Label() string {
+	switch m {
+	case PrizeDrawGroup:
+		return "群組"
+	default:
+		return "普通"
 	}
 }
 
