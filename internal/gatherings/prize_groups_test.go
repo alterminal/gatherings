@@ -1,0 +1,339 @@
+package gatherings
+
+// Tests for a prize tier's 限定群組: only the group's members can be drawn
+// for it, the pages show the limit, the forms and the import only accept
+// the gathering's own groups, and deleting the group opens the tier back
+// up to everyone. They reuse the helpers from gatherings_test.go,
+// guests_import_test.go and winners_test.go within the same package.
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"gatherings/internal/model"
+)
+
+// prizeGroupsFixture is one gathering with a guest group: 王小明 is a
+// member, 李小美 is not, and both have checked in. The foreign group
+// belongs to another gathering of the same owner.
+type prizeGroupsFixture struct {
+	db           *gorm.DB
+	srv          http.Handler
+	ownerReq     *http.Request
+	g, other     model.Gathering
+	group        model.GuestGroup
+	foreignGroup model.GuestGroup
+	wang, lee    model.Guest
+}
+
+func prizeGroupsSetup(t *testing.T) prizeGroupsFixture {
+	t.Helper()
+	db := testDB(t)
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	f := prizeGroupsFixture{db: db, srv: newServer(t, db), ownerReq: ownerReq,
+		g:     model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing},
+		other: model.Gathering{OwnerID: owner.ID, Name: "春酒"}}
+	for _, g := range []*model.Gathering{&f.g, &f.other} {
+		if err := db.Create(g).Error; err != nil {
+			t.Fatalf("create gathering %s: %v", g.Name, err)
+		}
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	f.group = model.GuestGroup{GatheringID: f.g.ID, Name: "新郎親友"}
+	f.foreignGroup = model.GuestGroup{GatheringID: f.other.ID, Name: "別場群組"}
+	f.wang = model.Guest{GatheringID: f.g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	f.lee = model.Guest{GatheringID: f.g.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB", CheckinAt: &arrived}
+	for _, record := range []any{&f.group, &f.foreignGroup, &f.wang, &f.lee} {
+		if err := db.Create(record).Error; err != nil {
+			t.Fatalf("create fixture: %v", err)
+		}
+	}
+	if err := db.Create(&model.GuestGroupMember{GroupID: f.group.ID, GuestID: f.wang.ID}).Error; err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+	return f
+}
+
+// createPrize stores a prize tier straight in the database.
+func (f prizeGroupsFixture) createPrize(t *testing.T, prize model.Prize) model.Prize {
+	t.Helper()
+	prize.GatheringID = f.g.ID
+	if err := f.db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize %q: %v", prize.Name, err)
+	}
+	return prize
+}
+
+// storedGroupID reloads the tier's 限定群組 into a fresh struct, so a NULL
+// column cannot leave a previously loaded ID in place.
+func (f prizeGroupsFixture) storedGroupID(t *testing.T, prizeID uuid.UUID) *uuid.UUID {
+	t.Helper()
+	var prize model.Prize
+	if err := f.db.Take(&prize, "id = ?", prizeID).Error; err != nil {
+		t.Fatalf("reload prize: %v", err)
+	}
+	return prize.GroupID
+}
+
+// winnerNames lists the guests drawn for the tier, oldest first.
+func (f prizeGroupsFixture) winnerNames(t *testing.T, prizeID uuid.UUID) []string {
+	t.Helper()
+	var winners []model.Winner
+	if err := f.db.Where("prize_id = ?", prizeID).Order("created_at ASC, id ASC").Find(&winners).Error; err != nil {
+		t.Fatalf("list winners: %v", err)
+	}
+	names := make([]string, len(winners))
+	for i, winner := range winners {
+		names[i] = winner.GuestName
+	}
+	return names
+}
+
+// A tier limited to a group draws only its checked-in members and, once
+// they have all won, refuses with its own reason even though guests
+// outside the group are still waiting.
+func TestDrawWinnerLimitedToGroup(t *testing.T) {
+	f := prizeGroupsSetup(t)
+	prize := f.createPrize(t, model.Prize{Name: "親友獎", Quantity: 2, Status: model.PrizeDrawing, GroupID: &f.group.ID})
+	path := drawActionPath(f.g.ID.String(), prize.ID.String())
+
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, path, url.Values{}, f.ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(f.g.ID) {
+		t.Fatalf("draw = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(f.g.ID))
+	}
+	if got := f.winnerNames(t, prize.ID); len(got) != 1 || got[0] != "王小明" {
+		t.Fatalf("winners = %v, want [王小明] (the only member)", got)
+	}
+
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, path, url.Values{}, f.ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(f.g.ID)+"?draw=group-empty" {
+		t.Fatalf("group-empty draw = %d %q, want 303 ?draw=group-empty", rec.Code, rec.Header().Get("Location"))
+	}
+	if got := f.winnerNames(t, prize.ID); len(got) != 1 {
+		t.Errorf("winners after a refused draw = %v, want only 王小明", got)
+	}
+
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, get(prizesBase(f.g.ID)+"?draw=group-empty", f.ownerReq))
+	if body := rec.Body.String(); !strings.Contains(body, "此獎項限定群組內沒有可抽的賓客") {
+		t.Error("prize list missing the group-empty banner")
+	}
+
+	// A tier without a group still draws from everyone left.
+	open := f.createPrize(t, model.Prize{Name: "普通獎", Quantity: 1, Position: 1, Status: model.PrizeDrawing})
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, drawActionPath(f.g.ID.String(), open.ID.String()), url.Values{}, f.ownerReq))
+	if got := f.winnerNames(t, open.ID); len(got) != 1 || got[0] != "李小美" {
+		t.Errorf("open tier winners = %v, want [李小美]", got)
+	}
+}
+
+// The screen and the draw control page show each tier's limit, and each
+// tier rolls through its own pool.
+func TestDrawPagesShowGroupLimit(t *testing.T) {
+	f := prizeGroupsSetup(t)
+	f.createPrize(t, model.Prize{Name: "親友獎", Quantity: 1, Status: model.PrizeDrawing, GroupID: &f.group.ID})
+	f.createPrize(t, model.Prize{Name: "普通獎", Quantity: 1, Position: 1, Status: model.PrizeDrawing})
+
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, get(screenPath(f.g.ID), f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("screen status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "名額 1 名 · 限 新郎親友") {
+		t.Error("screen missing the group limit on the quota line")
+	}
+	if got := strings.Count(body, `class="draw-guests"`); got != 2 {
+		t.Errorf("screen has %d name lists, want 2 (one per tier)", got)
+	}
+	// 王小明 rolls on both tiers, 李小美 only on the open one.
+	if got := strings.Count(body, "<li>王小明</li>"); got != 2 {
+		t.Errorf("王小明 listed %d times, want 2", got)
+	}
+	if got := strings.Count(body, "<li>李小美</li>"); got != 1 {
+		t.Errorf("李小美 listed %d times, want 1", got)
+	}
+
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, get(drawControlPath(f.g.ID), f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw control status = %d, want 200", rec.Code)
+	}
+	body = rec.Body.String()
+	for _, want := range []string{"可抽賓客 2 位", "已抽 0 / 1 名 · 限 新郎親友 · 可抽 1 位"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("draw control missing %q", want)
+		}
+	}
+}
+
+// Once every member has won, the draw control page disables the limited
+// tier's button with the group reason.
+func TestDrawControlGroupPoolEmpty(t *testing.T) {
+	f := prizeGroupsSetup(t)
+	f.createPrize(t, model.Prize{Name: "親友獎", Quantity: 2, Status: model.PrizeDrawing, GroupID: &f.group.ID})
+	won := f.createPrize(t, model.Prize{Name: "早先的獎", Quantity: 1, Position: 1, Status: model.PrizeDrawn})
+	if err := f.db.Create(&model.Winner{GatheringID: f.g.ID, PrizeID: won.ID, GuestID: &f.wang.ID, GuestName: f.wang.Name}).Error; err != nil {
+		t.Fatalf("create winner: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, get(drawControlPath(f.g.ID), f.ownerReq))
+	body := rec.Body.String()
+	if !strings.Contains(body, "限定群組內沒有可抽的賓客") {
+		t.Error("draw control missing the group-empty button")
+	}
+	if strings.Contains(body, "抽出一位") {
+		t.Error("draw control still offers a draw for an empty group")
+	}
+}
+
+func TestPrizeFormGroup(t *testing.T) {
+	f := prizeGroupsSetup(t)
+
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, get(prizesBase(f.g.ID)+"/new", f.ownerReq))
+	body := rec.Body.String()
+	for _, want := range []string{`name="group_id"`, `<option value="" selected>所有人</option>`, "新郎親友"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("new prize form missing %q", want)
+		}
+	}
+	if strings.Contains(body, "別場群組") {
+		t.Error("new prize form offers another gathering's group")
+	}
+
+	// Another gathering's group, a malformed ID and an unknown one are all
+	// refused without storing anything.
+	for _, groupID := range []string{f.foreignGroup.ID.String(), "not-a-uuid", uuid.New().String()} {
+		rec = httptest.NewRecorder()
+		f.srv.ServeHTTP(rec, post(t, prizesBase(f.g.ID), url.Values{
+			"name": {"親友獎"}, "quantity": {"1"}, "group_id": {groupID},
+		}, f.ownerReq))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("group %s: status = %d, want 422", groupID, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "找不到所選的限定群組，請重新選擇。") {
+			t.Errorf("group %s: body missing the group error", groupID)
+		}
+	}
+	if count := countGatheringPrizes(t, f.db, f.g); count != 0 {
+		t.Fatalf("prizes stored after refused posts = %d, want 0", count)
+	}
+
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, prizesBase(f.g.ID), url.Values{
+		"name": {"親友獎"}, "quantity": {"1"}, "group_id": {f.group.ID.String()},
+	}, f.ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want 303", rec.Code)
+	}
+	var prize model.Prize
+	if err := f.db.Where("gathering_id = ?", f.g.ID).Take(&prize).Error; err != nil {
+		t.Fatalf("load prize: %v", err)
+	}
+	if prize.GroupID == nil || *prize.GroupID != f.group.ID {
+		t.Fatalf("stored GroupID = %v, want %v", prize.GroupID, f.group.ID)
+	}
+
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, get(prizesBase(f.g.ID), f.ownerReq))
+	if !strings.Contains(rec.Body.String(), "· 限 新郎親友") {
+		t.Error("prize list missing the group limit")
+	}
+
+	editPath := prizesBase(f.g.ID) + "/" + prize.ID.String()
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, get(editPath+"/edit", f.ownerReq))
+	if want := `<option value="` + f.group.ID.String() + `" selected>`; !strings.Contains(rec.Body.String(), want) {
+		t.Error("edit form does not preselect the stored group")
+	}
+
+	// Clearing the field opens the tier to everyone again.
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, editPath, url.Values{"name": {"親友獎"}, "quantity": {"1"}, "group_id": {""}}, f.ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("update status = %d, want 303", rec.Code)
+	}
+	if got := f.storedGroupID(t, prize.ID); got != nil {
+		t.Errorf("GroupID after clearing = %v, want nil", got)
+	}
+}
+
+// Deleting a group opens its tiers to everyone instead of leaving them
+// pointing at nothing.
+func TestDeleteGroupClearsPrizeGroup(t *testing.T) {
+	f := prizeGroupsSetup(t)
+	prize := f.createPrize(t, model.Prize{Name: "親友獎", Quantity: 1, GroupID: &f.group.ID})
+
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, "/gatherings/"+f.g.ID.String()+"/groups/"+f.group.ID.String()+"/delete", url.Values{}, f.ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("delete group status = %d, want 303", rec.Code)
+	}
+	if got := f.storedGroupID(t, prize.ID); got != nil {
+		t.Errorf("GroupID after deleting the group = %v, want nil", got)
+	}
+}
+
+func TestImportPrizesGroup(t *testing.T) {
+	f := prizeGroupsSetup(t)
+	header := []any{"獎品名稱", "名額", "順序", "抽獎方法", "限定群組"}
+
+	// A group name the gathering does not have — including another
+	// gathering's — fails its row and imports nothing.
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, postImport(t, prizeImportBase(f.g.ID), importWorkbook(t, [][]any{
+		header,
+		{"頭獎", 1, "", "", "新郎親友"},
+		{"桌獎", 1, "", "", "別場群組"},
+	}), "prizes.xlsx", f.ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unknown group import status = %d, want 422", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "第 3 列：查無群組「別場群組」，請先到群組管理建立。") {
+		t.Error("body missing the unknown group row error")
+	}
+	if count := countGatheringPrizes(t, f.db, f.g); count != 0 {
+		t.Fatalf("prizes stored after failed import = %d, want 0", count)
+	}
+
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, postImport(t, prizeImportBase(f.g.ID), importWorkbook(t, [][]any{
+		header,
+		{"頭獎", 1, "", "", "新郎親友"},
+		{"安慰獎", 5, "", "", ""},
+	}), "prizes.xlsx", f.ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("import status = %d, want 303", rec.Code)
+	}
+	var prizes []model.Prize
+	if err := f.db.Where("gathering_id = ?", f.g.ID).Find(&prizes).Error; err != nil {
+		t.Fatalf("load prizes: %v", err)
+	}
+	if len(prizes) != 2 {
+		t.Fatalf("stored prizes = %d, want 2", len(prizes))
+	}
+	for _, prize := range prizes {
+		switch prize.Name {
+		case "頭獎":
+			if prize.GroupID == nil || *prize.GroupID != f.group.ID {
+				t.Errorf("頭獎 GroupID = %v, want %v", prize.GroupID, f.group.ID)
+			}
+		case "安慰獎":
+			if prize.GroupID != nil {
+				t.Errorf("安慰獎 GroupID = %v, want nil", prize.GroupID)
+			}
+		}
+	}
+}

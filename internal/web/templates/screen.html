@@ -20,7 +20,8 @@
   // the backdrop, so the stage stays quiet between draws instead of
   // announcing prizes ahead of time.
   //
-  // 獎項正在抽獎且仍有名額時，卡片以跑馬燈連續展示可抽獎的嘉賓。
+  // 獎項正在抽獎且仍有名額時，卡片以跑馬燈連續展示可抽獎的嘉賓；
+  // 設有限定群組的獎項只展示該群組的嘉賓。
   // 姓名隨 SSE 片段更新：新簽到者加入，中獎者移除，再建立循環軌道。
   //
   // Each guest who checks in at the door also gets a bubble in the corner
@@ -71,14 +72,15 @@
     }
 
     // SSE 替換片段後重新建立跑馬燈；舊節點的 CSS 動畫會隨節點移除。
+    // 每個獎項各帶自己的候選名單：限定群組的獎項只輪播該群組的嘉賓。
     function startRolls() {
-      var pool = status.querySelector(".draw-guests");
       var rolls = status.querySelectorAll(".draw-roll");
-      if (!pool || rolls.length === 0 || pool.children.length === 0) {
-        return;
-      }
       for (var j = 0; j < rolls.length; j++) {
         var roll = rolls[j];
+        var pool = roll.parentNode.querySelector(".draw-guests");
+        if (!pool || pool.children.length === 0) {
+          continue;
+        }
         var track = document.createElement("span");
         track.className = "draw-roll-track";
         var group = document.createElement("span");
@@ -150,13 +152,13 @@
   {{range .Prizes}}
   <li class="draw-prize">
     <span class="draw-prize-name">{{.Prize.Name}}</span>
-    <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名</span>
+    <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}}{{end}}</span>
     {{if .Winners}}<p class="draw-winners">{{range .Winners}}<span class="draw-winner">{{.}}</span>{{end}}</p>{{end}}
-    {{if and $.Guests (lt (len .Winners) .Prize.Quantity)}}<span class="draw-roll" aria-hidden="true">{{index $.Guests 0}}</span>{{end}}
+    {{if and .Pool (lt (len .Winners) .Prize.Quantity)}}<span class="draw-roll" aria-hidden="true">{{index .Pool 0}}</span>{{end}}
+    {{if .Pool}}<ul class="draw-guests" hidden>
+      {{range .Pool}}<li>{{.}}</li>{{end}}
+    </ul>{{end}}
   </li>
   {{end}}
 </ul>
-{{if .Guests}}<ul class="draw-guests" hidden>
-  {{range .Guests}}<li>{{.}}</li>{{end}}
-</ul>{{end}}
 {{end}}{{end}}

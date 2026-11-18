@@ -57,6 +57,17 @@ type Prize struct {
 	// did; the host picks the method on the prize form.
 	DrawMethod PrizeDrawMethod `gorm:"size:32;not null;default:normal" json:"draw_method"`
 
+	// GroupID restricts who can win the tier to the members of one guest
+	// group (群組) of the same gathering; nil leaves the tier open to every
+	// guest. It deliberately carries no foreign key constraint: adding one
+	// to an existing SQLite table makes the migrator rebuild it with a
+	// DROP TABLE, which cascades away every winner record. The handlers
+	// keep the column honest instead — the prize form only accepts a group
+	// of the prize's own gathering, and deleting a group clears the
+	// restriction in the same transaction, so the tier survives and opens
+	// up to everyone.
+	GroupID *uuid.UUID `gorm:"type:uuid;index:idx_gathering_prizes_group_id" json:"group_id"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

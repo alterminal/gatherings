@@ -164,7 +164,17 @@ func (h *Handler) deleteGuestGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 外鍵只清除這個群組的成員關聯，賓客及其他群組不受影響。
-	if err := h.db.WithContext(r.Context()).Delete(group).Error; err != nil {
+	// 獎品的限定群組欄位沒有外鍵，於同一交易內改回所有人可抽；先刪群組
+	// 再清獎品，與獎品寫入時的共享鎖配合，不會留下指向已刪群組的獎品。
+	err := h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(group).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.Prize{}).
+			Where("gathering_id = ? AND group_id = ?", g.ID, group.ID).
+			Update("group_id", nil).Error
+	})
+	if err != nil {
 		h.serverError(w, r, acc)
 		return
 	}

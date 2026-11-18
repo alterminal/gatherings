@@ -604,6 +604,27 @@
   .draw-ctl-prize form .btn.draw-ctl-btn { margin-top: 0; }
   .btn.draw-ctl-btn[disabled] { opacity: 0.5; cursor: default; }
   .btn.draw-ctl-btn[disabled]:hover { background: var(--accent); }
+  /* A 群組 tier lists the gathering's guest groups as thumb-sized buttons;
+     the tier's current group is filled in. */
+  .draw-ctl-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+    margin-top: 8px;
+  }
+  .draw-ctl-groups form { margin: 0; }
+  .btn-ghost.draw-ctl-group {
+    width: 100%;
+    padding: 16px 12px;
+    border-width: 2px;
+    border-radius: 14px;
+    font-size: 17px;
+    overflow-wrap: anywhere;
+    touch-action: manipulation;
+  }
+  .btn-ghost.draw-ctl-group.active { border-color: var(--accent); background: var(--accent); color: #fff; }
+  .btn-ghost.draw-ctl-group[disabled] { opacity: 0.6; cursor: default; }
   @media (max-width: 520px) {
     /* On a phone the card spans the screen's width and stays centred
        vertically; dvh tracks the visible area as the mobile address bar

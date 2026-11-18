@@ -357,8 +357,9 @@ func TestRenderScreenMarquee(t *testing.T) {
 			prizes := []StagedPrize{{
 				Prize:   model.Prize{Name: "頭獎", Quantity: 1, Status: model.PrizeDrawing},
 				Winners: tc.winners,
+				Pool:    tc.guests,
 			}}
-			fragment, err := r.Fragment("screen", "screen-status", ScreenStatusView{Prizes: prizes, Guests: tc.guests})
+			fragment, err := r.Fragment("screen", "screen-status", ScreenStatusView{Prizes: prizes})
 			if err != nil {
 				t.Fatalf("Fragment: %v", err)
 			}
@@ -372,7 +373,7 @@ func TestRenderScreenMarquee(t *testing.T) {
 			}
 
 			rec := httptest.NewRecorder()
-			r.Render(rec, http.StatusOK, "screen", ScreenView{Nav: Nav{Hidden: true}, Prizes: prizes, Guests: tc.guests})
+			r.Render(rec, http.StatusOK, "screen", ScreenView{Nav: Nav{Hidden: true}, Prizes: prizes})
 			body := rec.Body.String()
 			for _, want := range []string{
 				`track.className = "draw-roll-track"`,

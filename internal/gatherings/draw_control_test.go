@@ -216,3 +216,203 @@ func TestDrawControlDrawRedirectsBack(t *testing.T) {
 		t.Errorf("list draw = %d %q, want 303 %s?draw=full", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
 	}
 }
+
+// prizeGroupPath is the action of the draw control page's group buttons.
+func prizeGroupPath(gatheringID, prizeID uuid.UUID) string {
+	return prizesBase(gatheringID) + "/" + prizeID.String() + "/group"
+}
+
+// A 群組 tier keeps its 抽出一位 button and adds one button per guest group
+// of the gathering, the tier's current group marked as pressed.
+func TestDrawControlGroupPrizeShowsGroups(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	family := model.GuestGroup{GatheringID: g.ID, Name: "新郎親友"}
+	friends := model.GuestGroup{GatheringID: g.ID, Name: "大學同學"}
+	for _, group := range []*model.GuestGroup{&family, &friends} {
+		if err := db.Create(group).Error; err != nil {
+			t.Fatalf("create group %q: %v", group.Name, err)
+		}
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "群組大獎", Quantity: 1, Status: model.PrizeDrawing,
+		DrawMethod: model.PrizeDrawGroup, GroupID: &friends.ID}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	if err := db.Create(&model.GuestGroupMember{GroupID: friends.ID, GuestID: wang.ID}).Error; err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(drawControlPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw control status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"群組大獎",
+		"限 大學同學 · 可抽 1 位",
+		`action="` + prizeGroupPath(g.ID, prize.ID) + `"`,
+		`name="group_id" value="` + family.ID.String() + `"`,
+		`name="group_id" value="` + friends.ID.String() + `"`,
+		`class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">大學同學<`,
+		`class="btn-ghost draw-ctl-group" type="submit" aria-pressed="false">新郎親友<`,
+		`action="` + drawActionPath(g.ID.String(), prize.ID.String()) + `"`,
+		"抽出一位",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("draw control missing %q", want)
+		}
+	}
+	if strings.Contains(body, "尚未選擇群組") {
+		t.Error("draw control says no group is picked for a tier with one")
+	}
+}
+
+// A 群組 tier without a group keeps its draw button disabled, and a
+// gathering without groups points the host at the group management page.
+// The server refuses the draw on its own too.
+func TestDrawControlGroupPrizeWithoutGroups(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "群組大獎", Quantity: 1, Status: model.PrizeDrawing, DrawMethod: model.PrizeDrawGroup}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(drawControlPath(g.ID), ownerReq))
+	body := rec.Body.String()
+	for _, want := range []string{
+		"尚未選擇群組",
+		"此活動尚未建立群組",
+		`href="/gatherings/` + g.ID.String() + `/groups"`,
+		`<button class="btn draw-ctl-btn" type="button" disabled>請先選擇群組</button>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("draw control missing %q", want)
+		}
+	}
+	path := drawActionPath(g.ID.String(), prize.ID.String())
+	if strings.Contains(body, `action="`+path+`"`) {
+		t.Error("draw control offers a live draw button for a 群組 tier without a group")
+	}
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, path, url.Values{"back": {drawBackControl}}, ownerReq))
+	want := drawControlPath(g.ID) + "?draw=" + string(drawGroupUnset)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+		t.Fatalf("draw without group = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), want)
+	}
+	var count int64
+	if err := db.Model(&model.Winner{}).Where("prize_id = ?", prize.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count winners: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("winners after refused draw = %d, want 0", count)
+	}
+}
+
+// A group button sets the tier's group and lands back on the control
+// page; foreign groups, 普通 tiers and malformed IDs are refused.
+func TestSetPrizeGroup(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	foreign := model.Gathering{OwnerID: owner.ID, Name: "別場活動"}
+	for _, gathering := range []*model.Gathering{&g, &foreign} {
+		if err := db.Create(gathering).Error; err != nil {
+			t.Fatalf("create gathering: %v", err)
+		}
+	}
+	group := model.GuestGroup{GatheringID: g.ID, Name: "新郎親友"}
+	foreignGroup := model.GuestGroup{GatheringID: foreign.ID, Name: "別場群組"}
+	for _, gg := range []*model.GuestGroup{&group, &foreignGroup} {
+		if err := db.Create(gg).Error; err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+	}
+	groupPrize := model.Prize{GatheringID: g.ID, Name: "群組大獎", Quantity: 1, Status: model.PrizeDrawing, DrawMethod: model.PrizeDrawGroup}
+	normalPrize := model.Prize{GatheringID: g.ID, Name: "普通獎", Quantity: 1, Status: model.PrizeDrawing}
+	for _, prize := range []*model.Prize{&groupPrize, &normalPrize} {
+		if err := db.Create(prize).Error; err != nil {
+			t.Fatalf("create prize: %v", err)
+		}
+	}
+	reload := func(id uuid.UUID) model.Prize {
+		t.Helper()
+		var prize model.Prize
+		if err := db.First(&prize, "id = ?", id).Error; err != nil {
+			t.Fatalf("reload prize: %v", err)
+		}
+		return prize
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizeGroupPath(g.ID, groupPrize.ID), url.Values{"group_id": {group.ID.String()}}, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != drawControlPath(g.ID) {
+		t.Fatalf("set group = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), drawControlPath(g.ID))
+	}
+	if got := reload(groupPrize.ID).GroupID; got == nil || *got != group.ID {
+		t.Errorf("group after set = %v, want %s", got, group.ID)
+	}
+
+	// Another gathering's group is refused with a banner and the tier
+	// keeps its group.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, prizeGroupPath(g.ID, groupPrize.ID), url.Values{"group_id": {foreignGroup.ID.String()}}, ownerReq))
+	want := drawControlPath(g.ID) + "?draw=" + string(drawGroupMissing)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+		t.Fatalf("foreign group = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), want)
+	}
+	if got := reload(groupPrize.ID).GroupID; got == nil || *got != group.ID {
+		t.Errorf("group after foreign set = %v, want %s", got, group.ID)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(want, ownerReq))
+	if !strings.Contains(rec.Body.String(), drawGroupMissing.Error()) {
+		t.Errorf("draw control missing banner %q", drawGroupMissing.Error())
+	}
+
+	for name, tc := range map[string]struct {
+		prize uuid.UUID
+		group string
+	}{
+		"normal tier":   {normalPrize.ID, group.ID.String()},
+		"malformed id":  {groupPrize.ID, "not-a-uuid"},
+		"missing group": {groupPrize.ID, ""},
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, prizeGroupPath(g.ID, tc.prize), url.Values{"group_id": {tc.group}}, ownerReq))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", name, rec.Code)
+		}
+	}
+	if got := reload(normalPrize.ID).GroupID; got != nil {
+		t.Errorf("normal tier group = %v, want nil", got)
+	}
+}

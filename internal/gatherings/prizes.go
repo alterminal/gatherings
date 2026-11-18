@@ -9,6 +9,7 @@ package gatherings
 // on check-in later.
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -91,9 +92,24 @@ func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
 	for _, winner := range winnerRows {
 		winners[winner.PrizeID] = append(winners[winner.PrizeID], winner)
 	}
+	var groupIDs []uuid.UUID
+	for _, prize := range prizes {
+		if prize.GroupID != nil {
+			groupIDs = append(groupIDs, *prize.GroupID)
+		}
+	}
+	groupNames, err := guestGroupNames(h.db.WithContext(r.Context()), g.ID, groupIDs)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	prizeGroups := make(map[uuid.UUID]string)
 	total := 0
 	for _, prize := range prizes {
 		total += prize.Quantity
+		if prize.GroupID != nil {
+			prizeGroups[prize.ID] = groupNames[*prize.GroupID]
+		}
 	}
 	// An unknown ?draw= value says nothing; it is not worth a banner over
 	// tampered links.
@@ -102,6 +118,7 @@ func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
 		Gathering:     *g,
 		Prizes:        prizes,
 		Winners:       winners,
+		PrizeGroups:   prizeGroups,
 		TotalQuantity: total,
 		Error:         drawRefusal(r.URL.Query().Get("draw")).Error(),
 	})
@@ -117,9 +134,7 @@ func (h *Handler) newPrizeForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view := createPrizeView(g.ID, web.PrizeForm{})
-	view.Nav = h.navGathering(acc, g, "prizes")
-	h.render.Render(w, http.StatusOK, "prize_form", view)
+	h.renderPrizeForm(w, r, http.StatusOK, acc, g, createPrizeView(g.ID, web.PrizeForm{}))
 }
 
 // createPrize stores a prize tier submitted from the create form. A
@@ -136,7 +151,7 @@ func (h *Handler) createPrize(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parsePrizeForm(r)
 	if msg != "" {
-		h.renderPrizeFormError(w, acc, g, createPrizeView(g.ID, f.PrizeForm), msg)
+		h.renderPrizeFormError(w, r, acc, g, createPrizeView(g.ID, f.PrizeForm), msg)
 		return
 	}
 	position := f.position
@@ -159,9 +174,10 @@ func (h *Handler) createPrize(w http.ResponseWriter, r *http.Request) {
 		Quantity:    f.quantity,
 		Position:    *position,
 		DrawMethod:  f.drawMethod,
+		GroupID:     f.groupID,
 	}
-	if err := h.db.WithContext(r.Context()).Create(&prize).Error; err != nil {
-		h.serverError(w, r, acc)
+	if err := h.writePrize(r.Context(), g.ID, &prize, true); err != nil {
+		h.prizeWriteError(w, r, acc, g, createPrizeView(g.ID, f.PrizeForm), err)
 		return
 	}
 	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
@@ -181,9 +197,7 @@ func (h *Handler) editPrizeForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view := editPrizeView(g.ID, prize.ID, formFromPrize(prize))
-	view.Nav = h.navGathering(acc, g, "prizes")
-	h.render.Render(w, http.StatusOK, "prize_form", view)
+	h.renderPrizeForm(w, r, http.StatusOK, acc, g, editPrizeView(g.ID, prize.ID, formFromPrize(prize)))
 }
 
 // updatePrize saves the edit form over an existing prize tier. A blank
@@ -203,20 +217,69 @@ func (h *Handler) updatePrize(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parsePrizeForm(r)
 	if msg != "" {
-		h.renderPrizeFormError(w, acc, g, editPrizeView(g.ID, prize.ID, f.PrizeForm), msg)
+		h.renderPrizeFormError(w, r, acc, g, editPrizeView(g.ID, prize.ID, f.PrizeForm), msg)
 		return
 	}
 	prize.Name = f.Name
 	prize.Quantity = f.quantity
 	prize.DrawMethod = f.drawMethod
+	prize.GroupID = f.groupID
 	if f.position != nil {
 		prize.Position = *f.position
 	}
-	if err := h.db.WithContext(r.Context()).Save(prize).Error; err != nil {
-		h.serverError(w, r, acc)
+	if err := h.writePrize(r.Context(), g.ID, prize, false); err != nil {
+		h.prizeWriteError(w, r, acc, g, editPrizeView(g.ID, prize.ID, f.PrizeForm), err)
 		return
 	}
 	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+}
+
+// errPrizeGroupMissing is writePrize's refusal of a 限定群組 that is not
+// (or no longer) one of the gathering's guest groups.
+var errPrizeGroupMissing = errors.New("prize group not in gathering")
+
+// writePrize creates or saves the prize tier and, when it is limited to a
+// guest group, confirms in the same transaction that the group belongs to
+// the gathering — the column carries no foreign key, see model.Prize. The
+// write comes first so SQLite takes its write lock up front; the group
+// check then holds a share lock until commit, so a group deleted at the
+// same moment either rejects this write or clears it right after.
+func (h *Handler) writePrize(ctx context.Context, gatheringID uuid.UUID, prize *model.Prize, create bool) error {
+	return h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if create {
+			err = tx.Create(prize).Error
+		} else {
+			err = tx.Save(prize).Error
+		}
+		if err != nil {
+			return err
+		}
+		if prize.GroupID == nil {
+			return nil
+		}
+		var found []model.GuestGroup
+		err = tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").
+			Where("id = ? AND gathering_id = ?", *prize.GroupID, gatheringID).
+			Limit(1).Find(&found).Error
+		if err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return errPrizeGroupMissing
+		}
+		return nil
+	})
+}
+
+// prizeWriteError re-renders the form when the chosen 限定群組 is gone, and
+// is a server error otherwise.
+func (h *Handler) prizeWriteError(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, view web.PrizeFormView, err error) {
+	if errors.Is(err, errPrizeGroupMissing) {
+		h.renderPrizeFormError(w, r, acc, g, view, "找不到所選的限定群組，請重新選擇。")
+		return
+	}
+	h.serverError(w, r, acc)
 }
 
 // deletePrize removes one of the gathering's prize tiers.
@@ -351,20 +414,24 @@ type prizeForm struct {
 	quantity   int
 	position   *int
 	drawMethod model.PrizeDrawMethod
+	groupID    *uuid.UUID
 }
 
 // parsePrizeForm reads and validates the create/edit form. It returns
 // the form (always, for re-rendering) and a user-facing error message,
 // empty when the submission is valid. Quantity is capped at
 // maxQuantity so a valid form always fits the column. A blank draw
-// method falls back to 普通, so posts that predate the field — such as
-// the list page's random generator — keep working.
+// method falls back to 普通 and a blank 限定群組 opens the tier to
+// everyone, so posts that predate the fields — such as the list page's
+// random generator — keep working. Whether the group belongs to the
+// gathering is checked when the tier is written.
 func parsePrizeForm(r *http.Request) (prizeForm, string) {
 	var f prizeForm
 	f.Name = strings.TrimSpace(r.FormValue("name"))
 	f.Quantity = strings.TrimSpace(r.FormValue("quantity"))
 	f.Position = strings.TrimSpace(r.FormValue("position"))
 	f.DrawMethod = strings.TrimSpace(r.FormValue("draw_method"))
+	f.GroupID = strings.TrimSpace(r.FormValue("group_id"))
 
 	if f.Name == "" {
 		return f, "請輸入獎品名稱。"
@@ -397,6 +464,14 @@ func parsePrizeForm(r *http.Request) (prizeForm, string) {
 		return f, "抽獎方法必須是普通或群組。"
 	}
 	f.drawMethod = method
+
+	if f.GroupID != "" {
+		id, err := uuid.Parse(f.GroupID)
+		if err != nil || id == uuid.Nil {
+			return f, "找不到所選的限定群組，請重新選擇。"
+		}
+		f.groupID = &id
+	}
 	return f, ""
 }
 
@@ -447,17 +522,35 @@ func editPrizeView(gatheringID, prizeID uuid.UUID, f web.PrizeForm) web.PrizeFor
 
 // formFromPrize prefills the edit form's raw field values.
 func formFromPrize(prize *model.Prize) web.PrizeForm {
-	return web.PrizeForm{
+	f := web.PrizeForm{
 		Name:       prize.Name,
 		Quantity:   strconv.Itoa(prize.Quantity),
 		Position:   strconv.Itoa(prize.Position),
 		DrawMethod: string(prize.DrawMethod),
 	}
+	if prize.GroupID != nil {
+		f.GroupID = prize.GroupID.String()
+	}
+	return f
+}
+
+// renderPrizeForm renders the create/edit form with the gathering's guest
+// groups filling the 限定群組 select.
+func (h *Handler) renderPrizeForm(w http.ResponseWriter, r *http.Request, status int, acc *model.Account, g *model.Gathering, view web.PrizeFormView) {
+	err := h.db.WithContext(r.Context()).
+		Where("gathering_id = ?", g.ID).
+		Order("created_at ASC, id ASC").
+		Find(&view.Groups).Error
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	view.Nav = h.navGathering(acc, g, "prizes")
+	h.render.Render(w, status, "prize_form", view)
 }
 
 // renderPrizeFormError re-renders the form with a validation message.
-func (h *Handler) renderPrizeFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.PrizeFormView, msg string) {
-	view.Nav = h.navGathering(acc, g, "prizes")
+func (h *Handler) renderPrizeFormError(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, view web.PrizeFormView, msg string) {
 	view.Error = msg
-	h.render.Render(w, http.StatusUnprocessableEntity, "prize_form", view)
+	h.renderPrizeForm(w, r, http.StatusUnprocessableEntity, acc, g, view)
 }

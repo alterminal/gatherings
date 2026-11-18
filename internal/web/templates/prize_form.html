@@ -2,7 +2,7 @@
 {{define "content"}}
 <div class="card wide">
   <h1>{{.Title}}</h1>
-  <p class="sub">獎品名稱與名額必填；順序決定抽獎先後（小獎先抽、頭獎壓軸），留空時，新增會自動排在最後，編輯則保留原順序；抽獎方法分為普通與群組，預設為普通。</p>
+  <p class="sub">獎品名稱與名額必填；順序決定抽獎先後（小獎先抽、頭獎壓軸），留空時，新增會自動排在最後，編輯則保留原順序；抽獎方法分為普通與群組，預設為普通；限定群組留空時所有賓客都可抽中，選定群組後只有該群組的賓客會被抽中。</p>
   {{with .Error}}<div class="alert">{{.}}</div>{{end}}
   <form class="form" method="post" action="{{.Action}}">
     <div class="field">
@@ -27,6 +27,15 @@
       <select id="draw_method" name="draw_method">
         {{range .DrawMethods}}
         <option value="{{.}}"{{if eq (print .) $.Form.DrawMethod}} selected{{end}}>{{.Label}}</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="field">
+      <label for="group_id">限定群組（可選）</label>
+      <select id="group_id" name="group_id">
+        <option value=""{{if eq .Form.GroupID ""}} selected{{end}}>所有人</option>
+        {{range .Groups}}
+        <option value="{{.ID}}"{{if eq (print .ID) $.Form.GroupID}} selected{{end}}>{{.Name}}</option>
         {{end}}
       </select>
     </div>

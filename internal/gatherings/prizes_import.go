@@ -8,6 +8,7 @@ package gatherings
 // everything before it instead of generating a code.
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/xuri/excelize/v2"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"gatherings/internal/model"
 	"gatherings/internal/web"
@@ -31,6 +34,12 @@ var prizeImportHeaders = []string{"獎品名稱", "名額", "順序"}
 // still imports, its tiers all drawn 普通.
 const prizeImportMethodHeader = "抽獎方法"
 
+// prizeImportGroupHeader titles the optional fifth column, 限定群組: the
+// name of the guest group a tier is limited to, blank for everyone. It is
+// read only after the 抽獎方法 column, so older files still import with
+// every tier open to all guests.
+const prizeImportGroupHeader = "限定群組"
+
 // prizeImportTemplateName is the filename the prize template download
 // suggests, carried as filename* for browsers that understand RFC 5987.
 const prizeImportTemplateName = "獎品匯入範本.xlsx"
@@ -38,13 +47,14 @@ const prizeImportTemplateName = "獎品匯入範本.xlsx"
 // prizeImportRow is one prize tier candidate read from the workbook. row
 // is the row's 1-based number in the sheet — the header is row 1 — so
 // messages point at the row Excel itself displays. position is nil when
-// the cell was left blank.
+// the cell was left blank; so is group, blank meaning everyone.
 type prizeImportRow struct {
 	row        int
 	name       string
 	quantity   int
 	position   *int
 	drawMethod model.PrizeDrawMethod
+	group      string
 }
 
 // importPrizesForm renders the upload form.
@@ -93,6 +103,29 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 限定群組 names resolve against the gathering's existing groups. An
+	// unknown name is the row's fault rather than a group to create: a
+	// fresh group has no members, so the tier could never be drawn.
+	var groups []model.GuestGroup
+	if err := h.db.WithContext(r.Context()).Select("id", "name").
+		Where("gathering_id = ?", g.ID).Find(&groups).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	groupIDs := make(map[string]uuid.UUID, len(groups))
+	for _, group := range groups {
+		groupIDs[group.Name] = group.ID
+	}
+	for _, row := range rows {
+		if _, ok := groupIDs[row.group]; row.group != "" && !ok {
+			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：查無群組「%s」，請先到群組管理建立。", row.row, row.group))
+		}
+	}
+	if len(rowErrs) > 0 {
+		h.renderPrizeImportError(w, acc, g, prizeImportView(g.ID), "", rowErrs)
+		return
+	}
+
 	// Blank positions append in file order after the gathering's current
 	// last tier — and after any explicit position an earlier row carried,
 	// so blank rows still land behind the file's own explicit ones.
@@ -107,6 +140,7 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 	}
 	next := maxPos + 1
 	prizes := make([]model.Prize, len(rows))
+	used := make(map[uuid.UUID]bool)
 	for i, row := range rows {
 		pos := next
 		if row.position != nil {
@@ -124,12 +158,46 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 			Position:    pos,
 			DrawMethod:  row.drawMethod,
 		}
+		if row.group != "" {
+			id := groupIDs[row.group]
+			prizes[i].GroupID = &id
+			used[id] = true
+		}
 	}
-	// One Create call inserts the whole batch atomically. Prize tiers
+	// One transaction inserts the whole batch atomically. Prize tiers
 	// carry no unique constraints (a label may repeat), so unlike the
-	// guest import there is no race to translate — a failure here is a
-	// genuine server error.
-	if err := h.db.WithContext(r.Context()).Create(&prizes).Error; err != nil {
+	// guest import there is no race to translate. The groups the tiers
+	// are limited to are re-checked under a share lock after the insert,
+	// as on the prize form, so a group deleted meanwhile fails the import
+	// instead of leaving tiers pointing at nothing.
+	err = h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&prizes).Error; err != nil {
+			return err
+		}
+		if len(used) == 0 {
+			return nil
+		}
+		ids := make([]uuid.UUID, 0, len(used))
+		for id := range used {
+			ids = append(ids, id)
+		}
+		// PostgreSQL refuses FOR SHARE beside an aggregate, so the rows
+		// themselves are locked and counted here.
+		var found []model.GuestGroup
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").
+			Where("gathering_id = ? AND id IN ?", g.ID, ids).Find(&found).Error; err != nil {
+			return err
+		}
+		if len(found) != len(ids) {
+			return errPrizeGroupMissing
+		}
+		return nil
+	})
+	if errors.Is(err, errPrizeGroupMissing) {
+		h.renderPrizeImportError(w, acc, g, prizeImportView(g.ID), "檔案中的部分群組已被刪除，請確認後重新上傳。", nil)
+		return
+	}
+	if err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
@@ -137,7 +205,7 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 }
 
 // prizesImportTemplate streams the .xlsx template the upload must
-// follow: one header row of the four column titles and nothing else —
+// follow: one header row of the five column titles and nothing else —
 // an example tier would risk being imported verbatim.
 func (h *Handler) prizesImportTemplate(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
@@ -150,11 +218,11 @@ func (h *Handler) prizesImportTemplate(w http.ResponseWriter, r *http.Request) {
 
 	book := excelize.NewFile()
 	sheet := book.GetSheetName(0)
-	if err := book.SetSheetRow(sheet, "A1", &[]any{"獎品名稱", "名額", "順序", prizeImportMethodHeader}); err != nil {
+	if err := book.SetSheetRow(sheet, "A1", &[]any{"獎品名稱", "名額", "順序", prizeImportMethodHeader, prizeImportGroupHeader}); err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
-	for col, width := range map[string]float64{"A": 28, "B": 10, "C": 10, "D": 12} {
+	for col, width := range map[string]float64{"A": 28, "B": 10, "C": 10, "D": 12, "E": 16} {
 		if err := book.SetColWidth(sheet, col, col, width); err != nil {
 			h.serverError(w, r, acc)
 			return
@@ -190,8 +258,10 @@ func readPrizeImportRows(r *http.Request) (rows []prizeImportRow, rowErrs []stri
 		return nil, nil, "第一列欄位須為「獎品名稱、名額、順序」，建議先下載範本填寫。"
 	}
 	// The 抽獎方法 column is read only when its header is present, so an
-	// older three-column file is not misread from whatever follows.
+	// older three-column file is not misread from whatever follows; the
+	// 限定群組 column likewise, and only behind 抽獎方法.
 	hasMethod := importCell(sheetRows[0], 3) == prizeImportMethodHeader
+	hasGroup := hasMethod && importCell(sheetRows[0], 4) == prizeImportGroupHeader
 
 	// GetRows indexes rows by their sheet number — skipped spacer rows
 	// come back as empty rows — so i+2 is the row's number as Excel
@@ -204,7 +274,11 @@ func readPrizeImportRows(r *http.Request) (rows []prizeImportRow, rowErrs []stri
 		if hasMethod {
 			methodText = importCell(cells, 3)
 		}
-		if name == "" && quantityText == "" && positionText == "" && methodText == "" {
+		group := ""
+		if hasGroup {
+			group = importCell(cells, 4)
+		}
+		if name == "" && quantityText == "" && positionText == "" && methodText == "" && group == "" {
 			continue // a spacer row between entries is harmless
 		}
 		row := i + 2
@@ -242,7 +316,7 @@ func readPrizeImportRows(r *http.Request) (rows []prizeImportRow, rowErrs []stri
 			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：抽獎方法必須是普通或群組。", row))
 			continue
 		}
-		rows = append(rows, prizeImportRow{row: row, name: name, quantity: quantity, position: position, drawMethod: method})
+		rows = append(rows, prizeImportRow{row: row, name: name, quantity: quantity, position: position, drawMethod: method, group: group})
 	}
 	return rows, rowErrs, ""
 }

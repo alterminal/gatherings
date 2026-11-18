@@ -449,6 +449,10 @@ type PrizesView struct {
 	// records and shows the names it has drawn so far.
 	Winners map[uuid.UUID][]model.Winner
 
+	// PrizeGroups names the guest group each tier is limited to (限定群組),
+	// keyed by prize ID. A tier missing from it is open to everyone.
+	PrizeGroups map[uuid.UUID]string
+
 	// TotalQuantity sums the tiers' quantities for the header summary.
 	TotalQuantity int
 
@@ -469,11 +473,6 @@ type ScreenView struct {
 
 	Prizes []StagedPrize
 
-	// Guests holds the names of the guests a draw may still pick: checked
-	// in and not a winner yet. The cards of the tiers being drawn roll
-	// through them at random, the stage's "who will it be" flicker.
-	Guests []string
-
 	// BackgroundURL is the host's uploaded 大屏背景, blank when the
 	// gathering has none and the screen keeps its plain background.
 	BackgroundURL string
@@ -489,13 +488,23 @@ type ScreenView struct {
 type StagedPrize struct {
 	Prize   model.Prize
 	Winners []string
+
+	// Pool holds the names of the guests a draw of this tier may still
+	// pick: checked in, not a winner yet and, when the tier has a 限定群組,
+	// a member of that group. The tier's card rolls through them, the
+	// stage's "who will it be" flicker.
+	Pool []string
+
+	// GroupName is the tier's 限定群組, blank when anyone may win it.
+	GroupName string
 }
 
 // DrawControlView is the data for one gathering's draw control page
 // (抽獎控制): the hand-held page — usually a phone — the host draws from
 // while the big screen shows the roll. It carries no sidebar (Nav is
 // always Nav{Hidden: true}), only a back link to the dashboard, the tiers
-// being drawn (正在抽獎) with their winners so far, and a 抽出一位 button.
+// being drawn (正在抽獎) with their winners so far, and a 抽出一位 button —
+// plus, for a 群組 tier, the gathering's guest groups as buttons.
 type DrawControlView struct {
 	Nav
 
@@ -505,8 +514,14 @@ type DrawControlView struct {
 	// host has not put any tier on stage.
 	Prizes []StagedPrize
 
+	// Groups are the gathering's guest groups, in creation order, shown
+	// as buttons on a 群組 tier: a tap sets the tier's group. Left empty
+	// while no 群組 tier is on stage.
+	Groups []model.GuestGroup
+
 	// PoolSize is how many guests a draw may still pick: checked in and
-	// not a winner yet.
+	// not a winner yet. A tier with a 限定群組 counts its own, smaller pool
+	// in its StagedPrize.Pool.
 	PoolSize int
 
 	// Back is the draw form's "back" value that brings the host back to
@@ -520,14 +535,12 @@ type DrawControlView struct {
 
 // ScreenStatusView is the live part of the screen (大屏): the tiers being
 // drawn (正在抽獎) with the winners already drawn for each, and the names of
-// the guests their cards may still roll through. The screen page renders it
+// the guests each card may still roll through. The screen page renders it
 // inline for the initial state and the SSE stream re-renders it as the
 // "screen-status" fragment after every change. Unless the gathering is 抽獎中
 // and a tier is 正在抽獎 the fragment carries nothing but the backdrop.
 type ScreenStatusView struct {
 	Prizes []StagedPrize
-
-	Guests []string
 
 	// BackgroundURL is the 大屏背景 the screen shows, as on ScreenView. The
 	// fragment carries it so a background uploaded while the screen is
@@ -539,12 +552,14 @@ type ScreenStatusView struct {
 // PrizeForm carries the raw form values as strings so invalid input can
 // be echoed back into the form untouched. Quantity and Position are
 // numeric but arrive as free-form text and are parsed server-side.
-// DrawMethod is the selected method's value, blank meaning 普通.
+// DrawMethod is the selected method's value, blank meaning 普通. GroupID
+// is the selected 限定群組's ID, blank meaning everyone may win.
 type PrizeForm struct {
 	Name       string
 	Quantity   string
 	Position   string
 	DrawMethod string
+	GroupID    string
 }
 
 // PrizeFormView drives the shared create/edit prize form template.
@@ -558,6 +573,10 @@ type PrizeFormView struct {
 
 	// DrawMethods fill the draw method select, in form order.
 	DrawMethods []model.PrizeDrawMethod
+
+	// Groups fill the 限定群組 select after its blank 所有人 option: the
+	// gathering's guest groups, in creation order.
+	Groups []model.GuestGroup
 
 	// Action is where the form posts to: /gatherings/{gid}/prizes or
 	// /gatherings/{gid}/prizes/{prizeID}.

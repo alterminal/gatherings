@@ -17,7 +17,7 @@ import (
 )
 
 // allModels is every model the server migrates, parents first.
-var allModels = []any{&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.Guest{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}, &model.File{}, &model.GatheringImage{}}
+var allModels = []any{&model.Account{}, &model.OIDCIdentity{}, &model.Gathering{}, &model.Table{}, &model.GuestGroup{}, &model.Guest{}, &model.GuestGroupMember{}, &model.CheckinKey{}, &model.Gift{}, &model.Prize{}, &model.Winner{}, &model.File{}, &model.GatheringImage{}}
 
 // sqliteDB opens a fresh SQLite database file with the full schema.
 func sqliteDB(t *testing.T) *gorm.DB {

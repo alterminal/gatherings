@@ -77,7 +77,6 @@ func (h *Handler) screen(w http.ResponseWriter, r *http.Request) {
 		// and no controls, only the prize being drawn.
 		Nav:           web.Nav{Hidden: true},
 		Prizes:        status.Prizes,
-		Guests:        status.Guests,
 		BackgroundURL: status.BackgroundURL,
 		EventsURL:     screenPath(g.ID) + "/events",
 	})
@@ -256,9 +255,10 @@ func (h *Handler) drawingPrizes(ctx context.Context, gatheringID uuid.UUID) ([]m
 }
 
 // screenStatus assembles the live part of the screen: the tiers being drawn
-// (正在抽獎) with the winner names already drawn for each, and the pool of
-// guests a draw may still pick — checked in and not a winner yet — whose
-// names their cards roll through. The draw goes on stage only while the
+// (正在抽獎) with the winner names already drawn for each, and per tier the
+// pool of guests a draw may still pick — checked in, not a winner yet and,
+// for a tier with a 限定群組, in that group — whose names its card rolls
+// through. The draw goes on stage only while the
 // gathering itself is 抽獎中 and at least one tier is 正在抽獎: in every
 // other phase, or with no tier on stage, nothing is drawn and no name is
 // loaded — the fragment is just the backdrop.
@@ -287,49 +287,103 @@ func (h *Handler) screenStatus(ctx context.Context, gatheringID uuid.UUID) (web.
 	if err != nil {
 		return web.ScreenStatusView{}, err
 	}
-	staged := make([]web.StagedPrize, len(prizeRows))
-	for i, prize := range prizeRows {
-		staged[i] = web.StagedPrize{Prize: prize}
-	}
-	var guests []string
-	if len(staged) > 0 {
-		ids := make([]uuid.UUID, len(staged))
-		for i, sp := range staged {
-			ids[i] = sp.Prize.ID
-		}
-		var winners []model.Winner
-		err = h.db.WithContext(ctx).
-			Where("prize_id IN ?", ids).
-			Order("created_at ASC, id ASC").
-			Find(&winners).Error
-		if err != nil {
-			return web.ScreenStatusView{}, err
-		}
-		byPrize := make(map[uuid.UUID][]string)
-		for _, winner := range winners {
-			byPrize[winner.PrizeID] = append(byPrize[winner.PrizeID], winner.GuestName)
-		}
-		for i := range staged {
-			staged[i].Winners = byPrize[staged[i].Prize.ID]
-		}
-		pool, err := drawPool(h.db.WithContext(ctx), gatheringID)
-		if err != nil {
-			return web.ScreenStatusView{}, err
-		}
-		for _, guest := range pool {
-			guests = append(guests, guest.Name)
-		}
+	staged, err := h.stagePrizes(ctx, gatheringID, prizeRows)
+	if err != nil {
+		return web.ScreenStatusView{}, err
 	}
 	view.Prizes = staged
-	view.Guests = guests
 	return view, nil
+}
+
+// stagePrizes pairs each tier being drawn with the winner names already
+// drawn for it, in draw order, and with the names of the guests a draw of
+// that tier may still pick. Each tier has a pool of its own: a tier with a
+// 限定群組 only rolls through, and only draws from, that group's members.
+// The group's name travels along so the host sees whom the tier is for.
+func (h *Handler) stagePrizes(ctx context.Context, gatheringID uuid.UUID, prizes []model.Prize) ([]web.StagedPrize, error) {
+	staged := make([]web.StagedPrize, len(prizes))
+	if len(prizes) == 0 {
+		return staged, nil
+	}
+	ids := make([]uuid.UUID, len(prizes))
+	var groupIDs []uuid.UUID
+	for i, prize := range prizes {
+		staged[i] = web.StagedPrize{Prize: prize}
+		ids[i] = prize.ID
+		if prize.GroupID != nil {
+			groupIDs = append(groupIDs, *prize.GroupID)
+		}
+	}
+	db := h.db.WithContext(ctx)
+	var winners []model.Winner
+	err := db.Where("prize_id IN ?", ids).
+		Order("created_at ASC, id ASC").
+		Find(&winners).Error
+	if err != nil {
+		return nil, err
+	}
+	byPrize := make(map[uuid.UUID][]string)
+	for _, winner := range winners {
+		byPrize[winner.PrizeID] = append(byPrize[winner.PrizeID], winner.GuestName)
+	}
+	groupNames, err := guestGroupNames(db, gatheringID, groupIDs)
+	if err != nil {
+		return nil, err
+	}
+	// Tiers sharing a restriction — or none — share one pool query.
+	pools := make(map[uuid.UUID][]string)
+	for i := range staged {
+		staged[i].Winners = byPrize[staged[i].Prize.ID]
+		group := staged[i].Prize.GroupID
+		key := uuid.Nil
+		if group != nil {
+			key = *group
+			staged[i].GroupName = groupNames[key]
+		}
+		names, ok := pools[key]
+		if !ok {
+			pool, err := drawPool(db, gatheringID, group)
+			if err != nil {
+				return nil, err
+			}
+			names = make([]string, len(pool))
+			for j, guest := range pool {
+				names[j] = guest.Name
+			}
+			pools[key] = names
+		}
+		staged[i].Pool = names
+	}
+	return staged, nil
+}
+
+// guestGroupNames maps the given guest groups of the gathering to their
+// names. A group deleted meanwhile is simply missing from the map.
+func guestGroupNames(db *gorm.DB, gatheringID uuid.UUID, groupIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	names := make(map[uuid.UUID]string, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return names, nil
+	}
+	var groups []model.GuestGroup
+	err := db.Select("id", "name").
+		Where("gathering_id = ? AND id IN ?", gatheringID, groupIDs).
+		Find(&groups).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range groups {
+		names[group.ID] = group.Name
+	}
+	return names, nil
 }
 
 // drawPool lists the gathering's guests a draw may still pick: checked in
 // at the door and not a winner of any tier yet (one win per guest is the
-// raffle's rule). Ties are broken by name so the rendered fragment is
-// stable and the SSE stream only pushes when something really changed.
-func drawPool(db *gorm.DB, gatheringID uuid.UUID) ([]model.Guest, error) {
+// raffle's rule). A non-nil groupID narrows the pool to that guest group's
+// members — the tier's 限定群組 — while nil leaves it open to everyone.
+// Ties are broken by name so the rendered fragment is stable and the SSE
+// stream only pushes when something really changed.
+func drawPool(db *gorm.DB, gatheringID uuid.UUID, groupID *uuid.UUID) ([]model.Guest, error) {
 	// The already-won IDs are loaded first and fed back as a plain list:
 	// GORM embeds a *gorm.DB subquery without the parentheses IN needs, so
 	// a chained subquery here builds invalid SQL.
@@ -345,6 +399,11 @@ func drawPool(db *gorm.DB, gatheringID uuid.UUID) ([]model.Guest, error) {
 		Where("gathering_id = ? AND checkin_at IS NOT NULL", gatheringID)
 	if len(wonIDs) > 0 {
 		pool = pool.Where("id NOT IN ?", wonIDs)
+	}
+	if groupID != nil {
+		// A plain SQL subquery carries its own parentheses, unlike the
+		// chained *gorm.DB one above.
+		pool = pool.Where("id IN (SELECT guest_id FROM gathering_guest_group_members WHERE group_id = ?)", *groupID)
 	}
 	var guests []model.Guest
 	err = pool.
@@ -370,6 +429,15 @@ const (
 	drawQuotaFull drawRefusal = "full"
 	// drawPoolEmpty: no checked-in guest is left who has not won yet.
 	drawPoolEmpty drawRefusal = "empty"
+	// drawGroupPoolEmpty: the tier is limited to a guest group (限定群組)
+	// and none of its members is checked in without a win yet.
+	drawGroupPoolEmpty drawRefusal = "group-empty"
+	// drawGroupMissing: the group picked on the draw control page is not
+	// (or no longer) one of the gathering's guest groups.
+	drawGroupMissing drawRefusal = "group-missing"
+	// drawGroupUnset: the tier is drawn by group (群組) and the host has
+	// not picked its group on the draw control page yet.
+	drawGroupUnset drawRefusal = "group-unset"
 )
 
 // Error is the refusal's banner text on the prize list; it also makes the
@@ -382,13 +450,20 @@ func (d drawRefusal) Error() string {
 		return "此獎項的名額已抽完。"
 	case drawPoolEmpty:
 		return "沒有可抽的賓客：賓客須已簽到，且中獎後不會再列入抽獎。"
+	case drawGroupPoolEmpty:
+		return "此獎項限定群組內沒有可抽的賓客：群組成員須已簽到，且中獎後不會再列入抽獎。"
+	case drawGroupMissing:
+		return "找不到所選的群組，請重新選擇。"
+	case drawGroupUnset:
+		return "此獎項為群組抽獎，請先選擇群組再抽獎。"
 	}
 	return ""
 }
 
 // drawWinner runs one draw of a tier from the prize list's 抽出一位 button:
 // it picks one guest uniformly at random from the pool — the gathering's
-// guests who have checked in and have not won anything yet — and writes the
+// guests who have checked in and have not won anything yet, narrowed to
+// the members of the tier's 限定群組 when it has one — and writes the
 // winner record. The whole draw happens in one transaction with the tier
 // locked, so two rapid clicks cannot hand out more winners than the tier's
 // quota. A refusal (tier not 正在抽獎， quota exhausted, empty pool)
@@ -431,11 +506,21 @@ func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
 		if int(drawn) >= locked.Quantity {
 			return drawQuotaFull
 		}
-		pool, err := drawPool(tx, g.ID)
+		// A 群組 tier draws from its group only: without one picked yet
+		// there is nothing to draw from.
+		if locked.DrawMethod == model.PrizeDrawGroup && locked.GroupID == nil {
+			return drawGroupUnset
+		}
+		// The restriction is read off the locked row, so a tier the host
+		// re-assigned meanwhile draws from its current group.
+		pool, err := drawPool(tx, g.ID, locked.GroupID)
 		if err != nil {
 			return err
 		}
 		if len(pool) == 0 {
+			if locked.GroupID != nil {
+				return drawGroupPoolEmpty
+			}
 			return drawPoolEmpty
 		}
 		// The pick is crypto-random: prizes are worth something, so the
