@@ -29,6 +29,10 @@
   // 名字才落進下方的得獎名單。動畫期間到達的片段只保留最新一份，
   // 動畫結束後再比對處理，連續抽出的每一位都會輪到自己的揭曉。
   //
+  // 主持人切換正在抽獎的獎項時有過場：下台的獎項卡先模糊縮小退場，
+  // 台上全空時標題也一併退場；新片段換上後，新上台的卡片依序由下浮入。
+  // 仍留在台上的獎項不重演過場，名單與得獎名單照常原地更新。
+  //
   // Each guest who checks in at the door also gets a bubble in the corner
   // of the screen: the stream names the arrival, the bubble pops in and
   // fades out by itself. Nobody operates the projector, so nothing has to
@@ -129,12 +133,16 @@
     var spinTop = 3000;
     var revealHold = 3200;
     var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    var celebrating = false;
+    // 切換獎項的過場：下台的獎項卡先花 prizeLeave 毫秒退場，再換上新片段，
+    // 新上台的卡片依序間隔 prizeStagger 毫秒進場。
+    var prizeLeave = 600;
+    var prizeStagger = 120;
+    var busy = false;
     var pending = null;
 
     // 動畫進行中不重建跑馬燈，否則會拆掉正在加速的軌道。
     window.addEventListener("resize", function () {
-      if (!celebrating) {
+      if (!busy) {
         startRolls();
       }
     });
@@ -226,33 +234,103 @@
       window.requestAnimationFrame(frame);
     }
 
-    function swap(html) {
-      status.innerHTML = html;
-      startRolls();
+    // prizeCards 以 data-prize-id 索引區塊內的獎項卡，供前後片段比對
+    // 哪些獎項下台、哪些新上台；留在台上的獎項不重演過場。
+    function prizeCards(root) {
+      var cards = {};
+      var list = root.querySelectorAll(".draw-prize[data-prize-id]");
+      for (var i = 0; i < list.length; i++) {
+        cards[list[i].dataset.prizeId] = list[i];
+      }
+      return cards;
     }
 
-    // apply 換上一份片段；有新中獎者時先演完所有卡片的動畫再換上，
-    // 之後接著處理動畫期間到達的最新片段。
-    function apply(html) {
-      var wins = newWinners(html);
-      if (wins.length === 0) {
-        swap(html);
+    function animated() {
+      return !reduceMotion && !document.hidden;
+    }
+
+    // swap 換上新片段後才標記進場：跑馬燈先依卡片的原始尺寸量好軌道，
+    // 進場動畫只位移、不縮放，不影響量測。before 為換上前的獎項卡。
+    function swap(html, before) {
+      status.innerHTML = html;
+      startRolls();
+      if (!animated()) {
         return;
       }
-      celebrating = true;
+      var fresh = Object.keys(before).length === 0;
+      var heading = status.querySelector(".draw-heading");
+      if (fresh && heading) {
+        heading.classList.add("draw-enter");
+      }
+      var cards = status.querySelectorAll(".draw-prize[data-prize-id]");
+      var order = 0;
+      for (var i = 0; i < cards.length; i++) {
+        if (before[cards[i].dataset.prizeId]) {
+          continue;
+        }
+        cards[i].style.animationDelay = (fresh ? order + 1 : order) * prizeStagger + "ms";
+        cards[i].classList.add("draw-enter");
+        order++;
+      }
+    }
+
+    // transition 處理獎項切換：有獎項要下台時先讓它們退場，台上全空時
+    // 標題一併退場，退場結束才換上新片段；done 在新片段換上後呼叫。
+    function transition(html, done) {
+      var before = prizeCards(status);
+      var next = document.createElement("template");
+      next.innerHTML = html;
+      var after = prizeCards(next.content);
+      var leaving = [];
+      for (var id in before) {
+        if (!after[id]) {
+          leaving.push(before[id]);
+        }
+      }
+      if (leaving.length === 0 || !animated()) {
+        swap(html, before);
+        done();
+        return;
+      }
+      for (var i = 0; i < leaving.length; i++) {
+        leaving[i].classList.add("draw-leave");
+      }
+      var heading = status.querySelector(".draw-heading");
+      if (heading && Object.keys(after).length === 0) {
+        heading.classList.add("draw-leave");
+      }
+      setTimeout(function () {
+        swap(html, before);
+        done();
+      }, prizeLeave);
+    }
+
+    // settle 結束一段動畫，接著處理動畫期間到達的最新片段。
+    function settle() {
+      busy = false;
+      if (pending !== null) {
+        var next = pending;
+        pending = null;
+        apply(next);
+      }
+    }
+
+    // apply 換上一份片段；有新中獎者時先演完所有卡片的動畫，
+    // 再經過場換上，之後接著處理動畫期間到達的最新片段。
+    function apply(html) {
+      busy = true;
+      var wins = newWinners(html);
+      if (wins.length === 0) {
+        transition(html, settle);
+        return;
+      }
       var remaining = wins.length;
       function finished() {
         remaining--;
         if (remaining > 0) {
           return;
         }
-        celebrating = false;
-        swap(html);
-        if (pending !== null) {
-          var next = pending;
-          pending = null;
-          apply(next);
-        }
+        transition(html, settle);
       }
       for (var i = 0; i < wins.length; i++) {
         celebrate(wins[i].roll, wins[i].names, finished);
@@ -273,7 +351,7 @@
       if (typeof update.html !== "string") {
         return;
       }
-      if (celebrating) {
+      if (busy) {
         pending = update.html;
         return;
       }

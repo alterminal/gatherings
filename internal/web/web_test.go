@@ -392,6 +392,11 @@ func TestRenderScreenMarquee(t *testing.T) {
 				`winner.textContent = names.join("、")`,
 				`pending = update.html`,
 				`@keyframes draw-roll-win`,
+				// 切換獎項時下台的卡片先退場，新上台的卡片再進場。
+				`classList.add("draw-leave")`,
+				`classList.add("draw-enter")`,
+				`@keyframes draw-leave`,
+				`@keyframes draw-enter`,
 			} {
 				if !strings.Contains(body, want) {
 					t.Errorf("跑馬燈頁面缺少 %q", want)
