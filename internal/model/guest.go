@@ -25,6 +25,10 @@ type Guest struct {
 	// It is not unique: a banquet can seat two 王小明s.
 	Name string `gorm:"size:255;not null" json:"name"`
 
+	// PersonCount 是此筆賓客安排座位時佔用的人數，預設為 1。
+	// 僅用於座位統計，不影響簽到、抽獎或群組成員數。
+	PersonCount int `gorm:"not null;default:1" json:"person_count"`
+
 	// Account is the login name the guest types together with Password
 	// to check in. It is unique within its gathering so one account names
 	// exactly one guest at that gathering's door; the same account may be

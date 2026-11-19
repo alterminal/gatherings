@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -107,7 +108,7 @@ func (h *Handler) newGuestForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view := createGuestView(g.ID, web.GuestForm{})
+	view := createGuestView(g.ID, web.GuestForm{PersonCount: "1"})
 	view.Nav = h.navGathering(acc, g, "guests")
 	h.render.Render(w, http.StatusOK, "guest_form", view)
 }
@@ -126,7 +127,7 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseGuestForm(r)
 	if msg != "" {
-		h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f), msg)
+		h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f.GuestForm), msg)
 		return
 	}
 
@@ -135,7 +136,7 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 	// collides re-renders the form instead, because redrawing it would
 	// silently discard what the host chose.
 	for attempt := 0; attempt < guestCreateAttempts; attempt++ {
-		guest := model.Guest{GatheringID: g.ID, Name: f.Name, Account: f.Account, Password: f.Password}
+		guest := model.Guest{GatheringID: g.ID, Name: f.Name, Account: f.Account, Password: f.Password, PersonCount: f.personCount}
 		if guest.Account == "" {
 			code, err := randomCode(guestCodeLength)
 			if err != nil {
@@ -162,13 +163,13 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 			if f.Account == "" {
 				continue
 			}
-			h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f), dupAccountMsg)
+			h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f.GuestForm), dupAccountMsg)
 			return
 		case passwordUniqueIndex:
 			if f.Password == "" {
 				continue
 			}
-			h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f), dupPasswordMsg)
+			h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f.GuestForm), dupPasswordMsg)
 			return
 		default:
 			h.serverError(w, r, acc)
@@ -214,10 +215,11 @@ func (h *Handler) updateGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseGuestForm(r)
 	if msg != "" {
-		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f), msg)
+		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), msg)
 		return
 	}
 	guest.Name = f.Name
+	guest.PersonCount = f.personCount
 	if f.Account != "" {
 		guest.Account = f.Account
 	}
@@ -231,9 +233,9 @@ func (h *Handler) updateGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	switch uniqueConstraint(err) {
 	case accountUniqueIndex:
-		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f), dupAccountMsg)
+		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), dupAccountMsg)
 	case passwordUniqueIndex:
-		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f), dupPasswordMsg)
+		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), dupPasswordMsg)
 	default:
 		h.serverError(w, r, acc)
 	}
@@ -357,15 +359,25 @@ func isForeignKeyViolation(err error) bool {
 	return database.IsForeignKeyViolation(err)
 }
 
+// guestForm 同時保留表單原值與驗證後的座位人數。
+type guestForm struct {
+	web.GuestForm
+	personCount int
+}
+
 // parseGuestForm reads and validates the create/edit form. It returns
 // the form (always, for re-rendering) and a user-facing error message,
 // empty when the submission is valid. A blank account or password is
 // valid: create generates codes, edit keeps the stored ones.
-func parseGuestForm(r *http.Request) (web.GuestForm, string) {
-	var f web.GuestForm
+func parseGuestForm(r *http.Request) (guestForm, string) {
+	var f guestForm
 	f.Name = strings.TrimSpace(r.FormValue("name"))
 	f.Account = strings.TrimSpace(r.FormValue("account"))
 	f.Password = strings.TrimSpace(r.FormValue("password"))
+	f.PersonCount = strings.TrimSpace(r.FormValue("person_count"))
+	if f.PersonCount == "" {
+		f.PersonCount = "1"
+	}
 
 	if f.Name == "" {
 		return f, "請輸入賓客姓名。"
@@ -379,7 +391,22 @@ func parseGuestForm(r *http.Request) (web.GuestForm, string) {
 	if utf8.RuneCountInString(f.Password) > maxNameRunes {
 		return f, "簽到密碼不得超過 255 字。"
 	}
-	return f, ""
+	var msg string
+	f.personCount, msg = parseGuestPersonCount(f.PersonCount)
+	return f, msg
+}
+
+// parseGuestPersonCount 供表單與匯入共用；留空為 1，其餘須為正整數。
+func parseGuestPersonCount(raw string) (int, string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 1, ""
+	}
+	count, err := strconv.Atoi(raw)
+	if err != nil || count < 1 {
+		return 0, "人數須為大於或等於 1 的整數。"
+	}
+	return count, ""
 }
 
 // randomCode draws one generated account, check-in code or check-in
@@ -439,9 +466,10 @@ func editGuestView(gatheringID, guestID uuid.UUID, f web.GuestForm) web.GuestFor
 // formFromGuest prefills the edit form's raw field values.
 func formFromGuest(guest *model.Guest) web.GuestForm {
 	return web.GuestForm{
-		Name:     guest.Name,
-		Account:  guest.Account,
-		Password: guest.Password,
+		Name:        guest.Name,
+		Account:     guest.Account,
+		Password:    guest.Password,
+		PersonCount: strconv.Itoa(guest.PersonCount),
 	}
 }
 

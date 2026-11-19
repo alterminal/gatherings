@@ -47,8 +47,8 @@ const (
 )
 
 // importHeaders 是範本第一列的固定欄位順序。桌次填活動內既有名稱，
-// 群組以逗號分隔；兩欄均可留空。
-var importHeaders = []string{"姓名", "帳號", "密碼", "桌次", "群組"}
+// 群組以逗號分隔；桌次、群組與人數均可留空，人數預設為 1。
+var importHeaders = []string{"姓名", "帳號", "密碼", "桌次", "群組", "人數"}
 
 // 同時接受半形及全形逗號，方便中文輸入。
 const importGroupSeparators = ",，"
@@ -56,12 +56,13 @@ const importGroupSeparators = ",，"
 // importRow 保留 Excel 列號，讓錯誤訊息對應原始位置。
 // table 是桌次名稱，groups 是拆分並去重後的群組名稱。
 type importRow struct {
-	row      int
-	name     string
-	account  string
-	password string
-	table    string
-	groups   []string
+	row         int
+	name        string
+	account     string
+	password    string
+	table       string
+	groups      []string
+	personCount int
 }
 
 // importGuestsForm renders the upload form.
@@ -133,7 +134,7 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	guests := make([]model.Guest, len(rows))
 	var members []model.GuestGroupMember
 	for i, row := range rows {
-		guests[i] = model.Guest{ID: uuid.New(), GatheringID: g.ID, Name: row.name, Account: row.account, Password: row.password}
+		guests[i] = model.Guest{ID: uuid.New(), GatheringID: g.ID, Name: row.name, Account: row.account, Password: row.password, PersonCount: row.personCount}
 		if row.table != "" {
 			id := tableIDs[row.table]
 			guests[i].TableID = &id
@@ -179,7 +180,7 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
 }
 
-// guestsImportTemplate 只提供五欄標題，避免範例賓客被誤匯入。
+// guestsImportTemplate 只提供六欄標題，避免範例賓客被誤匯入。
 func (h *Handler) guestsImportTemplate(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -199,7 +200,7 @@ func (h *Handler) guestsImportTemplate(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
-	for col, width := range map[string]float64{"A": 18, "B": 16, "C": 16, "D": 18, "E": 28} {
+	for col, width := range map[string]float64{"A": 18, "B": 16, "C": 16, "D": 18, "E": 28, "F": 12} {
 		if err := book.SetColWidth(sheet, col, col, width); err != nil {
 			h.serverError(w, r, acc)
 			return
@@ -233,15 +234,22 @@ func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg st
 	if msg != "" {
 		return nil, nil, msg
 	}
-	if len(sheetRows) == 0 || !importHeaderMatches(sheetRows[0], importHeaders) {
-		return nil, nil, "第一列欄位須為「姓名、帳號、密碼、桌次、群組」，建議先下載範本填寫。"
+	// 相容舊五欄範本；若有第六欄，標題必須為「人數」。
+	if len(sheetRows) == 0 || !importHeaderMatches(sheetRows[0], importHeaders[:5]) ||
+		(importCell(sheetRows[0], 5) != "" && importCell(sheetRows[0], 5) != "人數") {
+		return nil, nil, "第一列欄位須為「姓名、帳號、密碼、桌次、群組、人數」（人數欄可省略），建議先下載範本填寫。"
 	}
+	hasPersonCount := importCell(sheetRows[0], 5) == "人數"
 
 	// GetRows indexes rows by their sheet number — skipped spacer rows
 	// come back as empty rows — so i+2 is the row's number as Excel
 	// shows it, the header being row 1.
 	for i, cells := range sheetRows[1:] {
 		groups := importCell(cells, 4)
+		personCount := ""
+		if hasPersonCount {
+			personCount = importCell(cells, 5)
+		}
 		row := importRow{
 			row:      i + 2,
 			name:     importCell(cells, 0),
@@ -250,7 +258,7 @@ func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg st
 			table:    importCell(cells, 3),
 			groups:   splitImportGroups(groups),
 		}
-		if row.name == "" && row.account == "" && row.password == "" && row.table == "" && groups == "" {
+		if row.name == "" && row.account == "" && row.password == "" && row.table == "" && groups == "" && personCount == "" {
 			continue // a spacer row between entries is harmless
 		}
 		switch {
@@ -272,6 +280,12 @@ func readImportRows(r *http.Request) (rows []importRow, rowErrs []string, msg st
 		}
 		if name, ok := longGroupName(row.groups); ok {
 			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：群組名稱「%s…」不得超過 255 字。", row.row, string([]rune(name)[:10])))
+			continue
+		}
+		var countMsg string
+		row.personCount, countMsg = parseGuestPersonCount(personCount)
+		if countMsg != "" {
+			rowErrs = append(rowErrs, fmt.Sprintf("第 %d 列：%s", row.row, countMsg))
 			continue
 		}
 		rows = append(rows, row)

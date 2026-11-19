@@ -22,6 +22,52 @@ import (
 	"gatherings/internal/web"
 )
 
+func TestDrawPoolIgnoresPersonCount(t *testing.T) {
+	db := testDB(t)
+	owner, _ := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	family := model.Guest{GatheringID: g.ID, Name: "家庭", Account: "FAMILY", Password: "FAMILY", PersonCount: 5, CheckinAt: &now}
+	solo := model.Guest{GatheringID: g.ID, Name: "單人", Account: "SOLO", Password: "SOLO", CheckinAt: &now}
+	absent := model.Guest{GatheringID: g.ID, Name: "未簽到", Account: "ABSENT", Password: "ABSENT", PersonCount: 10}
+	for _, guest := range []*model.Guest{&family, &solo, &absent} {
+		if err := db.Create(guest).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool, err := drawPool(db, g.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pool) != 2 {
+		t.Fatalf("抽獎池筆數 = %d，預期 2", len(pool))
+	}
+	seen := make(map[uuid.UUID]int)
+	for _, guest := range pool {
+		seen[guest.ID]++
+	}
+	if seen[family.ID] != 1 || seen[solo.ID] != 1 || seen[absent.ID] != 0 {
+		t.Error("人數改變抽獎池權重或簽到資格")
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "頭獎", Quantity: 1}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Winner{GatheringID: g.ID, PrizeID: prize.ID, GuestID: &family.ID, GuestName: family.Name}).Error; err != nil {
+		t.Fatal(err)
+	}
+	pool, err = drawPool(db, g.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pool) != 1 || pool[0].ID != solo.ID {
+		t.Error("多人賓客中獎後未以整筆賓客排除")
+	}
+}
+
 func TestDrawScreenRequiresSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
 

@@ -49,7 +49,7 @@ func TestGuestsListShowsCredentialsAndIsolated(t *testing.T) {
 		}
 	}
 	for _, guest := range []model.Guest{
-		{GatheringID: banquet.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA"},
+		{GatheringID: banquet.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", PersonCount: 3},
 		{GatheringID: banquet.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB"},
 		{GatheringID: foreign.ID, Name: "外人的賓客", Account: "OUTSIDER", Password: "CCCCCC"},
 	} {
@@ -66,7 +66,7 @@ func TestGuestsListShowsCredentialsAndIsolated(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"主人的婚宴", "共 2 位賓客",
-		"王小明", "WANG01", "AAAAAA", // the credentials must be readable in the list
+		"王小明", "WANG01", "AAAAAA", "座位人數 3 人", // 憑證與座位人數可在列表查看。
 		"李小美", "LEE02", "BBBBBB",
 		guestsBase(banquet.ID) + "/new",
 	} {
@@ -109,6 +109,86 @@ func TestCreateGuestGeneratesAccountAndPassword(t *testing.T) {
 				t.Errorf("generated %s %q contains ambiguous character %q", field, value, c)
 			}
 		}
+	}
+}
+
+func TestGuestPersonCount(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatal(err)
+	}
+	base := guestsBase(g.ID)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(base+"/new", ownerReq))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `name="person_count" type="number" value="1"`) {
+		t.Fatalf("新增表單未顯示預設人數：%d", rec.Code)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{{"", 1}, {" 3 ", 3}} {
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, base, url.Values{"name": {"家庭"}, "person_count": {tc.raw}}, ownerReq))
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("新增人數 %q：%d", tc.raw, rec.Code)
+		}
+		var guest model.Guest
+		if err := db.Order("created_at DESC").First(&guest).Error; err != nil {
+			t.Fatal(err)
+		}
+		if guest.PersonCount != tc.want {
+			t.Fatalf("人數 = %d，預期 %d", guest.PersonCount, tc.want)
+		}
+	}
+	var guest model.Guest
+	if err := db.First(&guest, "person_count = ?", 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	action := base + "/" + guest.ID.String()
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(action+"/edit", ownerReq))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `name="person_count" type="number" value="3"`) {
+		t.Fatal("編輯表單未帶出原有人數")
+	}
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{{"5", 5}, {"", 1}} {
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, action, url.Values{"name": {"家庭"}, "person_count": {tc.raw}}, ownerReq))
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("更新人數 %q：%d", tc.raw, rec.Code)
+		}
+		var got model.Guest
+		if err := db.First(&got, guest.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.PersonCount != tc.want || got.Account != guest.Account || got.Password != guest.Password {
+			t.Errorf("更新人數失敗或改動簽到憑證：%+v", got)
+		}
+	}
+	for _, raw := range []string{"0", "-1", "1.5", "abc", "999999999999999999999999"} {
+		for _, path := range []string{base, action} {
+			rec = httptest.NewRecorder()
+			srv.ServeHTTP(rec, post(t, path, url.Values{"name": {"不應儲存"}, "person_count": {raw}}, ownerReq))
+			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "人數須為大於或等於 1 的整數") || !strings.Contains(rec.Body.String(), `value="`+raw+`"`) {
+				t.Errorf("非法人數 %q 未驗證或回填：%d", raw, rec.Code)
+			}
+		}
+	}
+	if count := countGatheringGuests(t, db, g); count != 2 {
+		t.Errorf("非法新增改變賓客數：%d", count)
+	}
+	var got model.Guest
+	if err := db.First(&got, guest.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "家庭" || got.PersonCount != 1 {
+		t.Error("非法更新改變原有資料")
 	}
 }
 

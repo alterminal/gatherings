@@ -344,9 +344,10 @@ type GuestsView struct {
 // GuestForm carries the raw form values as strings so invalid input can
 // be echoed back into the form untouched.
 type GuestForm struct {
-	Name     string
-	Account  string
-	Password string
+	Name        string
+	Account     string
+	Password    string
+	PersonCount string
 }
 
 // GuestFormView drives the shared create/edit guest form template.
@@ -671,12 +672,11 @@ type GatheringImageItem struct {
 // SeatedTable is one table on the seating page together with the guests
 // seated at it.
 type SeatedTable struct {
-	Table  model.Table
-	Guests []model.Guest
+	Table       model.Table
+	Guests      []model.Guest
+	PersonCount int // 此桌所有賓客的座位人數合計。
 
-	// Overfull is true when more guests are seated than the table has
-	// seats. Seat counts are advisory, so the page flags the table in
-	// red instead of the handler refusing the arrangement.
+	// Overfull 表示入座人數超過桌次容量；僅提示，不阻擋安排。
 	Overfull bool
 }
 
@@ -694,10 +694,10 @@ type SeatingView struct {
 	// order, pooled below the tables.
 	Unseated []model.Guest
 
-	// SeatedCount and GuestTotal drive the header summary
-	// "已入座 X / Y 位賓客".
-	SeatedCount int
-	GuestTotal  int
+	// 座位統計僅加總人數，不代表賓客筆數或簽到數。
+	SeatedCount   int
+	UnseatedCount int
+	GuestTotal    int
 }
 
 // DashboardView is the data for one gathering's live dashboard: the
@@ -713,8 +713,8 @@ type DashboardView struct {
 	NotCheckedIn   int64
 	CheckinPercent int64
 
-	// Seating: how many guests have a table, and how the tables are
-	// sized. OverfullTables counts tables seating more guests than seats.
+	// 座位安排按人數加總；簽到統計仍按賓客筆數計算。
+	PersonTotal    int64
 	Seated         int64
 	Unseated       int64
 	TableCount     int64

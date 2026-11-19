@@ -27,7 +27,7 @@
       <div class="list-row">
         <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/edit">
           <span class="gathering-name">{{.Name}}</span>
-          <span class="gathering-meta">帳號 <span class="code">{{.Account}}</span> · 密碼 <span class="code">{{.Password}}</span>{{with checkinTime .CheckinAt}} · <span class="checkin">已簽到 {{.}}</span>{{else}} · 未簽到{{end}}</span>
+          <span class="gathering-meta">座位人數 {{.PersonCount}} 人 · 帳號 <span class="code">{{.Account}}</span> · 密碼 <span class="code">{{.Password}}</span>{{with checkinTime .CheckinAt}} · <span class="checkin">已簽到 {{.}}</span>{{else}} · 未簽到{{end}}</span>
         </a>
         {{if .CheckinAt}}
         <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/uncheckin">

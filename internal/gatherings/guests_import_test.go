@@ -43,7 +43,7 @@ func importWorkbook(t *testing.T, rows [][]any) []byte {
 }
 
 // importHeader is the header row every import workbook must start with.
-var importHeader = []any{"姓名", "帳號", "密碼", "桌次", "群組"}
+var importHeader = []any{"姓名", "帳號", "密碼", "桌次", "群組", "人數"}
 
 // postImport builds a multipart POST of workbook to the import path with
 // the session cookie from base. filename defaults to guests.xlsx.
@@ -155,6 +155,81 @@ func TestImportGuests(t *testing.T) {
 	}
 }
 
+func TestImportGuestsPersonCount(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("舊範本=%t", legacy), func(t *testing.T) {
+			db := testDB(t)
+			srv := newServer(t, db)
+			owner, ownerReq := signIn(t, db, "owner@example.com")
+			g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+			if err := db.Create(&g).Error; err != nil {
+				t.Fatal(err)
+			}
+			header := importHeader
+			count, want := any(" 3 "), 3
+			if legacy {
+				header = importHeader[:5]
+				count, want = "", 1
+			}
+			workbook := importWorkbook(t, [][]any{header, {"家庭", "", "", "", "親友", count}, {}, {"單人"}})
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, postImport(t, importBase(g.ID), workbook, "", ownerReq))
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("匯入狀態 = %d：%s", rec.Code, rec.Body.String())
+			}
+			var guests []model.Guest
+			if err := db.Where("gathering_id = ?", g.ID).Order("name").Find(&guests).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(guests) != 2 {
+				t.Fatalf("匯入筆數 = %d，預期 2", len(guests))
+			}
+			for _, guest := range guests {
+				expected := 1
+				if guest.Name == "家庭" {
+					expected = want
+				}
+				if guest.PersonCount != expected {
+					t.Errorf("%s 人數 = %d，預期 %d", guest.Name, guest.PersonCount, expected)
+				}
+			}
+		})
+	}
+}
+
+func TestImportGuestsPersonCountErrorsAreAtomic(t *testing.T) {
+	f := guestGroupsSetup(t)
+	for _, raw := range []any{0, -1, 1.5, "abc", "999999999999999999999999"} {
+		workbook := importWorkbook(t, [][]any{
+			importHeader,
+			{"合法賓客", "", "", "", "不應建立", 3},
+			{},
+			{"非法人數", "", "", "", "", raw},
+			{"", "", "", "", "", 2},
+		})
+		rec := httptest.NewRecorder()
+		f.srv.ServeHTTP(rec, postImport(t, importBase(f.g.ID), workbook, "", f.ownerReq))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("非法人數 %v：%d", raw, rec.Code)
+		}
+		for _, want := range []string{"第 4 列：人數須為大於或等於 1 的整數", "第 5 列：請輸入賓客姓名"} {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("缺少錯誤 %q", want)
+			}
+		}
+		if count := countGatheringGuests(t, f.db, f.g); count != 2 {
+			t.Errorf("非法匯入改變賓客數：%d", count)
+		}
+		var groups int64
+		if err := f.db.Model(&model.GuestGroup{}).Where("gathering_id = ?", f.g.ID).Count(&groups).Error; err != nil {
+			t.Fatal(err)
+		}
+		if groups != 2 {
+			t.Errorf("非法匯入建立群組：%d", groups)
+		}
+	}
+}
+
 func TestImportGuestsAtomicOnRowErrors(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -248,7 +323,7 @@ func TestImportGuestsFileProblems(t *testing.T) {
 			build: func() *http.Request {
 				return postImport(t, importBase(g.ID), importWorkbook(t, [][]any{{"Name", "Account", "Password"}, {"王小明", "", ""}}), "", ownerReq)
 			},
-			error: "第一列欄位須為「姓名、帳號、密碼、桌次、群組」",
+			error: "第一列欄位須為「姓名、帳號、密碼、桌次、群組、人數」",
 		},
 		{
 			name: "header only",
@@ -518,7 +593,7 @@ func TestGuestImportTemplateDownload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read template rows: %v", err)
 	}
-	if len(rows) != 1 || len(rows[0]) != 5 || rows[0][0] != "姓名" || rows[0][1] != "帳號" || rows[0][2] != "密碼" || rows[0][3] != "桌次" || rows[0][4] != "群組" {
+	if len(rows) != 1 || len(rows[0]) != 6 || rows[0][0] != "姓名" || rows[0][1] != "帳號" || rows[0][2] != "密碼" || rows[0][3] != "桌次" || rows[0][4] != "群組" || rows[0][5] != "人數" {
 		t.Errorf("template rows = %v, want the single header row", rows)
 	}
 }

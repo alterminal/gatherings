@@ -25,8 +25,7 @@ func (h *Handler) registerSeatingRoutes(mux *http.ServeMux) {
 
 // seating renders the seating chart: the gathering's tables in seating
 // order, each with its guests and a seat count, plus the guests not yet
-// seated. Seat counts are advisory — a table may show more guests than
-// seats rather than refusing the host's arrangement.
+// seated. 入座人數按 PersonCount 加總，超額僅提示，不阻擋安排。
 func (h *Handler) seating(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -59,26 +58,35 @@ func (h *Handler) seating(w http.ResponseWriter, r *http.Request) {
 	// already in display order, so the grouped view keeps that order.
 	byTable := make(map[uuid.UUID][]model.Guest, len(tables))
 	var unseated []model.Guest
+	var personTotal, unseatedCount int
 	for _, guest := range guests {
+		personTotal += guest.PersonCount
 		if guest.TableID == nil {
 			unseated = append(unseated, guest)
+			unseatedCount += guest.PersonCount
 			continue
 		}
 		byTable[*guest.TableID] = append(byTable[*guest.TableID], guest)
 	}
 	view := web.SeatingView{
-		Nav:        h.navGathering(acc, g, "seating"),
-		Gathering:  *g,
-		Unseated:   unseated,
-		GuestTotal: len(guests),
+		Nav:           h.navGathering(acc, g, "seating"),
+		Gathering:     *g,
+		Unseated:      unseated,
+		UnseatedCount: unseatedCount,
+		GuestTotal:    personTotal,
 	}
 	for _, tbl := range tables {
 		seatedGuests := byTable[tbl.ID]
-		view.SeatedCount += len(seatedGuests)
+		personCount := 0
+		for _, guest := range seatedGuests {
+			personCount += guest.PersonCount
+		}
+		view.SeatedCount += personCount
 		view.Tables = append(view.Tables, web.SeatedTable{
-			Table:    tbl,
-			Guests:   seatedGuests,
-			Overfull: len(seatedGuests) > tbl.Seats,
+			Table:       tbl,
+			Guests:      seatedGuests,
+			PersonCount: personCount,
+			Overfull:    personCount > tbl.Seats,
 		})
 	}
 	h.render.Render(w, http.StatusOK, "seating", view)

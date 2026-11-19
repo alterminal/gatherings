@@ -109,6 +109,28 @@ func TestRenderNav(t *testing.T) {
 			want: []string{"賓客管理", "王小明", "ABC234", "隨機生成", "位賓客"},
 		},
 		{
+			page: "guest_form",
+			data: GuestFormView{
+				Nav:         Nav{SignedIn: true, Label: "王小明"},
+				GatheringID: gid,
+				Form:        GuestForm{Name: "一家三口", PersonCount: "3"},
+				Action:      "/gatherings/" + gid.String() + "/guests",
+				Title:       "新增賓客", SubmitLabel: "新增賓客",
+			},
+			want: []string{`name="person_count" type="number" value="3"`, `min="1" step="1"`, "僅用於座位安排", `action="/gatherings/` + gid.String() + `/guests"`},
+		},
+		{
+			page: "seating",
+			data: SeatingView{
+				Nav:         Nav{SignedIn: true, Label: "王小明"},
+				Gathering:   model.Gathering{ID: gid, Name: "年終尾牙"},
+				Tables:      []SeatedTable{{Table: model.Table{ID: tid, Name: "家庭桌", Seats: 2}, Guests: []model.Guest{{ID: tid, Name: "一家三口", PersonCount: 3}}, PersonCount: 3, Overfull: true}},
+				Unseated:    []model.Guest{{ID: tid, Name: "兩人同行", PersonCount: 2}},
+				SeatedCount: 3, UnseatedCount: 2, GuestTotal: 5,
+			},
+			want: []string{"已入座 3 / 5 人", "3/2 座", "一家三口（3 人）", "兩人同行（2 人）", "未入座（2）", `class="table-card over"`, `action="/gatherings/` + gid.String() + `/seating/` + tid.String() + `"`, `name="table_id"`},
+		},
+		{
 			page: "tables",
 			data: TablesView{
 				Nav:        Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙", Active: "tables"},

@@ -11,6 +11,11 @@
              maxlength="255" required placeholder="例如：王小明">
     </div>
     <div class="field">
+      <label for="person_count">人數（僅用於座位安排）</label>
+      <input id="person_count" name="person_count" type="number" value="{{.Form.PersonCount}}"
+             min="1" step="1" inputmode="numeric" placeholder="預設為 1">
+    </div>
+    <div class="field">
       <label for="account">簽到帳號（可留空）</label>
       <input id="account" name="account" type="text" value="{{.Form.Account}}"
              maxlength="255" autocomplete="off" spellcheck="false" placeholder="留空自動產生">

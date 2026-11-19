@@ -4,7 +4,7 @@
   <div class="list-head">
     <div>
       <h1>座位安排</h1>
-      <p class="sub">{{.Gathering.Name}}{{if .GuestTotal}} · 已入座 {{.SeatedCount}} / {{.GuestTotal}} 位賓客{{end}}</p>
+      <p class="sub">{{.Gathering.Name}}{{if .GuestTotal}} · 已入座 {{.SeatedCount}} / {{.GuestTotal}} 人{{end}}</p>
     </div>
   </div>
   {{if .Tables}}
@@ -14,13 +14,13 @@
     <section class="table-card{{if .Overfull}} over{{end}}">
       <div class="table-head">
         <span class="table-name">{{.Table.Name}}</span>
-        <span class="seat-count">{{len .Guests}}/{{.Table.Seats}} 座{{if .Overfull}} · 超額{{end}}</span>
+        <span class="seat-count">{{.PersonCount}}/{{.Table.Seats}} 座{{if .Overfull}} · 超額{{end}}</span>
       </div>
       {{if .Guests}}
       <ul class="seat-list">
         {{range $guest := .Guests}}
         <li>
-          <span class="seat-name">{{$guest.Name}}</span>
+          <span class="seat-name">{{$guest.Name}}（{{$guest.PersonCount}} 人）</span>
           <form class="seat-form" method="post" action="/gatherings/{{$.Gathering.ID}}/seating/{{$guest.ID}}">
             <select name="table_id" aria-label="移動 {{$guest.Name}} 到其他桌次">
               <option value="">未入座</option>
@@ -55,11 +55,11 @@
   {{end}}
   {{if .Unseated}}
   <div class="unseated">
-    <h2>未入座（{{len .Unseated}}）</h2>
+    <h2>未入座（{{.UnseatedCount}}）</h2>
     <ul class="seat-list pool">
       {{range .Unseated}}
       <li>
-        <span class="seat-name">{{.Name}}</span>
+        <span class="seat-name">{{.Name}}（{{.PersonCount}} 人）</span>
         <form class="seat-form" method="post" action="/gatherings/{{$.Gathering.ID}}/seating/{{.ID}}">
           <select name="table_id" aria-label="安排 {{.Name}} 入座">
             <option value="">選擇桌次</option>

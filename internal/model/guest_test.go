@@ -34,11 +34,73 @@ func TestCreateGuest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("find guest by gathering and account: %v", err)
 	}
+	if got.PersonCount != 1 || guest.PersonCount != 1 {
+		t.Errorf("預設人數：儲存 %d、讀取 %d，預期皆為 1", guest.PersonCount, got.PersonCount)
+	}
 	if got.Name != "王小明" {
 		t.Errorf("Name = %q, want %q", got.Name, "王小明")
 	}
 	if got.Password != "WX-4821" {
 		t.Errorf("Password = %q, want %q", got.Password, "WX-4821")
+	}
+}
+
+func TestGuestPersonCountMigration(t *testing.T) {
+	db := testDB(t)
+	// 僅在空白測試庫移除欄位，模擬升級前的 schema。
+	if err := db.Migrator().DropColumn(&Guest{}, "PersonCount"); err != nil {
+		t.Fatal(err)
+	}
+	owner := Account{Email: "host@example.com"}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	g := Gathering{OwnerID: owner.ID, Name: "既有活動"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatal(err)
+	}
+	table := Table{GatheringID: g.ID, Name: "主桌", Seats: 10}
+	if err := db.Create(&table).Error; err != nil {
+		t.Fatal(err)
+	}
+	guest := Guest{GatheringID: g.ID, Name: "既有賓客", Account: "OLD", Password: "OLDPASS", TableID: &table.ID}
+	if err := db.Omit("PersonCount").Create(&guest).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := GuestGroup{GatheringID: g.ID, Name: "親友"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	member := GuestGroupMember{GroupID: group.ID, GuestID: guest.ID}
+	if err := db.Create(&member).Error; err != nil {
+		t.Fatal(err)
+	}
+	prize := Prize{GatheringID: g.ID, Name: "頭獎", Quantity: 1}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatal(err)
+	}
+	winner := Winner{GatheringID: g.ID, PrizeID: prize.ID, GuestID: &guest.ID, GuestName: guest.Name}
+	if err := db.Create(&winner).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := db.AutoMigrate(&Guest{}); err != nil {
+			t.Fatalf("遷移人數欄位：%v", err)
+		}
+		var got Guest
+		if err := db.First(&got, guest.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.PersonCount != 1 || got.TableID == nil || *got.TableID != table.ID || got.Account != guest.Account || got.Password != guest.Password {
+			t.Errorf("遷移未保留既有賓客或預設人數：%+v", got)
+		}
+		if err := db.First(&GuestGroupMember{}, "group_id = ? AND guest_id = ?", group.ID, guest.ID).Error; err != nil {
+			t.Fatalf("遷移遺失群組成員：%v", err)
+		}
+		var kept Winner
+		if err := db.First(&kept, winner.ID).Error; err != nil || kept.GuestID == nil || *kept.GuestID != guest.ID {
+			t.Fatalf("遷移改變中獎者關聯：%v", err)
+		}
 	}
 }
 

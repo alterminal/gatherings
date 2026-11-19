@@ -50,8 +50,8 @@
 
     <section class="stat-card">
       <span class="stat-label">座位安排</span>
-      <span class="stat-value">{{.Seated}}<span class="stat-unit"> / {{.GuestTotal}} 位</span></span>
-      <span class="stat-sub">{{.TableCount}} 桌 · {{.TotalSeats}} 個座位 · 未入座 {{.Unseated}} 位</span>
+      <span class="stat-value">{{.Seated}}<span class="stat-unit"> / {{.PersonTotal}} 人</span></span>
+      <span class="stat-sub">{{.TableCount}} 桌 · {{.TotalSeats}} 個座位 · 未入座 {{.Unseated}} 人</span>
       {{if .OverfullTables}}<span class="stat-warn">{{.OverfullTables}} 桌超額</span>{{end}}
     </section>
 

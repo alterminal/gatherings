@@ -52,9 +52,8 @@ func TestDashboardShowsStatistics(t *testing.T) {
 		}
 	}
 
-	// A one-seat table holding two guests is deliberately overfull; the
-	// second table's seats add to the total without changing the count.
-	small := model.Table{GatheringID: banquet.ID, Name: "小桌", Seats: 1, Position: 1}
+	// 兩筆賓客合計四人，超過兩座的小桌；賓客筆數本身不超額。
+	small := model.Table{GatheringID: banquet.ID, Name: "小桌", Seats: 2, Position: 1}
 	big := model.Table{GatheringID: banquet.ID, Name: "大桌", Seats: 4, Position: 2}
 	if err := db.Create(&small).Error; err != nil {
 		t.Fatalf("create small table: %v", err)
@@ -66,8 +65,8 @@ func TestDashboardShowsStatistics(t *testing.T) {
 	now := time.Now()
 	earlier := now.Add(-2 * time.Minute)
 	later := now.Add(-time.Minute)
-	wang := model.Guest{GatheringID: banquet.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", TableID: &small.ID, CheckinAt: &earlier}
-	lee := model.Guest{GatheringID: banquet.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB", CheckinAt: &later}
+	wang := model.Guest{GatheringID: banquet.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", PersonCount: 3, TableID: &small.ID, CheckinAt: &earlier}
+	lee := model.Guest{GatheringID: banquet.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB", PersonCount: 4, CheckinAt: &later}
 	chen := model.Guest{GatheringID: banquet.ID, Name: "陳大同", Account: "CHEN03", Password: "CCCCCC", TableID: &small.ID}
 	outsider := model.Guest{GatheringID: foreign.ID, Name: "外人的賓客", Account: "OUTSIDER", Password: "DDDDDD", CheckinAt: &now}
 	// Created through pointers so the database-generated IDs are
@@ -111,7 +110,9 @@ func TestDashboardShowsStatistics(t *testing.T) {
 	for _, want := range []string{
 		"現場總覽", "主人的婚宴",
 		"已簽到 66% · 未簽到 1 位",
-		"2 桌 · 5 個座位 · 未入座 1 位", "1 桌超額",
+		"2 桌 · 6 個座位 · 未入座 4 人", "1 桌超額",
+		`4<span class="stat-unit"> / 8 人</span>`,
+		`2<span class="stat-unit"> / 3 位</span>`,
 		"6,000", "2 筆登記 · 1 筆禮金",
 		"4<span class=\"stat-unit\"> 個</span>", "2 個獎項 · 已抽出 1 名",
 		"王小明", "李小美",
@@ -151,7 +152,7 @@ func TestDashboardEmptyGathering(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"已簽到 0% · 未簽到 0 位", "0 桌 · 0 個座位 · 未入座 0 位", "還沒有人簽到。"} {
+	for _, want := range []string{"已簽到 0% · 未簽到 0 位", "0 桌 · 0 個座位 · 未入座 0 人", "還沒有人簽到。"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("empty dashboard missing %q", want)
 		}

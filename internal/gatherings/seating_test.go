@@ -71,7 +71,7 @@ func TestSeatingPageShowsTablesAndGuests(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"主人的婚宴", "已入座 1 / 2 位賓客",
+		"主人的婚宴", "已入座 1 / 2 人",
 		"主桌", "1/12 座", "王小明",
 		"第二桌", "0/10 座",
 		"未入座（1）", "李小美",
@@ -204,6 +204,67 @@ func TestSeatGuestOverfullAllowed(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("overfull table missing %q", want)
 		}
+	}
+}
+
+func TestSeatingCountsPeople(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatal(err)
+	}
+	table := model.Table{GatheringID: g.ID, Name: "家庭桌", Seats: 4}
+	if err := db.Create(&table).Error; err != nil {
+		t.Fatal(err)
+	}
+	family := model.Guest{GatheringID: g.ID, Name: "一家三口", Account: "FAMILY", Password: "FAMILY", PersonCount: 3, TableID: &table.ID}
+	other := model.Guest{GatheringID: g.ID, Name: "一家兩口", Account: "OTHER", Password: "OTHER", PersonCount: 2}
+	for _, guest := range []*model.Guest{&family, &other} {
+		if err := db.Create(guest).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := seatingBase(g.ID)
+	for _, tc := range []struct {
+		tableID, summary, capacity, pool string
+		over                             bool
+	}{
+		{"", "已入座 3 / 5 人", "3/4 座", "未入座（2）", false},
+		{table.ID.String(), "已入座 5 / 5 人", "5/4 座", "", true},
+		{"", "已入座 3 / 5 人", "3/4 座", "未入座（2）", false},
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, base+"/"+other.ID.String(), url.Values{"table_id": {tc.tableID}}, ownerReq))
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("安排座位：%d", rec.Code)
+		}
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, get(base, ownerReq))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("座位頁：%d", rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{tc.summary, tc.capacity, tc.pool, "一家三口（3 人）", "一家兩口（2 人）"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("座位頁缺少 %q", want)
+			}
+		}
+		if strings.Contains(body, `class="table-card over"`) != tc.over {
+			t.Errorf("超額提示不符：%t", tc.over)
+		}
+	}
+	// 編輯已入座賓客的人數後，容量統計即跟著改變。
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+family.ID.String(), url.Values{"name": {family.Name}, "person_count": {"4"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("更新人數：%d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(base, ownerReq))
+	if !strings.Contains(rec.Body.String(), "已入座 4 / 6 人") || !strings.Contains(rec.Body.String(), "4/4 座") || strings.Contains(rec.Body.String(), `class="table-card over"`) {
+		t.Error("編輯人數後未正確更新座位統計，或滿桌被誤判超額")
 	}
 }
 

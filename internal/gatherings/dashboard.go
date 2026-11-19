@@ -23,13 +23,12 @@ func (h *Handler) registerDashboardRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gatherings/{id}/status", h.updateStatus)
 }
 
-// dashboard guest totals are computed in one pass over the guest list:
-// every guest counts as invited, those with a check-in time have arrived,
-// and those with a table are seated.
+// 簽到與受邀數按賓客筆數計算；座位統計獨立加總 PersonCount。
 type dashboardGuests struct {
-	GuestTotal int64
-	CheckedIn  int64
-	Seated     int64
+	GuestTotal  int64
+	CheckedIn   int64
+	Seated      int64
+	PersonTotal int64 // 僅供座位安排使用的總人數。
 }
 
 type dashboardTables struct {
@@ -67,7 +66,7 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 	var guests dashboardGuests
 	err := h.db.WithContext(ctx).Model(&model.Guest{}).
 		Where("gathering_id = ?", g.ID).
-		Select("COUNT(*) AS guest_total, COUNT(checkin_at) AS checked_in, COUNT(table_id) AS seated").
+		Select("COUNT(*) AS guest_total, COUNT(checkin_at) AS checked_in, COALESCE(SUM(person_count), 0) AS person_total, COALESCE(SUM(CASE WHEN table_id IS NOT NULL THEN person_count ELSE 0 END), 0) AS seated").
 		Scan(&guests).Error
 	if err != nil {
 		h.serverError(w, r, acc)
@@ -111,9 +110,7 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A table is overfull when it seats more guests than it has seats.
-	// Seat counts are advisory (see the seating page), so this is a
-	// warning on the dashboard, not an invalid state.
+	// 入座人數合計超過座位數時僅提示，不視為無效安排。
 	var overfull int64
 	err = h.db.WithContext(ctx).Raw(`
 		SELECT COUNT(*) FROM (
@@ -122,7 +119,7 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 			LEFT JOIN gathering_guests AS gu ON gu.table_id = t.id
 			WHERE t.gathering_id = ?
 			GROUP BY t.id, t.seats
-			HAVING COUNT(gu.id) > t.seats
+			HAVING COALESCE(SUM(gu.person_count), 0) > t.seats
 		) AS overfull`, g.ID).Scan(&overfull).Error
 	if err != nil {
 		h.serverError(w, r, acc)
@@ -146,8 +143,9 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 		GuestTotal:     guests.GuestTotal,
 		CheckedIn:      guests.CheckedIn,
 		NotCheckedIn:   guests.GuestTotal - guests.CheckedIn,
+		PersonTotal:    guests.PersonTotal,
 		Seated:         guests.Seated,
-		Unseated:       guests.GuestTotal - guests.Seated,
+		Unseated:       guests.PersonTotal - guests.Seated,
 		TableCount:     tables.TableCount,
 		TotalSeats:     tables.TotalSeats,
 		OverfullTables: overfull,
