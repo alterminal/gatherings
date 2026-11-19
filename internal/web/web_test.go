@@ -4,6 +4,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -392,6 +393,15 @@ func TestRenderScreenMarquee(t *testing.T) {
 				`winner.textContent = names.join("、")`,
 				`pending = update.html`,
 				`@keyframes draw-roll-win`,
+				// 揭曉姓名才觸發煙花，獨立畫布不被 SSE 片段替換。
+				`<canvas id="screen-fireworks" class="draw-fireworks" aria-hidden="true" hidden></canvas>`,
+				`document.getElementById("screen-fireworks")`,
+				"roll.appendChild(winner);\n        showFireworks(roll);",
+				`!fireworks || !animated()`,
+				`window.requestAnimationFrame(fireworksFrame)`,
+				`window.cancelAnimationFrame(fireworksRAF)`,
+				`window.addEventListener("pagehide", stopFireworks)`,
+				`.draw-fireworks { display: none; }`,
 				// 切換獎項時下台的卡片先退場，新上台的卡片再進場。
 				`classList.add("draw-leave")`,
 				`classList.add("draw-enter")`,
@@ -408,6 +418,117 @@ func TestRenderScreenMarquee(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 執行渲染後的腳本，驗證煙花揭曉接點、共用動畫、清理與降級；無 Node 時仍保留渲染斷言。
+func TestRenderScreenFireworks(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("未安裝 Node，略過煙花腳本行為測試")
+	}
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	r.Render(rec, http.StatusOK, "screen", ScreenView{Nav: Nav{Hidden: true}})
+	const script = `
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const html = require("node:fs").readFileSync(0, "utf8");
+const source = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+  .map(match => match[1]).find(code => code.includes("function showFireworks("));
+assert.ok(source, "渲染後缺少煙花腳本");
+function boot(reduced = false, supported = true) {
+  const raf = new Map(), events = {}, timers = [];
+  let id = 0, fills = 0, now = 0;
+  const ctx = {clearRect() {}, setTransform() {}, beginPath() {}, moveTo() {},
+    lineTo() {}, stroke() {}, arc() {}, fill() { fills++; }};
+  const canvas = {hidden: true, getContext: () => supported ? ctx : null};
+  const status = {querySelectorAll: () => []};
+  const document = {hidden: false,
+    getElementById: name => name === "screen-status" ? status : name === "screen-fireworks" ? canvas : null,
+    addEventListener: (name, callback) => { events[name] = callback; },
+    createElement: () => ({})};
+  const window = {innerWidth: 1200, innerHeight: 800, devicePixelRatio: 3,
+    performance: {now: () => now}, matchMedia: () => ({matches: reduced}),
+    getComputedStyle: () => ({transform: "none"}),
+    addEventListener: (name, callback) => { events[name] = callback; },
+    requestAnimationFrame: callback => { raf.set(++id, callback); return id; },
+    cancelAnimationFrame: key => raf.delete(key)};
+  const sandbox = {window, document, setTimeout: (callback, delay) => timers.push({callback, delay})};
+  vm.runInNewContext(source.replace('if (!window.EventSource) {',
+    'globalThis.effects = {showFireworks, celebrate, count: () => sparks.length}; if (!window.EventSource) {'), sandbox);
+  const roll = {classList: {remove() {}, add() {}}, querySelector: () => null,
+    getBoundingClientRect: () => ({left: 100, top: 200, width: 500, height: 60}),
+    appendChild(winner) { this.winner = winner; }};
+  return {canvas, raf, events, document, roll, timers, effects: sandbox.effects,
+    fills: () => fills,
+    tick(time) {
+      now = time;
+      const [key, callback] = raf.entries().next().value;
+      raf.delete(key);
+      callback(time);
+    }};
+}
+const screen = boot();
+assert.equal(screen.raf.size, 0, "載入時不應播放煙花");
+screen.effects.celebrate(screen.roll, ["王小明"], () => {});
+assert.equal(screen.roll.winner.textContent, "王小明");
+assert.equal(screen.timers[0].delay, 3200, "保留原本揭曉停留時間");
+assert.equal(screen.canvas.hidden, false);
+assert.equal(screen.canvas.width, 2400, "像素倍率上限為兩倍");
+assert.equal(screen.effects.count(), 144);
+screen.tick(16);
+assert.equal(screen.fills(), 48, "首波煙花在揭曉時播放");
+screen.tick(400);
+assert.equal(screen.fills(), 144, "第二波煙花延後播放");
+screen.tick(800);
+assert.equal(screen.fills(), 288, "第三波煙花延後播放");
+screen.tick(3000);
+assert.equal(screen.effects.count(), 0);
+assert.equal(screen.canvas.hidden, true);
+assert.equal(screen.raf.size, 0, "結束後不保留逐格動畫");
+for (let i = 0; i < 10; i++) screen.effects.showFireworks(screen.roll);
+assert.equal(screen.raf.size, 1, "多個獎項共用一條逐格動畫");
+assert.equal(screen.effects.count(), 420, "限制同時播放的粒子數量");
+screen.events.resize();
+assert.equal(screen.raf.size, 0);
+assert.equal(screen.canvas.hidden, true);
+screen.effects.showFireworks(screen.roll);
+screen.document.hidden = true;
+screen.events.visibilitychange();
+assert.equal(screen.effects.count(), 0);
+assert.equal(screen.raf.size, 0);
+screen.effects.showFireworks(screen.roll);
+assert.equal(screen.raf.size, 0, "背景分頁不播放煙花");
+screen.document.hidden = false;
+screen.effects.showFireworks(screen.roll);
+screen.events.pagehide();
+assert.equal(screen.raf.size, 0);
+const spinning = boot();
+const track = {firstChild: {getBoundingClientRect: () => ({width: 500})}, style: {}};
+spinning.roll.querySelector = () => track;
+spinning.effects.celebrate(spinning.roll, ["陳大同"], () => {});
+spinning.tick(0);
+spinning.tick(1200);
+assert.equal(spinning.canvas.hidden, true, "跑馬燈加速時不提前播放煙花");
+spinning.tick(2800);
+assert.equal(spinning.roll.winner.textContent, "陳大同");
+assert.equal(spinning.canvas.hidden, false, "加速結束揭曉時播放煙花");
+assert.equal(spinning.raf.size, 1);
+for (const fallback of [boot(true), boot(false, false)]) {
+  fallback.effects.celebrate(fallback.roll, ["李小美"], () => {});
+  assert.equal(fallback.roll.winner.textContent, "李小美", "降級不影響揭曉姓名");
+  assert.equal(fallback.canvas.hidden, true);
+  assert.equal(fallback.raf.size, 0);
+}
+`
+	cmd := exec.Command(node, "-e", script)
+	cmd.Stdin = strings.NewReader(rec.Body.String())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("煙花腳本測試失敗：%v\n%s", err, output)
 	}
 }
 

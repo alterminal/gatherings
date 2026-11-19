@@ -4,6 +4,7 @@
   <div id="screen-status" data-events-url="{{.EventsURL}}">
     {{template "screen-status" .}}
   </div>
+  <canvas id="screen-fireworks" class="draw-fireworks" aria-hidden="true" hidden></canvas>
   <div id="screen-bubbles" class="draw-bubbles" aria-live="polite"></div>
 </div>
 <script>
@@ -140,8 +141,129 @@
     var busy = false;
     var pending = null;
 
+    // 煙花畫布獨立於 SSE 片段；多個獎項共用一條逐格動畫，限制粒子數量。
+    var fireworks = document.getElementById("screen-fireworks");
+    var fireworksContext = null;
+    var fireworksRAF = null;
+    var sparks = [];
+    var sparkMax = 420;
+    var fireworkColors = ["#fbbf24", "#fb7185", "#38bdf8", "#a78bfa", "#34d399"];
+
+    function stopFireworks() {
+      if (fireworksRAF !== null) {
+        window.cancelAnimationFrame(fireworksRAF);
+        fireworksRAF = null;
+      }
+      sparks = [];
+      if (fireworks) {
+        fireworks.hidden = true;
+        if (fireworksContext) {
+          fireworksContext.clearRect(0, 0, fireworks.width, fireworks.height);
+        }
+      }
+    }
+
+    function fireworksFrame(now) {
+      fireworksRAF = null;
+      if (!animated()) {
+        stopFireworks();
+        return;
+      }
+      var ctx = fireworksContext;
+      ctx.clearRect(0, 0, fireworks.width, fireworks.height);
+      for (var i = sparks.length - 1; i >= 0; i--) {
+        var spark = sparks[i];
+        var age = now - spark.start;
+        if (age < 0) {
+          continue;
+        }
+        if (age >= spark.life) {
+          sparks.splice(i, 1);
+          continue;
+        }
+        // 徑向擴散逐漸減速，重力讓火花下墜；短線段形成拖尾。
+        var t = age / 1000;
+        var tail = Math.max(0, t - 0.045);
+        var distance = (1 - Math.exp(-1.8 * t)) / 1.8;
+        var previous = (1 - Math.exp(-1.8 * tail)) / 1.8;
+        var x = spark.x + spark.vx * distance;
+        var y = spark.y + spark.vy * distance + 90 * t * t;
+        ctx.globalAlpha = Math.pow(1 - age / spark.life, 1.4);
+        ctx.strokeStyle = spark.color;
+        ctx.fillStyle = spark.color;
+        ctx.shadowColor = spark.color;
+        ctx.shadowBlur = 6;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(spark.x + spark.vx * previous, spark.y + spark.vy * previous + 90 * tail * tail);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (sparks.length > 0) {
+        fireworksRAF = window.requestAnimationFrame(fireworksFrame);
+      } else {
+        stopFireworks();
+      }
+    }
+
+    function showFireworks(roll) {
+      if (!fireworks || !animated()) {
+        return;
+      }
+      if (!fireworksContext) {
+        fireworksContext = fireworks.getContext("2d");
+      }
+      if (!fireworksContext) {
+        return;
+      }
+      if (fireworksRAF === null) {
+        // 高解析度螢幕最多使用兩倍像素，避免投影裝置負擔過大。
+        var ratio = Math.min(window.devicePixelRatio || 1, 2);
+        fireworks.width = Math.round(window.innerWidth * ratio);
+        fireworks.height = Math.round(window.innerHeight * ratio);
+        fireworksContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+      }
+      var rect = roll.getBoundingClientRect();
+      var bursts = [
+        { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, delay: 0 },
+        { x: window.innerWidth * 0.22, y: window.innerHeight * 0.3, delay: 350 },
+        { x: window.innerWidth * 0.78, y: window.innerHeight * 0.25, delay: 750 }
+      ];
+      var now = window.performance.now();
+      for (var b = 0; b < bursts.length; b++) {
+        var color = fireworkColors[Math.floor(Math.random() * fireworkColors.length)];
+        for (var i = 0; i < 48; i++) {
+          var angle = Math.PI * 2 * i / 48;
+          var speed = (180 + Math.random() * 220) * Math.min(window.innerWidth / 900, 1.4);
+          sparks.push({
+            x: bursts[b].x, y: bursts[b].y,
+            vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+            color: color, start: now + bursts[b].delay, life: 1400 + Math.random() * 700
+          });
+        }
+      }
+      if (sparks.length > sparkMax) {
+        sparks.splice(0, sparks.length - sparkMax);
+      }
+      fireworks.hidden = false;
+      if (fireworksRAF === null) {
+        fireworksRAF = window.requestAnimationFrame(fireworksFrame);
+      }
+    }
+
+    // 分頁離開、轉入背景或改變尺寸時清除煙花，不補播過期特效。
+    window.addEventListener("pagehide", stopFireworks);
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        stopFireworks();
+      }
+    });
     // 動畫進行中不重建跑馬燈，否則會拆掉正在加速的軌道。
     window.addEventListener("resize", function () {
+      stopFireworks();
       if (!busy) {
         startRolls();
       }
@@ -191,6 +313,7 @@
         winner.className = "draw-roll-winner";
         winner.textContent = names.join("、");
         roll.appendChild(winner);
+        showFireworks(roll);
         setTimeout(done, revealHold);
       }
       var track = roll.querySelector(".draw-roll-track");
