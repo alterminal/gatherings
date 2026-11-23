@@ -16,18 +16,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # The Gitea runner runs this job in a `node` container which has no
-      # Docker CLI. The docker daemon socket is mounted, so we only need the
-      # client (`docker login` / `docker` CLI) to authenticate and build.
-      - name: Install Docker CLI
+      # 本專案跑在自架的 host-mode runner 上（無容器、工作內沒有 root、不能
+      # apt-get），直接使用執行 runner 那台機器的 Docker daemon，runner 使用者
+      # 已在 docker 群組。所以這裡只確認工具鏈可用，不嘗試安裝任何套件。
+      - name: Check Docker
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends docker.io
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-        with:
-          driver: docker
+          docker version
+          docker info --format 'server={{.ServerVersion}} driver={{.Driver}}'
 
       # Gitea Actions' automatic GITEA_TOKEN/GITHUB_TOKEN cannot publish to the
       # container registry. A Personal Access Token is required instead:
@@ -57,10 +52,38 @@ jobs:
             type=ref,event=pr
             type=sha,format=long
 
+      # host-mode runner 上只有一個 socket 型的 builder，buildx 的 docker driver
+      # 不允許再建第二個實例（"additional instances of driver docker cannot be
+      # created"），因此直接用 docker CLI 建置與推送；BuildKit 仍是預設，
+      # Dockerfile 的 cache mounts 照常生效。
       - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          LABELS: ${{ steps.meta.outputs.labels }}
+        run: |
+          set -euo pipefail
+          mapfile -t tags < <(printf '%s\n' "$TAGS" | sed '/^[[:space:]]*$/d')
+          if [ ${#tags[@]} -eq 0 ]; then
+            echo "::error::metadata-action produced no tags"
+            exit 1
+          fi
+          label_args=()
+          while IFS= read -r line; do
+            [ -n "${line//[[:space:]]/}" ] && label_args+=(--label "$line")
+          done <<< "$LABELS"
+
+          echo "Building ${tags[0]}"
+          docker build "${label_args[@]}" -t "${tags[0]}" .
+          for t in "${tags[@]:1}"; do
+            docker tag "${tags[0]}" "$t"
+          done
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "pull_request run: skipping push"
+            exit 0
+          fi
+          for t in "${tags[@]}"; do
+            echo "Pushing $t"
+            docker push "$t"
+          done
