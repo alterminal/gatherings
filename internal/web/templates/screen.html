@@ -1,6 +1,6 @@
 {{define "title"}}大屏 · Gatherings{{end}}
 {{define "content"}}
-<div class="draw-screen">
+<div class="draw-screen"{{with .TextColor}} style="--draw-text: {{.}}"{{end}}>
   <div id="screen-status" data-events-url="{{.EventsURL}}">
     {{template "screen-status" .}}
   </div>

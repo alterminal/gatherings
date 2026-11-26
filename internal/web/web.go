@@ -195,6 +195,10 @@ type GatheringForm struct {
 	Description string
 	StartsAt    string
 	EndsAt      string
+
+	// TextColor is the 大屏文字顏色 as a #rrggbb hex value, empty when
+	// the screen keeps its default palette.
+	TextColor string
 }
 
 // GatheringFormView drives the shared create/edit form template.
@@ -483,6 +487,10 @@ type ScreenView struct {
 	// BackgroundURL is the host's uploaded 大屏背景, blank when the
 	// gathering has none and the screen keeps its plain background.
 	BackgroundURL string
+
+	// TextColor is the host's chosen colour for the screen's large type,
+	// blank when the gathering keeps the default palette.
+	TextColor string
 
 	// EventsURL is the Server-Sent Events stream that pushes the screen's
 	// live part when the host switches prize statuses or draws a winner.

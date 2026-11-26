@@ -6,6 +6,7 @@ package gatherings
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,10 @@ const (
 	maxNameRunes = 255
 	maxDescRunes = 1024
 )
+
+// textColorPattern is the one shape the 大屏文字顏色 may take: a six-digit
+// hex colour, as the browser's colour input submits it.
+var textColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // Handler serves the gathering management routes.
 type Handler struct {
@@ -167,6 +172,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		OwnerID:     acc.ID,
 		Name:        f.Name,
 		Description: descPtr(f.Description),
+		TextColor:   f.TextColor,
 		StartsAt:    f.startsAt,
 		EndsAt:      f.endsAt,
 	}
@@ -209,6 +215,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	g.Name = f.Name
 	g.Description = descPtr(f.Description)
+	g.TextColor = f.TextColor
 	g.StartsAt = f.startsAt
 	g.EndsAt = f.endsAt
 	if err := h.db.WithContext(r.Context()).Save(g).Error; err != nil {
@@ -291,6 +298,12 @@ func parseForm(r *http.Request) (form, string) {
 	f.Description = strings.TrimSpace(r.FormValue("description"))
 	f.StartsAt = strings.TrimSpace(r.FormValue("starts_at"))
 	f.EndsAt = strings.TrimSpace(r.FormValue("ends_at"))
+	// The colour picker always submits a value; only a ticked
+	// 使用自訂顏色 keeps it, so an unticked box clears the colour and the
+	// screen falls back to its default palette.
+	if r.FormValue("use_text_color") != "" {
+		f.TextColor = strings.ToLower(strings.TrimSpace(r.FormValue("text_color")))
+	}
 
 	if f.Name == "" {
 		return f, "請輸入活動名稱。"
@@ -300,6 +313,9 @@ func parseForm(r *http.Request) (form, string) {
 	}
 	if utf8.RuneCountInString(f.Description) > maxDescRunes {
 		return f, "描述不得超過 1024 字。"
+	}
+	if f.TextColor != "" && !textColorPattern.MatchString(f.TextColor) {
+		return f, "文字顏色格式不正確，請使用 #rrggbb。"
 	}
 
 	var err error
@@ -363,6 +379,7 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 	return web.GatheringForm{
 		Name:        g.Name,
 		Description: desc,
+		TextColor:   g.TextColor,
 		StartsAt:    web.FormatDatetimeLocal(g.StartsAt),
 		EndsAt:      web.FormatDatetimeLocal(g.EndsAt),
 	}

@@ -71,7 +71,7 @@ func TestRenderNav(t *testing.T) {
 				Title:       "建立活動",
 				SubmitLabel: "建立活動",
 			},
-			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`},
+			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`, `name="text_color"`, `type="color"`},
 			// Delete is only rendered when editing.
 			notWant: []string{"刪除活動"},
 		},

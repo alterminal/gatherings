@@ -125,6 +125,44 @@ func TestDrawScreenUsesUploadedBackground(t *testing.T) {
 	}
 }
 
+// The host's chosen 大屏文字顏色 travels to the screen as the --draw-text
+// variable its large type reads; a gathering without one keeps the default
+// palette.
+func TestDrawScreenUsesTextColor(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	// The stylesheet always mentions the variable; only the inline style
+	// on .draw-screen sets it.
+	if strings.Contains(rec.Body.String(), `style="--draw-text`) {
+		t.Error("draw screen set a text colour the gathering never chose")
+	}
+
+	g.TextColor = "#ffcc00"
+	if err := db.Save(&g).Error; err != nil {
+		t.Fatalf("store text colour: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	if want := `style="--draw-text: #ffcc00"`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("draw screen missing %q", want)
+	}
+}
+
 func TestDrawScreenShowsTiersBeingDrawn(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)

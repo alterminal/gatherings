@@ -25,6 +25,18 @@
       <textarea id="description" name="description" rows="4" maxlength="1024"
                 placeholder="給自己看的備註，例如場地、流程⋯">{{.Form.Description}}</textarea>
     </div>
+    <div class="field">
+      <label for="text_color">大屏文字顏色（可選）</label>
+      <div class="color-setting">
+        <input id="text_color" name="text_color" type="color"
+               value="{{with .Form.TextColor}}{{.}}{{else}}#4f46e5{{end}}">
+        <label class="checkbox" for="use_text_color">
+          <input id="use_text_color" name="use_text_color" type="checkbox" value="1"{{if .Form.TextColor}} checked{{end}}>
+          使用自訂顏色
+        </label>
+      </div>
+      <span class="form-hint">勾選後抽獎大屏的標題、獎項與姓名改用此顏色；未勾選則沿用預設配色。</span>
+    </div>
     <div class="form-actions">
       {{with .DeleteAction}}
       <button class="btn-danger" type="submit" formaction="{{.}}"

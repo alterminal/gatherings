@@ -78,6 +78,7 @@ func (h *Handler) screen(w http.ResponseWriter, r *http.Request) {
 		Nav:           web.Nav{Hidden: true},
 		Prizes:        status.Prizes,
 		BackgroundURL: status.BackgroundURL,
+		TextColor:     g.TextColor,
 		EventsURL:     screenPath(g.ID) + "/events",
 	})
 }

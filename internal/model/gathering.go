@@ -26,6 +26,11 @@ type Gathering struct {
 	// Description is an optional free-form note for the detail page.
 	Description *string `gorm:"size:1024" json:"description,omitempty"`
 
+	// TextColor is the host's chosen colour for the projected screen's
+	// large type (大屏), stored as a #rrggbb hex value. The empty string
+	// keeps the screen's default palette.
+	TextColor string `gorm:"size:7" json:"text_color,omitempty"`
+
 	// Status is the gathering's lifecycle stage. It starts at
 	// GatheringNotStarted and is advanced to GatheringStarted while the
 	// event runs, GatheringDrawing once the prizes are being drawn and

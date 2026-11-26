@@ -200,10 +200,12 @@ func TestCreateGathering(t *testing.T) {
 
 	owner, ownerReq := signIn(t, db, "owner@example.com")
 	form := url.Values{
-		"name":        {"王小明與李小美的婚宴"},
-		"description": {"台北文華東方"},
-		"starts_at":   {"2026-12-24T18:00"},
-		"ends_at":     {"2026-12-24T21:30"},
+		"name":           {"王小明與李小美的婚宴"},
+		"description":    {"台北文華東方"},
+		"starts_at":      {"2026-12-24T18:00"},
+		"ends_at":        {"2026-12-24T21:30"},
+		"use_text_color": {"1"},
+		"text_color":     {"#FFCC00"},
 	}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, "/gatherings", form, ownerReq))
@@ -221,14 +223,18 @@ func TestCreateGathering(t *testing.T) {
 	if g.Description == nil || *g.Description != "台北文華東方" {
 		t.Errorf("Description = %v, want the submitted note", g.Description)
 	}
+	if g.TextColor != "#ffcc00" {
+		t.Errorf("TextColor = %q, want the submitted colour in lowercase", g.TextColor)
+	}
 	wantStart, _ := time.ParseInLocation(web.DatetimeLocalLayout, "2026-12-24T18:00", time.Local)
 	wantEnd, _ := time.ParseInLocation(web.DatetimeLocalLayout, "2026-12-24T21:30", time.Local)
 	if !g.StartsAt.Local().Equal(wantStart) || !g.EndsAt.Local().Equal(wantEnd) {
 		t.Errorf("times = %v..%v, want %v..%v", g.StartsAt, g.EndsAt, wantStart, wantEnd)
 	}
 
-	// An empty optional description stays NULL, not an empty string.
-	empty := url.Values{"name": {"純名稱活動"}, "description": {"  "}}
+	// An empty optional description stays NULL, not an empty string, and
+	// an unticked 使用自訂顏色 leaves the screen's default palette.
+	empty := url.Values{"name": {"純名稱活動"}, "description": {"  "}, "text_color": {"#ffffff"}}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, "/gatherings", empty, ownerReq))
 	if rec.Code != http.StatusSeeOther {
@@ -240,6 +246,9 @@ func TestCreateGathering(t *testing.T) {
 	}
 	if bare.Description != nil || bare.StartsAt != nil || bare.EndsAt != nil {
 		t.Errorf("optional fields = %v %v %v, want all NULL", bare.Description, bare.StartsAt, bare.EndsAt)
+	}
+	if bare.TextColor != "" {
+		t.Errorf("TextColor = %q, want it cleared without 使用自訂顏色", bare.TextColor)
 	}
 }
 
@@ -272,6 +281,11 @@ func TestCreateValidation(t *testing.T) {
 			name:  "end before start",
 			form:  url.Values{"name": {"活動"}, "starts_at": {"2026-12-24T18:00"}, "ends_at": {"2026-12-24T17:00"}},
 			error: "結束時間必須晚於開始時間",
+		},
+		{
+			name:  "bad text colour",
+			form:  url.Values{"name": {"活動"}, "use_text_color": {"1"}, "text_color": {"royalblue"}},
+			error: "文字顏色格式不正確",
 		},
 	}
 	for _, tc := range cases {
@@ -326,7 +340,7 @@ func TestEditAndUpdate(t *testing.T) {
 
 	owner, req := signIn(t, db, "owner@example.com")
 	starts := time.Date(2026, 12, 24, 18, 0, 0, 0, time.Local)
-	g := model.Gathering{OwnerID: owner.ID, Name: "舊名稱", StartsAt: &starts}
+	g := model.Gathering{OwnerID: owner.ID, Name: "舊名稱", StartsAt: &starts, TextColor: "#ffffff"}
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
@@ -338,7 +352,7 @@ func TestEditAndUpdate(t *testing.T) {
 		t.Fatalf("edit form status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"舊名稱", `value="2026-12-24T18:00"`, "/gatherings/" + g.ID.String() + "/delete"} {
+	for _, want := range []string{"舊名稱", `value="2026-12-24T18:00"`, "/gatherings/" + g.ID.String() + "/delete", `value="#ffffff"`, `value="1" checked`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("edit form missing %q", want)
 		}
@@ -365,6 +379,25 @@ func TestEditAndUpdate(t *testing.T) {
 	}
 	if got.StartsAt != nil {
 		t.Errorf("StartsAt = %v, want cleared", got.StartsAt)
+	}
+	// Without 使用自訂顏色 the colour is cleared too, back to the screen's
+	// default palette.
+	if got.TextColor != "" {
+		t.Errorf("TextColor = %q, want cleared with the unticked box", got.TextColor)
+	}
+
+	// Ticking the box stores the picked colour.
+	withColor := url.Values{"name": {"新名稱"}, "use_text_color": {"1"}, "text_color": {"#123456"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), withColor, req))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("update with colour status = %d, want 303", rec.Code)
+	}
+	if err := db.First(&got, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	if got.TextColor != "#123456" {
+		t.Errorf("TextColor = %q, want #123456", got.TextColor)
 	}
 }
 
