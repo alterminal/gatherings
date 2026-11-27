@@ -1,6 +1,6 @@
 {{define "title"}}匯入獎品 · Gatherings{{end}}
 {{define "content"}}
-<div class="card wide">
+<div class="card wide prizes-card">
   <h1>匯入獎品</h1>
   <p class="sub">上傳 Excel（.xlsx）名單一次建立多個獎項。獎品名稱與名額必填（名額為 1–9999 的整數）；順序可留空，留空時依檔案順序排在現有獎項之後；抽獎方法填「普通」或「群組」，留空為普通；限定群組填現有群組名稱，只有該群組的賓客能抽中，留空為所有人；單次最多 1000 個獎項。任一列有誤時整批不匯入，並列出列號與原因。</p>
   {{with .Error}}<div class="alert">{{.}}</div>{{end}}

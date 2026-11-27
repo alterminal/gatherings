@@ -1035,6 +1035,52 @@
     /* The gathering rows carry four feature buttons; let the actions
        wrap under the name instead of overflowing the viewport. */
     .list-row { flex-wrap: wrap; }
+
+    /* 獎品管理頁（/gatherings/{id}/prizes）在手機上改為堆疊卡片：
+       名稱與資訊佔滿整行，四個狀態切換排成兩欄的大按鈕，抽出一位放在
+       列底部，讓每顆按鈕都落在拇指可及的範圍。刪除只在編輯頁提供。 */
+    .card.prizes-card { padding: 20px 16px; }
+    .prize-row {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .prize-row .gathering-item { flex: 0 0 auto; width: 100%; }
+    .prize-row .status-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+    .prize-row .status-actions form { width: 100%; }
+    .prize-row .status-actions .btn-ghost {
+      width: 100%;
+      padding: 10px 8px;
+      font-size: 14px;
+    }
+    .prize-row .prize-actions form { flex: 1; min-width: 0; }
+    .prize-row .prize-actions .btn {
+      width: 100%;
+      padding: 10px 12px;
+    }
+    /* 隨機生成列同理：標籤獨佔一行，數量與按鈕才不會被擠成兩截。 */
+    .prizes-card .gen-label { flex-basis: 100%; }
+    /* 中獎名單的取消鈕（重抽）放大到拇指按得準的尺寸。 */
+    .prizes-card .winner-cancel { padding: 4px 10px; font-size: 14px; }
+    /* 表單與匯入頁底部的按鈕（刪除／取消／儲存）自動換行並均分寬度，
+       窄螢幕上不再互相擠壓；匯入頁的範本說明則獨佔一行。 */
+    .prizes-card .form-actions { flex-wrap: wrap; }
+    .prizes-card .form-actions .spacer { display: none; }
+    .prizes-card .form-actions .btn,
+    .prizes-card .form-actions .btn-ghost,
+    .prizes-card .form-actions .btn-danger {
+      flex: 1 1 auto;
+      min-width: 0;
+      text-align: center;
+    }
+    .prizes-card .form-actions .sub { flex: 1 1 100%; }
   }
 
   /* Printing drops the app chrome (sidebar, mobile bar) and lets the

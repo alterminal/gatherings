@@ -1,6 +1,6 @@
 {{define "title"}}{{.Title}} · Gatherings{{end}}
 {{define "content"}}
-<div class="card wide">
+<div class="card wide prizes-card">
   <h1>{{.Title}}</h1>
   <p class="sub">獎品名稱與名額必填；順序決定抽獎先後（小獎先抽、頭獎壓軸），留空時，新增會自動排在最後，編輯則保留原順序；抽獎方法分為普通與群組，預設為普通；限定群組留空時所有賓客都可抽中，選定群組後只有該群組的賓客會被抽中。</p>
   {{with .Error}}<div class="alert">{{.}}</div>{{end}}

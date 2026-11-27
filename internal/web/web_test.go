@@ -276,9 +276,10 @@ func TestRenderNav(t *testing.T) {
 				Nav:           Nav{SignedIn: true, Label: "王小明"},
 				Gathering:     model.Gathering{ID: gid, Name: "年終尾牙"},
 				Prizes:        []model.Prize{{ID: tid, Name: "頭獎：iPhone 17", Quantity: 1, Position: 2}, {ID: uuid.New(), Name: "三獎：保溫杯", Quantity: 10, Position: 1}},
+				Winners:       map[uuid.UUID][]model.Winner{tid: {{ID: uuid.New(), PrizeID: tid, GuestName: "王小明"}}},
 				TotalQuantity: 11,
 			},
-			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, `/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/delete`, ">刪除</button>", "隨機生成", `data-random-prizes`, `data-action="/gatherings/` + gid.String() + `/prizes"`,
+			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, "隨機生成", `data-random-prizes`, `data-action="/gatherings/` + gid.String() + `/prizes"`,
 				// 清單的操作走 API：容器提供重新整理的狀態網址，表單帶著
 				// 委派用的記號與確認訊息，腳本改以 fetch 送出。
 				`id="prizes-body"`,
@@ -288,6 +289,8 @@ func TestRenderNav(t *testing.T) {
 				`data-confirm=`,
 				`headers: { Accept: 'application/json' }`,
 				`document.getElementById('prizes-body')`},
+			// 刪除獎品只在編輯頁提供，清單上不再有刪除按鈕。
+			notWant: []string{`/prizes/` + tid.String() + `/delete`, ">刪除</button>", "刪除獎品"},
 		},
 		{
 			page: "prizes",

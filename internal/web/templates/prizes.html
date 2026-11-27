@@ -1,8 +1,9 @@
 {{define "title"}}獎品管理 · {{.Gathering.Name}} · Gatherings{{end}}
 {{define "content"}}
-<div class="card wider">
-  <!-- 切換狀態、刪除、抽出中獎者與取消中獎都以 fetch 呼叫 API，回傳的內容
-       原地換上；停用 JavaScript 時表單照舊提交，伺服器再重導回本頁。 -->
+<div class="card wider prizes-card">
+  <!-- 切換狀態、抽出中獎者與取消中獎都以 fetch 呼叫 API，回傳的內容
+       原地換上；停用 JavaScript 時表單照舊提交，伺服器再重導回本頁。
+       刪除獎品只留在編輯頁，避免在清單上誤觸。 -->
   <div id="prizes-body" data-state-url="/gatherings/{{.Gathering.ID}}/prizes/state">
     {{template "prizes-body" .}}
   </div>
@@ -36,7 +37,9 @@
 <ul class="gathering-list">
   {{range .Prizes}}
   <li>
-    <div class="list-row">
+    <!-- 手機上這個列改為堆疊（見 layout.html 的 ≤520px 區塊）：名稱與
+         資訊整行、狀態切換排成兩欄按鈕、底部才是抽出。刪除只在編輯頁。 -->
+    <div class="list-row prize-row">
       <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/edit">
         <span class="gathering-name">{{.Name}}</span>
         <span class="gathering-meta">{{.Quantity}} 名{{if index $.Winners .ID}} · 已抽 {{len (index $.Winners .ID)}}/{{.Quantity}}{{end}} · 順序 {{.Position}} · {{.DrawMethod.Label}}抽獎{{with index $.PrizeGroups .ID}} · 限 {{.}}{{end}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
@@ -59,18 +62,15 @@
           <button class="btn-ghost compact" type="submit"{{if eq .Status "drawn"}} disabled{{end}}>已抽完</button>
         </form>
       </div>
-      <div class="row-actions">
-        <!-- 抽出一位：只在獎項正在抽獎且名額未滿時提供。 -->
-        {{if and (eq .Status "drawing") (lt (len (index $.Winners .ID)) .Quantity)}}
+      <!-- 抽出一位：只在獎項正在抽獎且名額未滿時提供。刪除獎品只在
+           編輯頁提供，清單上不設刪除按鈕。 -->
+      {{if and (eq .Status "drawing") (lt (len (index $.Winners .ID)) .Quantity)}}
+      <div class="row-actions prize-actions">
         <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/draw" data-prizes-form>
           <button class="btn inline compact" type="submit">抽出一位</button>
         </form>
-        {{end}}
-        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/delete" data-prizes-form
-              data-confirm="確定要刪除「{{.Name}}」嗎？此操作無法復原。">
-          <button class="btn-danger compact" type="submit">刪除</button>
-        </form>
       </div>
+      {{end}}
     </div>
     {{with index $.Winners .ID}}
     <div class="winner-line">
@@ -102,10 +102,11 @@
 {{define "scripts"}}
 <script>
 // The prize list drives its actions through the API instead of full page
-// loads: a status switch, a delete, a draw or a winner cancel posts with
-// fetch and the server answers with the refreshed list, which is swapped
-// in place. The forms remain the fallback when JavaScript is off: they
-// post normally and the server redirects back here.
+// loads: a status switch, a draw or a winner cancel posts with fetch and
+// the server answers with the refreshed list, which is swapped in place.
+// Deleting a tier stays on the edit form, not on this list. The forms
+// remain the fallback when JavaScript is off: they post normally and the
+// server redirects back here.
 (() => {
   const body = document.getElementById('prizes-body');
   if (!body) {
