@@ -461,16 +461,13 @@ func (d drawRefusal) Error() string {
 	return ""
 }
 
-// drawWinner runs one draw of a tier from the prize list's 抽出一位 button:
-// it picks one guest uniformly at random from the pool — the gathering's
-// guests who have checked in and have not won anything yet, narrowed to
-// the members of the tier's 限定群組 when it has one — and writes the
-// winner record. The whole draw happens in one transaction with the tier
-// locked, so two rapid clicks cannot hand out more winners than the tier's
-// quota. A refusal (tier not 正在抽獎， quota exhausted, empty pool)
-// redirects back to the prize list with a banner instead of drawing. A
-// form posted from the draw control page (back=control) lands back there
-// instead, refusal banner included.
+// drawWinner runs one draw of a tier from the prize list's or the draw
+// control page's 抽出一位 button, then sends the host back to the page the
+// button sat on. The control page's fetch call (Accept: application/json)
+// is answered with the refreshed page body instead, so the phone never
+// reloads; a plain form post keeps the redirect. A refusal (tier not
+// 正在抽獎， quota exhausted, empty pool) comes back as the banner rather
+// than drawing.
 func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -487,10 +484,30 @@ func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
 	// Only a tier the host has put on stage can be drawn: the screen must
 	// be showing the roll before a winner may come out of it.
 	if prize.Status != model.PrizeDrawing {
-		h.redirectDrawRefused(w, r, g.ID, drawNotStaged)
+		h.drawControlResult(w, r, acc, g, drawNotStaged)
 		return
 	}
-	err := h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+	err := h.drawOne(r.Context(), g, prize)
+	if err != nil {
+		if refusal, ok := err.(drawRefusal); ok {
+			h.drawControlResult(w, r, acc, g, refusal)
+			return
+		}
+		h.serverError(w, r, acc)
+		return
+	}
+	h.drawControlResult(w, r, acc, g, "")
+}
+
+// drawOne draws one winner for the tier: it picks one guest uniformly at
+// random from the pool — the gathering's guests who have checked in and
+// have not won anything yet, narrowed to the members of the tier's
+// 限定群組 when it has one — and writes the winner record. The whole draw
+// happens in one transaction with the tier locked, so two rapid clicks
+// cannot hand out more winners than the tier's quota. A refusal comes back
+// as a drawRefusal error.
+func (h *Handler) drawOne(ctx context.Context, g *model.Gathering, prize *model.Prize) error {
+	return h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Re-read and lock the tier inside the transaction so the quota
 		// count below holds even when two draws race.
 		var locked model.Prize
@@ -539,15 +556,6 @@ func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
 		}
 		return tx.Create(&winner).Error
 	})
-	if err != nil {
-		if refusal, ok := err.(drawRefusal); ok {
-			h.redirectDrawRefused(w, r, g.ID, refusal)
-			return
-		}
-		h.serverError(w, r, acc)
-		return
-	}
-	http.Redirect(w, r, drawReturnPath(r, g.ID), http.StatusSeeOther)
 }
 
 // deleteWinner cancels one winner record (重抽): the tier's quota counts the

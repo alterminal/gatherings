@@ -5,6 +5,7 @@ package gatherings
 // package.
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -414,5 +415,158 @@ func TestSetPrizeGroup(t *testing.T) {
 	}
 	if got := reload(normalPrize.ID).GroupID; got != nil {
 		t.Errorf("normal tier group = %v, want nil", got)
+	}
+}
+
+// callDrawControlAPI runs one control action the way the page's fetch
+// calls do — Accept: application/json — and returns the refreshed body it
+// answers with instead of a redirect.
+func callDrawControlAPI(t *testing.T, srv http.Handler, r *http.Request) string {
+	t.Helper()
+	r.Header.Set("Accept", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s %s = %d, want 200", r.Method, r.URL.Path, rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("content type = %q, want application/json", ct)
+	}
+	var body struct {
+		HTML string `json:"html"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body.HTML == "" {
+		t.Fatal("refreshed body is empty")
+	}
+	return body.HTML
+}
+
+// The control page's 抽出一位 calls the draw action as an API call: the
+// response is the refreshed page body — the new winner, the count and the
+// now-full button — instead of a redirect, and a refused draw comes back
+// as the banner in the same body.
+func TestDrawControlDrawAPI(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "頭獎：iPhone", Quantity: 1, Status: model.PrizeDrawing}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+
+	path := drawActionPath(g.ID.String(), prize.ID.String())
+	form := url.Values{"back": {drawBackControl}}
+	html := callDrawControlAPI(t, srv, post(t, path, form, ownerReq))
+	for _, want := range []string{"王小明", "已抽 1 / 1 名", "名額已抽完", "可抽賓客 0 位"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed body missing %q", want)
+		}
+	}
+	if strings.Contains(html, `action="`+path+`"`) {
+		t.Error("refreshed body offers a draw button for a full tier")
+	}
+
+	// The quota is full: the refusal arrives as the banner, still without
+	// a redirect.
+	html = callDrawControlAPI(t, srv, post(t, path, form, ownerReq))
+	if !strings.Contains(html, drawQuotaFull.Error()) {
+		t.Errorf("refused draw missing banner %q", drawQuotaFull.Error())
+	}
+	var count int64
+	if err := db.Model(&model.Winner{}).Where("prize_id = ?", prize.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count winners: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("winners after refused draw = %d, want 1", count)
+	}
+}
+
+// The 重新整理 button asks the state API for the page body, so a tier the
+// host switched on stage elsewhere shows up without a reload.
+func TestDrawControlStateAPI(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 2, Status: model.PrizeDrawing}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+
+	html := callDrawControlAPI(t, srv, get(drawControlPath(g.ID)+"/state", ownerReq))
+	for _, want := range []string{"三獎：保溫杯", "已抽 0 / 2 名", "可抽賓客 0 位"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("state body missing %q", want)
+		}
+	}
+	if strings.Contains(html, `class="sidebar"`) {
+		t.Error("state body carries the site navigation")
+	}
+}
+
+// A group button also goes through the API: the response marks the chosen
+// group and offers the draw button without a reload.
+func TestSetPrizeGroupAPI(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	group := model.GuestGroup{GatheringID: g.ID, Name: "大學同學"}
+	if err := db.Create(&group).Error; err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "群組大獎", Quantity: 1, Status: model.PrizeDrawing, DrawMethod: model.PrizeDrawGroup}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	if err := db.Create(&model.GuestGroupMember{GroupID: group.ID, GuestID: wang.ID}).Error; err != nil {
+		t.Fatalf("create member: %v", err)
+	}
+
+	html := callDrawControlAPI(t, srv, post(t, prizeGroupPath(g.ID, prize.ID), url.Values{"group_id": {group.ID.String()}}, ownerReq))
+	for _, want := range []string{
+		`class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">大學同學<`,
+		"抽出一位",
+		"限 大學同學 · 可抽 1 位",
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed body missing %q", want)
+		}
+	}
+	if strings.Contains(html, "請先選擇群組") {
+		t.Error("refreshed body still asks for a group after picking one")
+	}
+	var reloaded model.Prize
+	if err := db.First(&reloaded, "id = ?", prize.ID).Error; err != nil {
+		t.Fatalf("reload prize: %v", err)
+	}
+	if reloaded.GroupID == nil || *reloaded.GroupID != group.ID {
+		t.Errorf("group after set = %v, want %s", reloaded.GroupID, group.ID)
 	}
 }

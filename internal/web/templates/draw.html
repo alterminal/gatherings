@@ -4,102 +4,164 @@
   <div class="draw-ctl-top">
     <!-- 手持操作頁沒有側邊欄：返回鈕是離開本頁的唯一入口。 -->
     <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/dashboard">← 返回控制面板</a>
-    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw">重新整理</a>
+    <!-- 重新整理同樣走 API：只換上最新的頁面內容，不整頁跳轉。 -->
+    <button class="btn-ghost compact" type="button" data-refresh>重新整理</button>
   </div>
   <h1>抽獎控制</h1>
-  <p class="sub">{{.Gathering.Name}} · 可抽賓客 {{.PoolSize}} 位</p>
-  {{if ne .Gathering.Status "drawing"}}
-  <p class="draw-ctl-hint">活動目前為「{{.Gathering.Status.Label}}」，切換為「抽獎中」後大屏才會顯示抽獎。</p>
-  {{end}}
-  {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
-  {{if .Prizes}}
-  {{range $prize := .Prizes}}
-  <section class="draw-ctl-prize">
-    <span class="draw-ctl-label">正在抽獎</span>
-    <h2 class="draw-ctl-name">{{.Prize.Name}}</h2>
-    {{if eq .Prize.DrawMethod "group"}}
-    <!-- 群組抽獎：以按鈕列出活動的所有群組，按下即設定此獎項的群組；
-         選好群組前抽獎按鈕保持停用。 -->
-    <span class="draw-ctl-quota">群組抽獎{{if not .Prize.GroupID}} · 尚未選擇群組{{end}}</span>
-    {{if $.Groups}}
-    {{$selected := ""}}{{with .Prize.GroupID}}{{$selected = .String}}{{end}}
-    <div class="draw-ctl-groups">
-      {{range $.Groups}}
-      <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{$prize.Prize.ID}}/group" data-group-form>
-        <input type="hidden" name="group_id" value="{{.ID}}">
-        {{if eq $selected .ID.String}}
-        <button class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">{{.Name}}</button>
-        {{else}}
-        <button class="btn-ghost draw-ctl-group" type="submit" aria-pressed="false">{{.Name}}</button>
-        {{end}}
-      </form>
-      {{end}}
-    </div>
-    {{else}}
-    <p class="sub">此活動尚未建立群組。</p>
-    <a class="btn inline" href="/gatherings/{{$.Gathering.ID}}/groups">前往群組管理</a>
-    {{end}}
-    {{end}}
-    <span class="draw-ctl-quota">已抽 {{len .Winners}} / {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}} · 可抽 {{len $prize.Pool}} 位{{end}}</span>
-    {{if .Winners}}
-    <ol class="draw-ctl-winners">
-      {{range .Winners}}<li class="draw-ctl-winner">{{.}}</li>{{end}}
-    </ol>
-    {{end}}
-    {{if ge (len .Winners) .Prize.Quantity}}
-    <button class="btn draw-ctl-btn" type="button" disabled>名額已抽完</button>
-    {{else if and (eq .Prize.DrawMethod "group") (not .Prize.GroupID)}}
-    <button class="btn draw-ctl-btn" type="button" disabled>請先選擇群組</button>
-    {{else if not .Pool}}
-    <button class="btn draw-ctl-btn" type="button" disabled>{{if .Prize.GroupID}}限定群組內沒有可抽的賓客{{else}}沒有可抽的賓客{{end}}</button>
-    {{else}}
-    <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.Prize.ID}}/draw" data-draw-form>
-      <input type="hidden" name="back" value="{{$.Back}}">
-      <button class="btn draw-ctl-btn" type="submit">抽出一位</button>
-    </form>
-    {{end}}
-  </section>
-  {{end}}
-  {{else}}
-  <div class="empty">
-    <p class="empty-title">目前沒有正在抽獎的獎項</p>
-    <p class="sub">請到獎品管理把獎項切換為「正在抽獎」，再回到這裡抽獎。</p>
-    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes">前往獎品管理</a>
+  <!-- 抽獎與群組選擇都以 fetch 呼叫 API，回傳的內容原地換上；
+       停用 JavaScript 時表單照舊提交，伺服器再重導回本頁。 -->
+  <div id="draw-ctl-body" data-state-url="/gatherings/{{.Gathering.ID}}/draw/state">
+    {{template "draw-ctl-body" .}}
   </div>
-  {{end}}
 </div>
 {{end}}
+{{define "draw-ctl-body"}}
+<p class="sub">{{.Gathering.Name}} · 可抽賓客 {{.PoolSize}} 位</p>
+{{if ne .Gathering.Status "drawing"}}
+<p class="draw-ctl-hint">活動目前為「{{.Gathering.Status.Label}}」，切換為「抽獎中」後大屏才會顯示抽獎。</p>
+{{end}}
+{{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
+{{if .Prizes}}
+{{range $prize := .Prizes}}
+<section class="draw-ctl-prize">
+  <span class="draw-ctl-label">正在抽獎</span>
+  <h2 class="draw-ctl-name">{{.Prize.Name}}</h2>
+  {{if eq .Prize.DrawMethod "group"}}
+  <!-- 群組抽獎：以按鈕列出活動的所有群組，按下即設定此獎項的群組；
+       選好群組前抽獎按鈕保持停用。 -->
+  <span class="draw-ctl-quota">群組抽獎{{if not .Prize.GroupID}} · 尚未選擇群組{{end}}</span>
+  {{if $.Groups}}
+  {{$selected := ""}}{{with .Prize.GroupID}}{{$selected = .String}}{{end}}
+  <div class="draw-ctl-groups">
+    {{range $.Groups}}
+    <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{$prize.Prize.ID}}/group" data-group-form>
+      <input type="hidden" name="group_id" value="{{.ID}}">
+      {{if eq $selected .ID.String}}
+      <button class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">{{.Name}}</button>
+      {{else}}
+      <button class="btn-ghost draw-ctl-group" type="submit" aria-pressed="false">{{.Name}}</button>
+      {{end}}
+    </form>
+    {{end}}
+  </div>
+  {{else}}
+  <p class="sub">此活動尚未建立群組。</p>
+  <a class="btn inline" href="/gatherings/{{$.Gathering.ID}}/groups">前往群組管理</a>
+  {{end}}
+  {{end}}
+  <span class="draw-ctl-quota">已抽 {{len .Winners}} / {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}} · 可抽 {{len $prize.Pool}} 位{{end}}</span>
+  {{if .Winners}}
+  <ol class="draw-ctl-winners">
+    {{range .Winners}}<li class="draw-ctl-winner">{{.}}</li>{{end}}
+  </ol>
+  {{end}}
+  {{if ge (len .Winners) .Prize.Quantity}}
+  <button class="btn draw-ctl-btn" type="button" disabled>名額已抽完</button>
+  {{else if and (eq .Prize.DrawMethod "group") (not .Prize.GroupID)}}
+  <button class="btn draw-ctl-btn" type="button" disabled>請先選擇群組</button>
+  {{else if not .Pool}}
+  <button class="btn draw-ctl-btn" type="button" disabled>{{if .Prize.GroupID}}限定群組內沒有可抽的賓客{{else}}沒有可抽的賓客{{end}}</button>
+  {{else}}
+  <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.Prize.ID}}/draw" data-draw-form>
+    <input type="hidden" name="back" value="{{$.Back}}">
+    <button class="btn draw-ctl-btn" type="submit">抽出一位</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+{{else}}
+<div class="empty">
+  <p class="empty-title">目前沒有正在抽獎的獎項</p>
+  <p class="sub">請到獎品管理把獎項切換為「正在抽獎」，再回到這裡抽獎。</p>
+  <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes">前往獎品管理</a>
+</div>
+{{end}}{{end}}
 {{define "scripts"}}
 <script>
-// A phone tap can easily land twice: lock the draw button as soon as the
-// form is submitted, so one tap draws exactly one winner. The server
-// still guards the quota on its own.
+// The control page is held in hand, so its actions go through the API
+// instead of full page loads: each tap posts with fetch and the server
+// answers with the refreshed page body — winners, the draw count, the
+// pool and which buttons are live — which is swapped in place. The
+// forms remain the fallback when JavaScript is off: they post normally
+// and the server redirects back here.
 (() => {
-  document.querySelectorAll('[data-draw-form]').forEach((form) => {
-    form.addEventListener('submit', (event) => {
-      if (form.dataset.sent) {
-        event.preventDefault();
-        return;
-      }
-      form.dataset.sent = '1';
+  const body = document.getElementById('draw-ctl-body');
+  if (!body) {
+    return;
+  }
+  const stateUrl = body.dataset.stateUrl;
+  const refresh = document.querySelector('[data-refresh]');
+  // busy keeps a second tap from racing the first: the server guards the
+  // quota on its own, but the phone should not offer the button mid-draw.
+  let busy = false;
+
+  // call sends one control action as the API call and swaps in the
+  // refreshed body. The fragment arrives escaped from html/template, so
+  // it is safe to inject. A failed call reloads the page so the host is
+  // never left with a stale or locked button.
+  function call(url, init, done) {
+    busy = true;
+    fetch(url, init)
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error('status ' + res.status);
+        }
+        return res.json();
+      })
+      .then((data) => {
+        busy = false;
+        if (typeof data.html === 'string') {
+          body.innerHTML = data.html;
+        }
+        if (done) {
+          done();
+        }
+      })
+      .catch(() => window.location.reload());
+  }
+
+  // The forms are re-created with every swap, so the listeners sit on the
+  // body container and catch their submits where they happen.
+  body.addEventListener('submit', (event) => {
+    const form = event.target.closest('form[data-draw-form], form[data-group-form]');
+    if (!form) {
+      return;
+    }
+    event.preventDefault();
+    if (busy) {
+      return;
+    }
+    if (form.matches('[data-draw-form]')) {
+      // A phone tap can easily land twice: lock the draw button while the
+      // call is in flight.
       const button = form.querySelector('button');
       button.disabled = true;
       button.textContent = '抽出中…';
+    } else {
+      // The group buttons of one tier lock together: the first tap wins
+      // and a second tap cannot race it to another group.
+      form.closest('.draw-ctl-groups').querySelectorAll('button').forEach((button) => {
+        button.disabled = true;
+      });
+    }
+    call(form.action, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: new URLSearchParams(new FormData(form)),
     });
   });
-  // The group buttons of one tier lock together: the first tap wins and
-  // a second tap cannot race it to another group.
-  document.querySelectorAll('.draw-ctl-groups').forEach((list) => {
-    list.querySelectorAll('[data-group-form]').forEach((form) => {
-      form.addEventListener('submit', (event) => {
-        if (list.dataset.sent) {
-          event.preventDefault();
-          return;
-        }
-        list.dataset.sent = '1';
-        list.querySelectorAll('button').forEach((button) => { button.disabled = true; });
-      });
-    });
+
+  // 重新整理 pulls the same body from the state API, so a tier the host
+  // switched on stage elsewhere shows up without a reload.
+  refresh.addEventListener('click', () => {
+    if (busy) {
+      return;
+    }
+    refresh.disabled = true;
+    call(stateUrl, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    }, () => { refresh.disabled = false; });
   });
 })();
 </script>

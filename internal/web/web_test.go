@@ -336,6 +336,34 @@ func TestRenderNav(t *testing.T) {
 			want:    []string{`class="draw-screen"`},
 			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, "<form", "<button", "<a ", "抽獎進行中", "目前沒有進行中的抽獎", "年終尾牙"},
 		},
+		{
+			// The draw control page drives its draw and group buttons
+			// through the API: the body container names the state URL and
+			// the script asks for the JSON answer instead of a redirect.
+			page: "draw",
+			data: DrawControlView{
+				Nav:       Nav{Hidden: true},
+				Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing},
+				Prizes: []StagedPrize{{
+					Prize: model.Prize{ID: tid, Name: "三獎：保溫杯", Quantity: 3, Status: model.PrizeDrawing},
+					Pool:  []string{"王小明"},
+				}},
+				PoolSize: 1,
+				Back:     "control",
+			},
+			want: []string{
+				`id="draw-ctl-body"`,
+				`data-state-url="/gatherings/` + gid.String() + `/draw/state"`,
+				`data-refresh`,
+				`headers: { Accept: 'application/json' }`,
+				"三獎：保溫杯",
+				"可抽賓客 1 位",
+				`action="/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/draw"`,
+				`data-draw-form`,
+				`name="back" value="control"`,
+			},
+			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`},
+		},
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
@@ -353,6 +381,45 @@ func TestRenderNav(t *testing.T) {
 			if strings.Contains(body, notWant) {
 				t.Errorf("%s: body unexpectedly contains %q", tc.page, notWant)
 			}
+		}
+	}
+}
+
+// 抽獎控制頁的內容區塊同時是 API 回傳的片段：只帶獎項與按鈕，
+// 不含頁首、重新整理鈕或任何腳本。
+func TestDrawControlBodyFragment(t *testing.T) {
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	fragment, err := r.Fragment("draw", "draw-ctl-body", DrawControlView{
+		Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing},
+		Prizes: []StagedPrize{{
+			Prize:   model.Prize{ID: tid, Name: "三獎：保溫杯", Quantity: 3, Status: model.PrizeDrawing},
+			Winners: []string{"王小明"},
+			Pool:    []string{"李小美"},
+		}},
+		PoolSize: 1,
+		Back:     "control",
+	})
+	if err != nil {
+		t.Fatalf("Fragment: %v", err)
+	}
+	for _, want := range []string{
+		"三獎：保溫杯",
+		"已抽 1 / 3 名",
+		"王小明",
+		`data-draw-form`,
+		`name="back" value="control"`,
+		"抽出一位",
+	} {
+		if !strings.Contains(fragment, want) {
+			t.Errorf("片段缺少 %q", want)
+		}
+	}
+	for _, notWant := range []string{"draw-ctl-top", "重新整理", "<script", `id="draw-ctl-body"`, `<aside class="sidebar">`} {
+		if strings.Contains(fragment, notWant) {
+			t.Errorf("片段不應包含 %q", notWant)
 		}
 	}
 }
