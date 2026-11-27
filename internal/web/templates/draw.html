@@ -14,6 +14,8 @@
     {{template "draw-ctl-body" .}}
   </div>
 </div>
+<!-- 揭曉中獎者時的煙花覆蓋全螢幕；畫布放在片段之外，換上新片段時不會被拆掉。 -->
+<canvas id="draw-ctl-fireworks" class="draw-fireworks" aria-hidden="true" hidden></canvas>
 {{end}}
 {{define "draw-ctl-body"}}
 <p class="sub">{{.Gathering.Name}} · 可抽賓客 {{.PoolSize}} 位</p>
@@ -23,7 +25,7 @@
 {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
 {{if .Prizes}}
 {{range $prize := .Prizes}}
-<section class="draw-ctl-prize">
+<section class="draw-ctl-prize" data-prize-id="{{.Prize.ID}}">
   <span class="draw-ctl-label">正在抽獎</span>
   <h2 class="draw-ctl-name">{{.Prize.Name}}</h2>
   {{if eq .Prize.DrawMethod "group"}}
@@ -56,6 +58,14 @@
   <ol class="draw-ctl-winners">
     {{range .Winners}}<li class="draw-ctl-winner">{{.}}</li>{{end}}
   </ol>
+  {{end}}
+  {{if and .Pool (lt (len .Winners) .Prize.Quantity)}}
+  <!-- 與大屏相同的跑馬燈：抽獎前輪播候選賓客，抽出後在同一個位置揭曉
+       中獎者的姓名。候選名單以隱藏清單帶給腳本，重複填滿由腳本處理。 -->
+  <span class="draw-roll draw-ctl-roll" aria-hidden="true">{{index .Pool 0}}</span>
+  <ul class="draw-guests" hidden>
+    {{range .Pool}}<li>{{.}}</li>{{end}}
+  </ul>
   {{end}}
   {{if ge (len .Winners) .Prize.Quantity}}
   <button class="btn draw-ctl-btn" type="button" disabled>名額已抽完</button>
@@ -121,6 +131,309 @@
   const SLIDE_REACH = 0.8;
   let slide = null; // the drag under way: { form, thumb, track, max, startX, dx }
   let released = null; // the draw form a finished slide asked to submit
+
+  // The draw plays out the way it does on the big screen: the card's roll of
+  // candidate names spins up and blurs, then stops on the winner's name for
+  // a moment before the refreshed body — winners, count and button — takes
+  // its place. Both pages read the same markup and animations.
+  const marqueeSpeed = 100;
+  const spinUp = 2200;
+  const spinHold = 600;
+  const spinTop = 3000;
+  const revealHold = 3200;
+  const reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false;
+
+  function animated() {
+    return !reduceMotion && !document.hidden;
+  }
+
+  // startRolls lays every card's candidate names out as a looping track. The
+  // body is re-created with every swap, so the rolls are built again; the
+  // old nodes' CSS animations go with them.
+  function startRolls() {
+    const rolls = body.querySelectorAll('.draw-roll');
+    for (let j = 0; j < rolls.length; j++) {
+      const roll = rolls[j];
+      const pool = roll.parentNode.querySelector('.draw-guests');
+      if (!pool || pool.children.length === 0) {
+        continue;
+      }
+      const track = document.createElement('span');
+      track.className = 'draw-roll-track';
+      const group = document.createElement('span');
+      group.className = 'draw-roll-group';
+      for (let i = 0; i < pool.children.length; i++) {
+        const name = document.createElement('span');
+        name.className = 'draw-roll-name';
+        name.textContent = pool.children[i].textContent;
+        group.appendChild(name);
+      }
+      track.appendChild(group);
+      roll.textContent = '';
+      roll.appendChild(track);
+
+      // A short list repeats until it fills the visible width, so a single
+      // remaining guest does not leave a blank stretch on the card.
+      const groupWidth = group.getBoundingClientRect().width;
+      if (groupWidth > 0) {
+        const repeats = Math.ceil(roll.clientWidth / groupWidth);
+        const originals = Array.prototype.slice.call(group.children);
+        for (let repeat = 1; repeat < repeats; repeat++) {
+          for (let k = 0; k < originals.length; k++) {
+            group.appendChild(originals[k].cloneNode(true));
+          }
+        }
+      }
+      // Two identical lists: shifting the track by half its width restarts
+      // the loop seamlessly.
+      track.appendChild(group.cloneNode(true));
+      const distance = group.getBoundingClientRect().width;
+      track.style.setProperty('--draw-marquee-duration', Math.max(distance / marqueeSpeed, 1) + 's');
+    }
+  }
+
+  // The fireworks canvas sits outside the swapped body, so the reveal can
+  // paint over the page without being wiped by the fragment that follows.
+  const fireworks = document.getElementById('draw-ctl-fireworks');
+  let fireworksContext = null;
+  let fireworksRAF = null;
+  let sparks = [];
+  const sparkMax = 420;
+  const fireworkColors = ['#fbbf24', '#fb7185', '#38bdf8', '#a78bfa', '#34d399'];
+
+  function stopFireworks() {
+    if (fireworksRAF !== null) {
+      window.cancelAnimationFrame(fireworksRAF);
+      fireworksRAF = null;
+    }
+    sparks = [];
+    if (fireworks) {
+      fireworks.hidden = true;
+      if (fireworksContext) {
+        fireworksContext.clearRect(0, 0, fireworks.width, fireworks.height);
+      }
+    }
+  }
+
+  function fireworksFrame(now) {
+    fireworksRAF = null;
+    if (!animated()) {
+      stopFireworks();
+      return;
+    }
+    const ctx = fireworksContext;
+    ctx.clearRect(0, 0, fireworks.width, fireworks.height);
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const spark = sparks[i];
+      const age = now - spark.start;
+      if (age < 0) {
+        continue;
+      }
+      if (age >= spark.life) {
+        sparks.splice(i, 1);
+        continue;
+      }
+      // The sparks spread out and slow down, gravity pulls them back; short
+      // segments draw the tail.
+      const t = age / 1000;
+      const tail = Math.max(0, t - 0.045);
+      const distance = (1 - Math.exp(-1.8 * t)) / 1.8;
+      const previous = (1 - Math.exp(-1.8 * tail)) / 1.8;
+      const x = spark.x + spark.vx * distance;
+      const y = spark.y + spark.vy * distance + 90 * t * t;
+      ctx.globalAlpha = Math.pow(1 - age / spark.life, 1.4);
+      ctx.strokeStyle = spark.color;
+      ctx.fillStyle = spark.color;
+      ctx.shadowColor = spark.color;
+      ctx.shadowBlur = 6;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(spark.x + spark.vx * previous, spark.y + spark.vy * previous + 90 * tail * tail);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (sparks.length > 0) {
+      fireworksRAF = window.requestAnimationFrame(fireworksFrame);
+    } else {
+      stopFireworks();
+    }
+  }
+
+  function showFireworks(roll) {
+    if (!fireworks || !animated()) {
+      return;
+    }
+    if (!fireworksContext) {
+      fireworksContext = fireworks.getContext('2d');
+    }
+    if (!fireworksContext) {
+      return;
+    }
+    if (fireworksRAF === null) {
+      // A phone screen stays at two pixels at most for the device ratio.
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      fireworks.width = Math.round(window.innerWidth * ratio);
+      fireworks.height = Math.round(window.innerHeight * ratio);
+      fireworksContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+    }
+    const rect = roll.getBoundingClientRect();
+    const bursts = [
+      { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, delay: 0 },
+      { x: window.innerWidth * 0.22, y: window.innerHeight * 0.3, delay: 350 },
+      { x: window.innerWidth * 0.78, y: window.innerHeight * 0.25, delay: 750 }
+    ];
+    const now = window.performance.now();
+    for (let b = 0; b < bursts.length; b++) {
+      const color = fireworkColors[Math.floor(Math.random() * fireworkColors.length)];
+      for (let i = 0; i < 48; i++) {
+        const angle = Math.PI * 2 * i / 48;
+        const speed = (180 + Math.random() * 220) * Math.min(window.innerWidth / 900, 1.4);
+        sparks.push({
+          x: bursts[b].x, y: bursts[b].y,
+          vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+          color: color, start: now + bursts[b].delay, life: 1400 + Math.random() * 700
+        });
+      }
+    }
+    if (sparks.length > sparkMax) {
+      sparks.splice(0, sparks.length - sparkMax);
+    }
+    fireworks.hidden = false;
+    if (fireworksRAF === null) {
+      fireworksRAF = window.requestAnimationFrame(fireworksFrame);
+    }
+  }
+
+  window.addEventListener('pagehide', stopFireworks);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopFireworks();
+    }
+  });
+  window.addEventListener('resize', stopFireworks);
+
+  // celebrate takes over the roll from where its CSS marquee is now, spins
+  // it up frame by frame, then swaps the track for the winner's name. The
+  // names go in as text, never parsed as HTML.
+  function celebrate(roll, names, done) {
+    function reveal() {
+      roll.classList.remove('draw-roll-spin');
+      roll.classList.add('draw-roll-reveal');
+      const winner = document.createElement('span');
+      winner.className = 'draw-roll-winner';
+      winner.textContent = names.join('、');
+      roll.appendChild(winner);
+      showFireworks(roll);
+      setTimeout(done, revealHold);
+    }
+    const track = roll.querySelector('.draw-roll-track');
+    if (!track || !track.firstChild || reduceMotion) {
+      reveal();
+      return;
+    }
+    const lap = track.firstChild.getBoundingClientRect().width;
+    const transform = window.getComputedStyle(track).transform;
+    let offset = 0;
+    if (transform && transform !== 'none' && window.DOMMatrixReadOnly) {
+      offset = -new DOMMatrixReadOnly(transform).m41;
+    }
+    track.style.animation = 'none';
+    track.style.transform = 'translateX(' + (-offset) + 'px)';
+    let start = null;
+    let last = null;
+    function frame(now) {
+      if (start === null) {
+        start = now;
+        last = now;
+      }
+      const elapsed = now - start;
+      const progress = Math.min(elapsed / spinUp, 1);
+      const speed = marqueeSpeed + (spinTop - marqueeSpeed) * progress * progress;
+      offset += speed * (now - last) / 1000;
+      last = now;
+      if (lap > 0) {
+        offset = offset % lap;
+      }
+      track.style.transform = 'translateX(' + (-offset) + 'px)';
+      if (progress > 0.5) {
+        roll.classList.add('draw-roll-spin');
+      }
+      if (elapsed < spinUp + spinHold) {
+        window.requestAnimationFrame(frame);
+        return;
+      }
+      reveal();
+    }
+    window.requestAnimationFrame(frame);
+  }
+
+  // newWinners compares the cards on the page with the body the API sent
+  // back: the winners are in draw order, so the tail the fresh body adds is
+  // the guest just drawn. Only a card still showing its roll celebrates;
+  // with the page in the background the fresh body is swapped in at once.
+  function newWinners(html) {
+    const wins = [];
+    if (document.hidden) {
+      return wins;
+    }
+    const next = document.createElement('template');
+    next.innerHTML = html;
+    const cards = next.content.querySelectorAll('.draw-ctl-prize[data-prize-id]');
+    for (let i = 0; i < cards.length; i++) {
+      const current = body.querySelector('.draw-ctl-prize[data-prize-id="' + cards[i].dataset.prizeId + '"]');
+      if (!current) {
+        continue;
+      }
+      const roll = current.querySelector('.draw-roll');
+      if (!roll) {
+        continue;
+      }
+      const before = current.querySelectorAll('.draw-ctl-winner').length;
+      const after = cards[i].querySelectorAll('.draw-ctl-winner');
+      if (after.length <= before) {
+        continue;
+      }
+      const names = [];
+      for (let j = before; j < after.length; j++) {
+        names.push(after[j].textContent);
+      }
+      wins.push({ roll: roll, names: names });
+    }
+    return wins;
+  }
+
+  // apply runs the reveal for every fresh winner, then swaps in the new
+  // body and rebuilds its rolls. busy stays on until the swap so a second
+  // tap or a refresh cannot race the animation.
+  function apply(html, done) {
+    const swap = () => {
+      body.innerHTML = html;
+      startRolls();
+      busy = false;
+      if (done) {
+        done();
+      }
+    };
+    const wins = newWinners(html);
+    if (wins.length === 0) {
+      swap();
+      return;
+    }
+    let remaining = wins.length;
+    function finished() {
+      remaining--;
+      if (remaining > 0) {
+        return;
+      }
+      swap();
+    }
+    for (let i = 0; i < wins.length; i++) {
+      celebrate(wins[i].roll, wins[i].names, finished);
+    }
+  }
 
   function endSlide(finished) {
     if (!slide) {
@@ -257,9 +570,10 @@
   });
 
   // call sends one control action as the API call and swaps in the
-  // refreshed body. The fragment arrives escaped from html/template, so
-  // it is safe to inject. A failed call reloads the page so the host is
-  // never left with a stale or locked button.
+  // refreshed body. A newly drawn winner gets its reveal first; the swap
+  // follows once the name has been on screen. The fragment arrives escaped
+  // from html/template, so it is safe to inject. A failed call reloads the
+  // page so the host is never left with a stale or locked button.
   function call(url, init, done) {
     busy = true;
     fetch(url, init)
@@ -270,16 +584,23 @@
         return res.json();
       })
       .then((data) => {
-        busy = false;
         if (typeof data.html === 'string') {
-          body.innerHTML = data.html;
+          // apply keeps busy on until the animation has finished and the
+          // refreshed body is in place.
+          apply(data.html, done);
+          return;
         }
+        busy = false;
         if (done) {
           done();
         }
       })
       .catch(() => window.location.reload());
   }
+
+  // The rolls are built by the script, so the cards start rolling as soon
+  // as the page opens, exactly as on the big screen.
+  startRolls();
 
   // The forms are re-created with every swap, so the listeners sit on the
   // body container and catch their submits where they happen.

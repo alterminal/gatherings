@@ -90,6 +90,11 @@ func TestDrawControlShowsDrawingPrize(t *testing.T) {
 		"已抽 1 / 3 名",
 		"王小明",
 		"可抽賓客 1 位",
+		// 與大屏相同的跑馬燈：卡片帶著候選賓客，抽出後在原地揭曉。
+		`data-prize-id="` + drawing.ID.String() + `"`,
+		`class="draw-roll draw-ctl-roll" aria-hidden="true"`,
+		`class="draw-guests" hidden`,
+		">李小美<",
 		`action="` + drawActionPath(g.ID.String(), drawing.ID.String()) + `"`,
 		`name="back" value="` + drawBackControl + `"`,
 		`class="draw-ctl-slide" data-slide`,
@@ -271,7 +276,7 @@ func TestDrawControlGroupPrizeShowsGroups(t *testing.T) {
 		`name="group_id" value="` + friends.ID.String() + `"`,
 		`class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">大學同學<`,
 		`class="btn-ghost draw-ctl-group" type="submit" aria-pressed="false">新郎親友<`,
-		"長按群組名稱",
+		"長按群組切換",
 		`action="` + drawActionPath(g.ID.String(), prize.ID.String()) + `"`,
 		"抽出一位",
 	} {
@@ -480,6 +485,10 @@ func TestDrawControlDrawAPI(t *testing.T) {
 	}
 	if strings.Contains(html, `action="`+path+`"`) {
 		t.Error("refreshed body offers a draw button for a full tier")
+	}
+	// 名額已滿：不再輪播候選名單，也就沒有揭曉動畫。
+	if strings.Contains(html, `draw-roll draw-ctl-roll`) {
+		t.Error("refreshed body rolls candidates for a full tier")
 	}
 
 	// The quota is full: the refusal arrives as the banner, still without
