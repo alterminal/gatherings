@@ -23,8 +23,9 @@ import (
 // maxlength attributes as a hint; the server enforces the real limit in
 // runes (PostgreSQL varchar counts characters, not bytes).
 const (
-	maxNameRunes = 255
-	maxDescRunes = 1024
+	maxNameRunes  = 255
+	maxDescRunes  = 1024
+	maxLabelRunes = 255
 )
 
 // textColorPattern is the one shape the 大屏文字顏色 may take: a six-digit
@@ -169,12 +170,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g := model.Gathering{
-		OwnerID:     acc.ID,
-		Name:        f.Name,
-		Description: descPtr(f.Description),
-		TextColor:   f.TextColor,
-		StartsAt:    f.startsAt,
-		EndsAt:      f.endsAt,
+		OwnerID:              acc.ID,
+		Name:                 f.Name,
+		Description:          descPtr(f.Description),
+		TextColor:            f.TextColor,
+		CheckinAccountLabel:  f.CheckinAccountLabel,
+		CheckinPasswordLabel: f.CheckinPasswordLabel,
+		StartsAt:             f.startsAt,
+		EndsAt:               f.endsAt,
 	}
 	if err := h.db.WithContext(r.Context()).Create(&g).Error; err != nil {
 		h.serverError(w, r, acc)
@@ -216,6 +219,8 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	g.Name = f.Name
 	g.Description = descPtr(f.Description)
 	g.TextColor = f.TextColor
+	g.CheckinAccountLabel = f.CheckinAccountLabel
+	g.CheckinPasswordLabel = f.CheckinPasswordLabel
 	g.StartsAt = f.startsAt
 	g.EndsAt = f.endsAt
 	if err := h.db.WithContext(r.Context()).Save(g).Error; err != nil {
@@ -296,6 +301,8 @@ func parseForm(r *http.Request) (form, string) {
 	var f form
 	f.Name = strings.TrimSpace(r.FormValue("name"))
 	f.Description = strings.TrimSpace(r.FormValue("description"))
+	f.CheckinAccountLabel = strings.TrimSpace(r.FormValue("checkin_account_label"))
+	f.CheckinPasswordLabel = strings.TrimSpace(r.FormValue("checkin_password_label"))
 	f.StartsAt = strings.TrimSpace(r.FormValue("starts_at"))
 	f.EndsAt = strings.TrimSpace(r.FormValue("ends_at"))
 	// The colour picker always submits a value; only a ticked
@@ -313,6 +320,12 @@ func parseForm(r *http.Request) (form, string) {
 	}
 	if utf8.RuneCountInString(f.Description) > maxDescRunes {
 		return f, "描述不得超過 1024 字。"
+	}
+	if utf8.RuneCountInString(f.CheckinAccountLabel) > maxLabelRunes {
+		return f, "簽到帳號標籤不得超過 255 字。"
+	}
+	if utf8.RuneCountInString(f.CheckinPasswordLabel) > maxLabelRunes {
+		return f, "簽到密碼標籤不得超過 255 字。"
 	}
 	if f.TextColor != "" && !textColorPattern.MatchString(f.TextColor) {
 		return f, "文字顏色格式不正確，請使用 #rrggbb。"
@@ -377,11 +390,13 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 		desc = *g.Description
 	}
 	return web.GatheringForm{
-		Name:        g.Name,
-		Description: desc,
-		TextColor:   g.TextColor,
-		StartsAt:    web.FormatDatetimeLocal(g.StartsAt),
-		EndsAt:      web.FormatDatetimeLocal(g.EndsAt),
+		Name:                 g.Name,
+		Description:          desc,
+		TextColor:            g.TextColor,
+		CheckinAccountLabel:  g.CheckinAccountLabel,
+		CheckinPasswordLabel: g.CheckinPasswordLabel,
+		StartsAt:             web.FormatDatetimeLocal(g.StartsAt),
+		EndsAt:               web.FormatDatetimeLocal(g.EndsAt),
 	}
 }
 

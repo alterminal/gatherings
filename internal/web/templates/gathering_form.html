@@ -26,6 +26,20 @@
                 placeholder="給自己看的備註，例如場地、流程⋯">{{.Form.Description}}</textarea>
     </div>
     <div class="field">
+      <label for="checkin_account_label">簽到帳號標籤（可選）</label>
+      <input id="checkin_account_label" name="checkin_account_label" type="text"
+             value="{{.Form.CheckinAccountLabel}}" maxlength="255"
+             placeholder="例如：姓名、手機號碼">
+      <span class="form-hint">簽到頁帳號欄位上方的提示文字，用來告訴賓客該輸入什麼；留空顯示「簽到帳號」。</span>
+    </div>
+    <div class="field">
+      <label for="checkin_password_label">簽到密碼標籤（可選）</label>
+      <input id="checkin_password_label" name="checkin_password_label" type="text"
+             value="{{.Form.CheckinPasswordLabel}}" maxlength="255"
+             placeholder="例如：生日、手機末四碼">
+      <span class="form-hint">簽到頁密碼欄位上方的提示文字，用來告訴賓客該輸入什麼；留空顯示「簽到密碼」。</span>
+    </div>
+    <div class="field">
       <label for="text_color">大屏文字顏色（可選）</label>
       <div class="color-setting">
         <input id="text_color" name="text_color" type="color"

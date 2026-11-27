@@ -28,11 +28,20 @@ import (
 
 // Messages for the check-in page's failed submissions.
 const (
-	checkinBlankMsg      = "請輸入簽到帳號與密碼。"
 	checkinBadCredsMsg   = "帳號或密碼不正確，請確認後再試一次。"
 	checkinNotStartedMsg = "活動尚未開始，暫時無法簽到。"
 	checkinEndedMsg      = "活動已結束，無法簽到。"
 )
+
+// checkinBlankMsg asks for both credential fields. With the default
+// labels it keeps the page's original wording; once the host renames
+// either field it asks for what the page actually shows.
+func checkinBlankMsg(g *model.Gathering) string {
+	if g.CheckinAccountLabel == "" && g.CheckinPasswordLabel == "" {
+		return "請輸入簽到帳號與密碼。"
+	}
+	return "請輸入" + g.CheckinAccountFieldLabel() + "與" + g.CheckinPasswordFieldLabel() + "。"
+}
 
 // checkinClosedMsg reports why the gathering cannot take check-ins right
 // now, or "" while it can: a guest may check in while the event runs,
@@ -168,7 +177,7 @@ func (h *Handler) checkinSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if view.Account == "" || password == "" {
-		view.Error = checkinBlankMsg
+		view.Error = checkinBlankMsg(g)
 		h.render.Render(w, http.StatusUnprocessableEntity, "checkin", view)
 		return
 	}

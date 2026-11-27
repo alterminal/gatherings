@@ -42,13 +42,13 @@
   {{with .Error}}<div class="alert">{{.}}</div>{{end}}
   <form class="form" method="post" action="/checkin/{{.Key}}">
     <div class="field">
-      <label for="account">簽到帳號</label>
+      <label for="account">{{.Gathering.CheckinAccountFieldLabel}}</label>
       <input id="account" name="account" type="text" maxlength="255" required
              value="{{.Account}}" autocomplete="off" autocapitalize="characters"
              autofocus{{if .Error}} aria-invalid="true"{{end}}>
     </div>
     <div class="field">
-      <label for="password">簽到密碼</label>
+      <label for="password">{{.Gathering.CheckinPasswordFieldLabel}}</label>
       <input id="password" name="password" type="password" maxlength="255" required
              autocomplete="off" autocapitalize="characters"{{if .Error}} aria-invalid="true"{{end}}>
     </div>
@@ -56,7 +56,7 @@
       <button class="btn" type="submit">簽到</button>
     </div>
   </form>
-  <p class="sub">請輸入主辦方發給您的簽到帳號與密碼完成報到。</p>
+  <p class="sub">請輸入主辦方發給您的簽到資訊，完成報到。</p>
 </div>
 {{end}}
 {{end}}

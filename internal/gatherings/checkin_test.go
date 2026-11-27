@@ -107,6 +107,50 @@ func TestCheckinPageShowsGatheringNotGuests(t *testing.T) {
 	}
 }
 
+// TestCheckinPageCustomLabels renames the two credential fields on the
+// gathering and checks the page shows the host's wording — and that a
+// blank submission asks for those labels instead of 帳號 and 密碼.
+func TestCheckinPageCustomLabels(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+	if err := db.Model(w.banquet).Updates(map[string]any{
+		"checkin_account_label":  "姓名",
+		"checkin_password_label": "手機末四碼",
+	}).Error; err != nil {
+		t.Fatalf("update check-in labels: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, w.path, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`<label for="account">姓名</label>`,
+		`<label for="password">手機末四碼</label>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("check-in page missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"簽到帳號", "簽到密碼"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("check-in page still shows the default label %q", unwanted)
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, w.path, url.Values{}, nil))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("blank submit status = %d, want 422", rec.Code)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "請輸入姓名與手機末四碼") {
+		t.Error("blank submission did not ask for the custom labels")
+	}
+}
+
 // TestCheckinUnknownKey checks that an unrecognized key renders the
 // not-found card instead of the form, for both the page and a submission.
 func TestCheckinUnknownKey(t *testing.T) {

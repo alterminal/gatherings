@@ -31,6 +31,14 @@ type Gathering struct {
 	// keeps the screen's default palette.
 	TextColor string `gorm:"size:7" json:"text_color,omitempty"`
 
+	// CheckinAccountLabel and CheckinPasswordLabel are the host's wording
+	// for the check-in page's two credential fields, so an event can ask
+	// for "姓名" and "手機末四碼" instead of an account and a password.
+	// They only rename the labels; the stored guest columns stay the same.
+	// The empty string keeps the page's default 簽到帳號 / 簽到密碼.
+	CheckinAccountLabel  string `gorm:"size:255" json:"checkin_account_label,omitempty"`
+	CheckinPasswordLabel string `gorm:"size:255" json:"checkin_password_label,omitempty"`
+
 	// Status is the gathering's lifecycle stage. It starts at
 	// GatheringNotStarted and is advanced to GatheringStarted while the
 	// event runs, GatheringDrawing once the prizes are being drawn and
@@ -77,4 +85,22 @@ func (s GatheringStatus) Label() string {
 	default:
 		return "未開始"
 	}
+}
+
+// CheckinAccountFieldLabel returns the text the check-in page shows above
+// its account field: the host's custom wording, or 簽到帳號 when unset.
+func (g Gathering) CheckinAccountFieldLabel() string {
+	if g.CheckinAccountLabel != "" {
+		return g.CheckinAccountLabel
+	}
+	return "簽到帳號"
+}
+
+// CheckinPasswordFieldLabel returns the text the check-in page shows above
+// its password field: the host's custom wording, or 簽到密碼 when unset.
+func (g Gathering) CheckinPasswordFieldLabel() string {
+	if g.CheckinPasswordLabel != "" {
+		return g.CheckinPasswordLabel
+	}
+	return "簽到密碼"
 }

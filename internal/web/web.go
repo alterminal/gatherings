@@ -199,6 +199,11 @@ type GatheringForm struct {
 	// TextColor is the 大屏文字顏色 as a #rrggbb hex value, empty when
 	// the screen keeps its default palette.
 	TextColor string
+
+	// CheckinAccountLabel and CheckinPasswordLabel are the 簽到頁欄位標籤,
+	// empty when the check-in page keeps its default 簽到帳號 / 簽到密碼.
+	CheckinAccountLabel  string
+	CheckinPasswordLabel string
 }
 
 // GatheringFormView drives the shared create/edit form template.

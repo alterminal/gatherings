@@ -71,7 +71,7 @@ func TestRenderNav(t *testing.T) {
 				Title:       "建立活動",
 				SubmitLabel: "建立活動",
 			},
-			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`, `name="text_color"`, `type="color"`},
+			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`, `name="text_color"`, `type="color"`, `name="checkin_account_label"`, `name="checkin_password_label"`},
 			// Delete is only rendered when editing.
 			notWant: []string{"刪除活動"},
 		},
@@ -182,6 +182,20 @@ func TestRenderNav(t *testing.T) {
 			// The form names the event but never the guest behind the key,
 			// and guests never sign in.
 			notWant: []string{"登出", "簽到成功"},
+		},
+		{
+			// The host may rename the two credential fields; the page
+			// then asks for what the event actually hands out.
+			page: "checkin",
+			data: CheckinView{
+				Key: "8XQ2M7KT",
+				Gathering: model.Gathering{
+					ID: gid, Name: "文華婚宴", Status: model.GatheringStarted,
+					CheckinAccountLabel: "姓名", CheckinPasswordLabel: "手機末四碼",
+				},
+			},
+			want:    []string{`<label for="account">姓名</label>`, `<label for="password">手機末四碼</label>`},
+			notWant: []string{"簽到帳號", "簽到密碼"},
 		},
 		{
 			page: "checkin",

@@ -200,12 +200,14 @@ func TestCreateGathering(t *testing.T) {
 
 	owner, ownerReq := signIn(t, db, "owner@example.com")
 	form := url.Values{
-		"name":           {"王小明與李小美的婚宴"},
-		"description":    {"台北文華東方"},
-		"starts_at":      {"2026-12-24T18:00"},
-		"ends_at":        {"2026-12-24T21:30"},
-		"use_text_color": {"1"},
-		"text_color":     {"#FFCC00"},
+		"name":                   {"王小明與李小美的婚宴"},
+		"description":            {"台北文華東方"},
+		"starts_at":              {"2026-12-24T18:00"},
+		"ends_at":                {"2026-12-24T21:30"},
+		"use_text_color":         {"1"},
+		"text_color":             {"#FFCC00"},
+		"checkin_account_label":  {"姓名"},
+		"checkin_password_label": {"手機末四碼"},
 	}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, "/gatherings", form, ownerReq))
@@ -225,6 +227,9 @@ func TestCreateGathering(t *testing.T) {
 	}
 	if g.TextColor != "#ffcc00" {
 		t.Errorf("TextColor = %q, want the submitted colour in lowercase", g.TextColor)
+	}
+	if g.CheckinAccountLabel != "姓名" || g.CheckinPasswordLabel != "手機末四碼" {
+		t.Errorf("check-in labels = %q/%q, want the submitted wording", g.CheckinAccountLabel, g.CheckinPasswordLabel)
 	}
 	wantStart, _ := time.ParseInLocation(web.DatetimeLocalLayout, "2026-12-24T18:00", time.Local)
 	wantEnd, _ := time.ParseInLocation(web.DatetimeLocalLayout, "2026-12-24T21:30", time.Local)
@@ -249,6 +254,13 @@ func TestCreateGathering(t *testing.T) {
 	}
 	if bare.TextColor != "" {
 		t.Errorf("TextColor = %q, want it cleared without 使用自訂顏色", bare.TextColor)
+	}
+	// Left empty, the check-in labels fall back to the page's defaults.
+	if bare.CheckinAccountLabel != "" || bare.CheckinPasswordLabel != "" {
+		t.Errorf("check-in labels = %q/%q, want them empty", bare.CheckinAccountLabel, bare.CheckinPasswordLabel)
+	}
+	if bare.CheckinAccountFieldLabel() != "簽到帳號" || bare.CheckinPasswordFieldLabel() != "簽到密碼" {
+		t.Errorf("default labels = %q/%q, want 簽到帳號/簽到密碼", bare.CheckinAccountFieldLabel(), bare.CheckinPasswordFieldLabel())
 	}
 }
 
@@ -286,6 +298,16 @@ func TestCreateValidation(t *testing.T) {
 			name:  "bad text colour",
 			form:  url.Values{"name": {"活動"}, "use_text_color": {"1"}, "text_color": {"royalblue"}},
 			error: "文字顏色格式不正確",
+		},
+		{
+			name:  "check-in account label too long",
+			form:  url.Values{"name": {"活動"}, "checkin_account_label": {strings.Repeat("字", 256)}},
+			error: "簽到帳號標籤不得超過 255 字",
+		},
+		{
+			name:  "check-in password label too long",
+			form:  url.Values{"name": {"活動"}, "checkin_password_label": {strings.Repeat("字", 256)}},
+			error: "簽到密碼標籤不得超過 255 字",
 		},
 	}
 	for _, tc := range cases {
@@ -340,7 +362,10 @@ func TestEditAndUpdate(t *testing.T) {
 
 	owner, req := signIn(t, db, "owner@example.com")
 	starts := time.Date(2026, 12, 24, 18, 0, 0, 0, time.Local)
-	g := model.Gathering{OwnerID: owner.ID, Name: "舊名稱", StartsAt: &starts, TextColor: "#ffffff"}
+	g := model.Gathering{
+		OwnerID: owner.ID, Name: "舊名稱", StartsAt: &starts, TextColor: "#ffffff",
+		CheckinAccountLabel: "姓名", CheckinPasswordLabel: "生日",
+	}
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
@@ -352,7 +377,7 @@ func TestEditAndUpdate(t *testing.T) {
 		t.Fatalf("edit form status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"舊名稱", `value="2026-12-24T18:00"`, "/gatherings/" + g.ID.String() + "/delete", `value="#ffffff"`, `value="1" checked`} {
+	for _, want := range []string{"舊名稱", `value="2026-12-24T18:00"`, "/gatherings/" + g.ID.String() + "/delete", `value="#ffffff"`, `value="1" checked`, `value="姓名"`, `value="生日"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("edit form missing %q", want)
 		}
@@ -384,6 +409,10 @@ func TestEditAndUpdate(t *testing.T) {
 	// default palette.
 	if got.TextColor != "" {
 		t.Errorf("TextColor = %q, want cleared with the unticked box", got.TextColor)
+	}
+	// Omitting the labels clears them, back to the page's defaults.
+	if got.CheckinAccountLabel != "" || got.CheckinPasswordLabel != "" {
+		t.Errorf("check-in labels = %q/%q, want them cleared when omitted", got.CheckinAccountLabel, got.CheckinPasswordLabel)
 	}
 
 	// Ticking the box stores the picked colour.
