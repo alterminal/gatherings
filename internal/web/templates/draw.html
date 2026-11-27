@@ -32,7 +32,7 @@
   <span class="draw-ctl-quota">群組抽獎{{if not .Prize.GroupID}} · 尚未選擇群組{{end}}</span>
   {{if $.Groups}}
   <!-- 提示只在 JavaScript 接手長按時出現；沒有 JavaScript 時按鈕照舊點一下就提交。 -->
-  <p class="sub draw-ctl-hold-hint">長按群組名稱約 0.7 秒才會切換，避免按錯。</p>
+  <p class="sub draw-ctl-hold-hint">長按群組切換</p>
   {{$selected := ""}}{{with .Prize.GroupID}}{{$selected = .String}}{{end}}
   <div class="draw-ctl-groups">
     {{range $.Groups}}
