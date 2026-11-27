@@ -402,6 +402,14 @@ func (h *Handler) serverError(w http.ResponseWriter, r *http.Request, acc *model
 	h.render.Render(w, http.StatusInternalServerError, "error", web.ErrorView{Nav: h.nav(acc)})
 }
 
+// wantsJSON reports whether the request came from one of the pages' fetch
+// calls, which take the refreshed page body as JSON instead of a
+// redirect. A plain form post — the no-JavaScript fallback — keeps
+// redirecting.
+func wantsJSON(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "application/json")
+}
+
 // descPtr maps an empty description back to a NULL column.
 func descPtr(s string) *string {
 	if s == "" {

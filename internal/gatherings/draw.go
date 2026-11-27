@@ -463,8 +463,8 @@ func (d drawRefusal) Error() string {
 
 // drawWinner runs one draw of a tier from the prize list's or the draw
 // control page's 抽出一位 button, then sends the host back to the page the
-// button sat on. The control page's fetch call (Accept: application/json)
-// is answered with the refreshed page body instead, so the phone never
+// button sat on. Either page's fetch call (Accept: application/json) is
+// answered with the refreshed body of that page instead, so neither
 // reloads; a plain form post keeps the redirect. A refusal (tier not
 // 正在抽獎， quota exhausted, empty pool) comes back as the banner rather
 // than drawing.
@@ -560,6 +560,8 @@ func (h *Handler) drawOne(ctx context.Context, g *model.Gathering, prize *model.
 
 // deleteWinner cancels one winner record (重抽): the tier's quota counts the
 // slot as open again and the guest returns to the pool for later draws.
+// The prize list's ✕ calls it over the API and swaps the refreshed list
+// in place; a plain form post lands back on the list.
 func (h *Handler) deleteWinner(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -586,7 +588,7 @@ func (h *Handler) deleteWinner(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
-	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+	h.prizesResult(w, r, acc, g, "")
 }
 
 // redirectDrawRefused sends the host back to the page the draw came from —

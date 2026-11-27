@@ -469,7 +469,8 @@ type PrizesView struct {
 
 	// Error is a banner message shown at the top of the list; set when a
 	// draw was refused (the tier not on stage, its quota exhausted, or an
-	// empty pool), carried back by the ?draw= redirect parameter.
+	// empty pool), carried back by the ?draw= redirect parameter, or when
+	// an API call was refused (e.g. a blank prize name).
 	Error string
 }
 

@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -135,25 +134,23 @@ func (h *Handler) drawControlView(ctx context.Context, g *model.Gathering, refus
 	}, nil
 }
 
-// drawControlJSON reports whether the request came from the control page's
-// fetch calls, which take the refreshed body as JSON instead of a
-// redirect. A plain form post — the no-JavaScript fallback — keeps
-// redirecting.
-func drawControlJSON(r *http.Request) bool {
-	return strings.Contains(r.Header.Get("Accept"), "application/json")
-}
-
 // drawControlResult answers a draw or group action: the refreshed body as
-// JSON for the control page's fetch calls, or the usual redirects for a
-// plain form post. A non-empty refusal travels as the body's banner, or as
-// the ?draw= redirect parameter.
+// JSON for the page's fetch calls, or the usual redirects for a plain
+// form post. The body is the one the action came from — the control page
+// for its own buttons, the prize list for its 抽出一位 button. A
+// non-empty refusal travels as the body's banner, or as the ?draw=
+// redirect parameter.
 func (h *Handler) drawControlResult(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, refusal drawRefusal) {
-	if !drawControlJSON(r) {
+	if !wantsJSON(r) {
 		if refusal != "" {
 			h.redirectDrawRefused(w, r, g.ID, refusal)
 			return
 		}
 		http.Redirect(w, r, drawReturnPath(r, g.ID), http.StatusSeeOther)
+		return
+	}
+	if r.FormValue("back") != drawBackControl {
+		h.prizesResult(w, r, acc, g, refusal.Error())
 		return
 	}
 	view, err := h.drawControlView(r.Context(), g, refusal)
@@ -220,7 +217,7 @@ func (h *Handler) setPrizeGroup(w http.ResponseWriter, r *http.Request) {
 		}
 		refusal = drawGroupMissing
 	}
-	if !drawControlJSON(r) {
+	if !wantsJSON(r) {
 		target := drawControlPath(g.ID)
 		if refusal != "" {
 			target += "?draw=" + string(refusal)

@@ -278,7 +278,16 @@ func TestRenderNav(t *testing.T) {
 				Prizes:        []model.Prize{{ID: tid, Name: "頭獎：iPhone 17", Quantity: 1, Position: 2}, {ID: uuid.New(), Name: "三獎：保溫杯", Quantity: 10, Position: 1}},
 				TotalQuantity: 11,
 			},
-			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, `/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/delete`, ">刪除</button>", "隨機生成", `data-random-prizes`, `data-action="/gatherings/` + gid.String() + `/prizes"`},
+			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, `/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/delete`, ">刪除</button>", "隨機生成", `data-random-prizes`, `data-action="/gatherings/` + gid.String() + `/prizes"`,
+				// 清單的操作走 API：容器提供重新整理的狀態網址，表單帶著
+				// 委派用的記號與確認訊息，腳本改以 fetch 送出。
+				`id="prizes-body"`,
+				`data-state-url="/gatherings/` + gid.String() + `/prizes/state"`,
+				`data-refresh`,
+				`data-prizes-form`,
+				`data-confirm=`,
+				`headers: { Accept: 'application/json' }`,
+				`document.getElementById('prizes-body')`},
 		},
 		{
 			page: "prizes",
@@ -436,6 +445,47 @@ func TestDrawControlBodyFragment(t *testing.T) {
 		}
 	}
 	for _, notWant := range []string{"draw-ctl-top", "重新整理", "<script", `id="draw-ctl-body"`, `<aside class="sidebar">`} {
+		if strings.Contains(fragment, notWant) {
+			t.Errorf("片段不應包含 %q", notWant)
+		}
+	}
+}
+
+// 獎品清單的內容區塊同時是 API 回傳的片段：只帶清單、橫幅與操作表單，
+// 不含頁首、容器或任何腳本。
+func TestPrizesBodyFragment(t *testing.T) {
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	winner := model.Winner{ID: uuid.New(), PrizeID: tid, GuestName: "王小明"}
+	fragment, err := r.Fragment("prizes", "prizes-body", PrizesView{
+		Gathering:     model.Gathering{ID: gid, Name: "年終尾牙"},
+		Prizes:        []model.Prize{{ID: tid, Name: "頭獎：iPhone 17", Quantity: 3, Position: 1, Status: model.PrizeDrawing}},
+		Winners:       map[uuid.UUID][]model.Winner{tid: {winner}},
+		TotalQuantity: 3,
+		Error:         "沒有可抽的賓客：賓客須已簽到，且中獎後不會再列入抽獎。",
+	})
+	if err != nil {
+		t.Fatalf("Fragment: %v", err)
+	}
+	for _, want := range []string{
+		"共 1 個獎項",
+		"總名額 3 名",
+		"頭獎：iPhone 17",
+		"沒有可抽的賓客：賓客須已簽到，且中獎後不會再列入抽獎。",
+		"中獎名單",
+		"王小明",
+		`data-prizes-form`,
+		`data-confirm=`,
+		`data-random-prizes`,
+		`action="/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/draw"`,
+	} {
+		if !strings.Contains(fragment, want) {
+			t.Errorf("片段缺少 %q", want)
+		}
+	}
+	for _, notWant := range []string{"<script", `id="prizes-body"`, `data-state-url`, `<aside class="sidebar">`} {
 		if strings.Contains(fragment, notWant) {
 			t.Errorf("片段不應包含 %q", notWant)
 		}

@@ -1,108 +1,169 @@
 {{define "title"}}獎品管理 · {{.Gathering.Name}} · Gatherings{{end}}
 {{define "content"}}
 <div class="card wider">
-  <div class="list-head">
-    <div>
-      <h1>獎品管理</h1>
-      <p class="sub">{{.Gathering.Name}}{{if .Prizes}} · 共 {{len .Prizes}} 個獎項 · 總名額 {{.TotalQuantity}} 名{{end}}</p>
-    </div>
-    <div class="row-actions">
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/screen" target="_blank" rel="noopener">大屏</a>
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw">抽獎控制</a>
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/prizes/import">匯入獎品</a>
-      <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">+ 新增獎品</a>
-    </div>
+  <!-- 切換狀態、刪除、抽出中獎者與取消中獎都以 fetch 呼叫 API，回傳的內容
+       原地換上；停用 JavaScript 時表單照舊提交，伺服器再重導回本頁。 -->
+  <div id="prizes-body" data-state-url="/gatherings/{{.Gathering.ID}}/prizes/state">
+    {{template "prizes-body" .}}
   </div>
-  {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
-  <form class="gen-bar" data-random-prizes data-action="/gatherings/{{.Gathering.ID}}/prizes">
-    <label class="gen-label" for="random-prize-count">隨機生成（測試用）</label>
-    <input class="gen-count" id="random-prize-count" name="count" type="number"
-           value="5" min="1" max="30" inputmode="numeric">
-    <span class="gen-unit">個獎項</span>
-    <button class="btn-ghost compact" type="submit">生成</button>
-    <span class="gen-status" role="status"></span>
-  </form>
-  {{if .Prizes}}
-  <ul class="gathering-list">
-    {{range .Prizes}}
-    <li>
-      <div class="list-row">
-        <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/edit">
-          <span class="gathering-name">{{.Name}}</span>
-          <span class="gathering-meta">{{.Quantity}} 名{{if index $.Winners .ID}} · 已抽 {{len (index $.Winners .ID)}}/{{.Quantity}}{{end}} · 順序 {{.Position}} · {{.DrawMethod.Label}}抽獎{{with index $.PrizeGroups .ID}} · 限 {{.}}{{end}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
-        </a>
-        <div class="status-actions" role="group" aria-label="切換「{{.Name}}」的抽獎狀態">
-          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
-            <input type="hidden" name="status" value="pending">
-            <button class="btn-ghost compact" type="submit"{{if eq .Status "pending"}} disabled{{end}}>等待</button>
-          </form>
-          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
-            <input type="hidden" name="status" value="waiting">
-            <button class="btn-ghost compact" type="submit"{{if eq .Status "waiting"}} disabled{{end}}>等待抽獎</button>
-          </form>
-          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
-            <input type="hidden" name="status" value="drawing">
-            <button class="btn-ghost compact" type="submit"{{if eq .Status "drawing"}} disabled{{end}}>正在抽獎</button>
-          </form>
-          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status">
-            <input type="hidden" name="status" value="drawn">
-            <button class="btn-ghost compact" type="submit"{{if eq .Status "drawn"}} disabled{{end}}>已抽完</button>
-          </form>
-        </div>
-        <div class="row-actions">
-          <!-- 抽出一位：只在獎項正在抽獎且名額未滿時提供；拒抽時以提示轉回本頁。 -->
-          {{if and (eq .Status "drawing") (lt (len (index $.Winners .ID)) .Quantity)}}
-          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/draw">
-            <button class="btn inline compact" type="submit">抽出一位</button>
-          </form>
-          {{end}}
-          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/delete">
-            <button class="btn-danger compact" type="submit"
-                    onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
-          </form>
-        </div>
-      </div>
-      {{with index $.Winners .ID}}
-      <div class="winner-line">
-        <span class="winner-label">中獎名單</span>
-        <ol class="winner-names">
-          {{range .}}
-          <li class="winner-item">
-            <span class="winner-name">{{.GuestName}}</span>
-            <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.PrizeID}}/winners/{{.ID}}/delete">
-              <button class="winner-cancel" type="submit" aria-label="取消 {{.GuestName}} 的中獎紀錄"
-                      title="取消 {{.GuestName}} 的中獎紀錄（重抽）"
-                      onclick="return confirm('確定要取消 {{.GuestName}} 的中獎紀錄嗎？此中獎者會回到抽獎池。');">✕</button>
-            </form>
-          </li>
-          {{end}}
-        </ol>
-      </div>
-      {{end}}
-    </li>
-    {{end}}
-  </ul>
-  {{else}}
-  <div class="empty">
-    <p class="empty-title">還沒有任何獎品</p>
-    <p class="sub">新增獎項（例如頭獎、三獎）並設定名額，之後就能開放抽獎。</p>
-    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">新增第一個獎項</a>
-  </div>
-  {{end}}
 </div>
 {{end}}
+{{define "prizes-body"}}
+<div class="list-head">
+  <div>
+    <h1>獎品管理</h1>
+    <p class="sub">{{.Gathering.Name}}{{if .Prizes}} · 共 {{len .Prizes}} 個獎項 · 總名額 {{.TotalQuantity}} 名{{end}}</p>
+  </div>
+  <div class="row-actions">
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/screen" target="_blank" rel="noopener">大屏</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/draw">抽獎控制</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/prizes/import">匯入獎品</a>
+    <!-- 重新整理同樣走 API：只換上最新的清單，不整頁跳轉。 -->
+    <button class="btn-ghost compact" type="button" data-refresh>重新整理</button>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">+ 新增獎品</a>
+  </div>
+</div>
+{{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
+<form class="gen-bar" data-random-prizes data-action="/gatherings/{{.Gathering.ID}}/prizes">
+  <label class="gen-label" for="random-prize-count">隨機生成（測試用）</label>
+  <input class="gen-count" id="random-prize-count" name="count" type="number"
+         value="5" min="1" max="30" inputmode="numeric">
+  <span class="gen-unit">個獎項</span>
+  <button class="btn-ghost compact" type="submit">生成</button>
+  <span class="gen-status" role="status"></span>
+</form>
+{{if .Prizes}}
+<ul class="gathering-list">
+  {{range .Prizes}}
+  <li>
+    <div class="list-row">
+      <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/edit">
+        <span class="gathering-name">{{.Name}}</span>
+        <span class="gathering-meta">{{.Quantity}} 名{{if index $.Winners .ID}} · 已抽 {{len (index $.Winners .ID)}}/{{.Quantity}}{{end}} · 順序 {{.Position}} · {{.DrawMethod.Label}}抽獎{{with index $.PrizeGroups .ID}} · 限 {{.}}{{end}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
+      </a>
+      <div class="status-actions" role="group" aria-label="切換「{{.Name}}」的抽獎狀態">
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status" data-prizes-form>
+          <input type="hidden" name="status" value="pending">
+          <button class="btn-ghost compact" type="submit"{{if eq .Status "pending"}} disabled{{end}}>等待</button>
+        </form>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status" data-prizes-form>
+          <input type="hidden" name="status" value="waiting">
+          <button class="btn-ghost compact" type="submit"{{if eq .Status "waiting"}} disabled{{end}}>等待抽獎</button>
+        </form>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status" data-prizes-form>
+          <input type="hidden" name="status" value="drawing">
+          <button class="btn-ghost compact" type="submit"{{if eq .Status "drawing"}} disabled{{end}}>正在抽獎</button>
+        </form>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status" data-prizes-form>
+          <input type="hidden" name="status" value="drawn">
+          <button class="btn-ghost compact" type="submit"{{if eq .Status "drawn"}} disabled{{end}}>已抽完</button>
+        </form>
+      </div>
+      <div class="row-actions">
+        <!-- 抽出一位：只在獎項正在抽獎且名額未滿時提供。 -->
+        {{if and (eq .Status "drawing") (lt (len (index $.Winners .ID)) .Quantity)}}
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/draw" data-prizes-form>
+          <button class="btn inline compact" type="submit">抽出一位</button>
+        </form>
+        {{end}}
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/delete" data-prizes-form
+              data-confirm="確定要刪除「{{.Name}}」嗎？此操作無法復原。">
+          <button class="btn-danger compact" type="submit">刪除</button>
+        </form>
+      </div>
+    </div>
+    {{with index $.Winners .ID}}
+    <div class="winner-line">
+      <span class="winner-label">中獎名單</span>
+      <ol class="winner-names">
+        {{range .}}
+        <li class="winner-item">
+          <span class="winner-name">{{.GuestName}}</span>
+          <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.PrizeID}}/winners/{{.ID}}/delete" data-prizes-form
+                data-confirm="確定要取消 {{.GuestName}} 的中獎紀錄嗎？此中獎者會回到抽獎池。">
+            <button class="winner-cancel" type="submit" aria-label="取消 {{.GuestName}} 的中獎紀錄"
+                    title="取消 {{.GuestName}} 的中獎紀錄（重抽）">✕</button>
+          </form>
+        </li>
+        {{end}}
+      </ol>
+    </div>
+    {{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<div class="empty">
+  <p class="empty-title">還沒有任何獎品</p>
+  <p class="sub">新增獎項（例如頭獎、三獎）並設定名額，之後就能開放抽獎。</p>
+  <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes/new">新增第一個獎項</a>
+</div>
+{{end}}{{end}}
 {{define "scripts"}}
 <script>
-// Random prize tiers for testing (隨機生成): posts one random tier per
-// prize to the regular create endpoint, leaving the position blank so
-// the server appends each tier after the current last one.
+// The prize list drives its actions through the API instead of full page
+// loads: a status switch, a delete, a draw or a winner cancel posts with
+// fetch and the server answers with the refreshed list, which is swapped
+// in place. The forms remain the fallback when JavaScript is off: they
+// post normally and the server redirects back here.
 (() => {
-  const form = document.querySelector('[data-random-prizes]');
-  if (!form) return;
-  const count = form.querySelector('input[name="count"]');
-  const button = form.querySelector('button');
-  const status = form.querySelector('.gen-status');
+  const body = document.getElementById('prizes-body');
+  if (!body) {
+    return;
+  }
+  const stateUrl = body.dataset.stateUrl;
+  // busy keeps a second action from racing the first: the server guards
+  // every change on its own, but the list should not be swapped twice.
+  let busy = false;
 
+  // swap replaces the list with the body the API sent back, keeping the
+  // random generator's count as typed. The fragment arrives escaped from
+  // html/template, so it is safe to inject.
+  function swap(html) {
+    const count = body.querySelector('.gen-count');
+    const value = count ? count.value : null;
+    body.innerHTML = html;
+    const next = body.querySelector('.gen-count');
+    if (next && value !== null) {
+      next.value = value;
+    }
+  }
+
+  function showStatus(className, text) {
+    const status = body.querySelector('.gen-status');
+    if (!status) {
+      return;
+    }
+    status.className = className;
+    status.textContent = text;
+  }
+
+  // call sends one action as the API call and swaps in the refreshed
+  // list. A failed call reloads the page so the host is never left with a
+  // stale row.
+  function call(url, init) {
+    busy = true;
+    return fetch(url, init)
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error('status ' + res.status);
+        }
+        return res.json();
+      })
+      .then((data) => {
+        if (typeof data.html !== 'string') {
+          throw new Error('missing body');
+        }
+        swap(data.html);
+        busy = false;
+      })
+      .catch(() => window.location.reload());
+  }
+
+  // Random prize tiers for testing (隨機生成): posts one random tier per
+  // prize to the regular create endpoint, leaving the position blank so
+  // the server appends each tier after the current last one, then swaps
+  // in the last refreshed list instead of reloading the page.
   const tiers = '頭獎 貳獎 參獎 肆獎 伍獎 特別獎 幸運獎 加碼獎 安慰獎 普獎'.split(' ');
   const items = ['iPhone 17', 'iPad Air', 'AirPods Pro', 'Apple Watch', '藍牙喇叭', '行動電源',
     '保溫杯', '咖啡機', '掃地機器人', '行李箱', '智慧手錶', '禮券 500 元',
@@ -111,6 +172,11 @@
 
   const names = new Set();
   const randomTier = () => {
+    // The page no longer reloads, so the pool of unused name pairs would
+    // run dry after a few batches: start over rather than loop forever.
+    if (names.size >= tiers.length * items.length) {
+      names.clear();
+    }
     let name = '';
     do {
       name = pick(tiers) + ' ' + pick(items);
@@ -119,31 +185,91 @@
     return name;
   };
 
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
+  async function generate(form) {
+    const count = form.querySelector('input[name="count"]');
+    const button = form.querySelector('button');
     const total = Math.min(30, Math.max(1, parseInt(count.value, 10) || 1));
-    if (!confirm(`確定要新增 ${total} 個隨機獎項嗎？`)) return;
-
+    if (!window.confirm(`確定要新增 ${total} 個隨機獎項嗎？`)) {
+      return;
+    }
+    busy = true;
     button.disabled = true;
-    status.className = 'gen-status';
+    let html = '';
     for (let i = 0; i < total; i++) {
-      status.textContent = `生成中… ${i}/${total}`;
-      const body = new FormData();
-      body.append('name', randomTier());
-      body.append('quantity', String(1 + Math.floor(Math.random() * 3)));
+      showStatus('gen-status', `生成中… ${i}/${total}`);
+      const payload = new URLSearchParams();
+      payload.set('name', randomTier());
+      payload.set('quantity', String(1 + Math.floor(Math.random() * 3)));
       try {
-        const response = await fetch(form.dataset.action, { method: 'POST', body });
-        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const response = await fetch(form.dataset.action, {
+          method: 'POST',
+          headers: { Accept: 'application/json' },
+          body: payload,
+        });
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status);
+        }
+        const data = await response.json();
+        if (typeof data.html === 'string') {
+          html = data.html;
+        }
       } catch (err) {
-        status.className = 'gen-status error';
-        status.textContent = `已新增 ${i} 個，第 ${i + 1} 個失敗（${err.message}）`;
-        button.disabled = false;
+        busy = false;
+        if (html) {
+          swap(html);
+        } else {
+          button.disabled = false;
+        }
+        showStatus('gen-status error', `已新增 ${i} 個，第 ${i + 1} 個失敗（${err.message}）`);
         return;
       }
     }
-    status.className = 'gen-status ok';
-    status.textContent = `已新增 ${total} 個，重新整理中…`;
-    location.reload();
+    busy = false;
+    swap(html);
+    showStatus('gen-status ok', `已新增 ${total} 個獎項`);
+  }
+
+  // The forms are re-created with every swap, so the listeners sit on the
+  // body container and catch their submits where they happen.
+  body.addEventListener('submit', (event) => {
+    const form = event.target.closest('form[data-prizes-form], form[data-random-prizes]');
+    if (!form) {
+      return;
+    }
+    event.preventDefault();
+    if (busy) {
+      return;
+    }
+    if (form.matches('[data-random-prizes]')) {
+      generate(form);
+      return;
+    }
+    if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+      return;
+    }
+    // Keep the row's controls locked while the call is in flight.
+    form.querySelectorAll('button').forEach((button) => {
+      button.disabled = true;
+    });
+    call(form.action, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: new URLSearchParams(new FormData(form)),
+    });
+  });
+
+  // 重新整理 pulls the same body from the state API, so a status the host
+  // switched on the draw control page shows up without a reload.
+  body.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-refresh]');
+    if (!button || busy) {
+      return;
+    }
+    button.disabled = true;
+    call(stateUrl, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
   });
 })();
 </script>

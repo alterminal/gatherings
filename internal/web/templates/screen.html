@@ -500,7 +500,7 @@
   {{range .Prizes}}
   <li class="draw-prize" data-prize-id="{{.Prize.ID}}">
     <span class="draw-prize-name">{{.Prize.Name}}</span>
-    <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名{{with .GroupName}} · {{.}}{{end}}</span>
+    <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}}{{end}}</span>
     {{if .Winners}}<p class="draw-winners">{{range .Winners}}<span class="draw-winner">{{.}}</span>{{end}}</p>{{end}}
     {{if and .Pool (lt (len .Winners) .Prize.Quantity)}}<span class="draw-roll" aria-hidden="true">{{index .Pool 0}}</span>{{end}}
     {{if .Pool}}<ul class="draw-guests" hidden>

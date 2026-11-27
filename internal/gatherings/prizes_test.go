@@ -585,6 +585,177 @@ func TestUpdatePrizeStatusOnlyOneDrawing(t *testing.T) {
 	}
 }
 
+// 獎品管理頁的操作走 API：回應帶 Accept: application/json 時回傳換新後的
+// 清單片段，而不是重導；表單本身仍是沒有 JavaScript 時的後備。
+func TestPrizesActionsAPI(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
+	doomed := model.Prize{GatheringID: g.ID, Name: "將被刪除", Quantity: 1, Position: 2}
+	for _, p := range []*model.Prize{&prize, &doomed} {
+		if err := db.Create(p).Error; err != nil {
+			t.Fatalf("create prize %q: %v", p.Name, err)
+		}
+	}
+	base := prizesBase(g.ID)
+
+	// 切換狀態：回應就是最新的清單，帶著新的狀態標籤與抽出一位的按鈕。
+	html := callPageAPI(t, srv, post(t, base+"/"+prize.ID.String()+"/status", url.Values{"status": {"drawing"}}, ownerReq))
+	for _, want := range []string{"status-badge drawing", "共 2 個獎項", "將被刪除",
+		`action="` + base + "/" + prize.ID.String() + `/draw"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed list after status switch missing %q", want)
+		}
+	}
+	var switched model.Prize
+	if err := db.First(&switched, prize.ID).Error; err != nil {
+		t.Fatalf("reload prize: %v", err)
+	}
+	if switched.Status != model.PrizeDrawing {
+		t.Errorf("Status after API switch = %q, want %q", switched.Status, model.PrizeDrawing)
+	}
+
+	// 刪除：回應是櫃掉該列之後的清單，總額也跟著減少。
+	html = callPageAPI(t, srv, post(t, base+"/"+doomed.ID.String()+"/delete", url.Values{}, ownerReq))
+	if strings.Contains(html, "將被刪除") {
+		t.Error("refreshed list still shows the deleted prize")
+	}
+	for _, want := range []string{"共 1 個獎項", "總名額 10 名"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed list after delete missing %q", want)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.Prize{}).Where("gathering_id = ?", g.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count prizes: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("prizes after API delete = %d, want 1", count)
+	}
+}
+
+// 清單的「抽出一位」也走 API：回應是獎品清單本身（不是抽獎控制頁），
+// 新中獎者直接出現在該獎項的中獎名單下；名額已滿時以橫幅回報。
+func TestPrizesDrawAPI(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "頭獎：iPhone", Quantity: 1, Status: model.PrizeDrawing}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+
+	path := drawActionPath(g.ID.String(), prize.ID.String())
+	html := callPageAPI(t, srv, post(t, path, url.Values{}, ownerReq))
+	for _, want := range []string{"中獎名單", "王小明", "已抽 1/1"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed list after draw missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"滑動抽出一位", `id="draw-ctl-body"`} {
+		if strings.Contains(html, unwanted) {
+			t.Errorf("refreshed list unexpectedly contains %q", unwanted)
+		}
+	}
+
+	// 名額已滿：拒絕原因變成清單上的橫幅，仍不重導。
+	html = callPageAPI(t, srv, post(t, path, url.Values{}, ownerReq))
+	if !strings.Contains(html, drawQuotaFull.Error()) {
+		t.Errorf("refused draw missing banner %q", drawQuotaFull.Error())
+	}
+}
+
+// 清單的「✕」取消中獎紀錄後，回應裡的名單就少掉該位，名額也回到未抽。
+func TestPrizesDeleteWinnerAPI(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "頭獎：iPhone", Quantity: 1, Status: model.PrizeDrawing}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	winner := model.Winner{GatheringID: g.ID, PrizeID: prize.ID, GuestName: "王小明"}
+	if err := db.Create(&winner).Error; err != nil {
+		t.Fatalf("create winner: %v", err)
+	}
+
+	path := prizesBase(g.ID) + "/" + prize.ID.String() + "/winners/" + winner.ID.String() + "/delete"
+	html := callPageAPI(t, srv, post(t, path, url.Values{}, ownerReq))
+	if strings.Contains(html, "王小明") {
+		t.Error("refreshed list still shows the cancelled winner")
+	}
+	for _, want := range []string{"共 1 個獎項", `action="` + prizesBase(g.ID) + "/" + prize.ID.String() + `/draw"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed list after cancelling missing %q", want)
+		}
+	}
+}
+
+// 獎品清單的「重新整理」與隨機生成也走 API：狀態 API 回傳本頁片段，
+// 生成則以 create 端點逐筆寫入，回應同樣是換新後的清單。
+func TestPrizesStateAndCreateAPI(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	base := prizesBase(g.ID)
+
+	html := callPageAPI(t, srv, get(base+"/state", ownerReq))
+	for _, want := range []string{"共 1 個獎項", "總名額 10 名", "三獎：保溫杯", `data-prizes-form`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("state body missing %q", want)
+		}
+	}
+	// 片段只帶清單本身，容器（data-state-url）留在頁面上。
+	for _, unwanted := range []string{`class="sidebar"`, `id="prizes-body"`} {
+		if strings.Contains(html, unwanted) {
+			t.Errorf("state body unexpectedly contains %q", unwanted)
+		}
+	}
+
+	html = callPageAPI(t, srv, post(t, base, url.Values{"name": {"頭獎：iPhone 17"}, "quantity": {"1"}}, ownerReq))
+	for _, want := range []string{"頭獎：iPhone 17", "共 2 個獎項", "總名額 11 名"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed list after API create missing %q", want)
+		}
+	}
+
+	// 驗證失敗時，訊息以清單橫幅回傳，不落在獎品表單頁。
+	html = callPageAPI(t, srv, post(t, base, url.Values{"name": {" "}, "quantity": {"1"}}, ownerReq))
+	if !strings.Contains(html, "請輸入獎品名稱") {
+		t.Error("refused API create missing the banner")
+	}
+}
+
 func TestDeletePrize(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)

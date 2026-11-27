@@ -426,10 +426,10 @@ func TestSetPrizeGroup(t *testing.T) {
 	}
 }
 
-// callDrawControlAPI runs one control action the way the page's fetch
-// calls do — Accept: application/json — and returns the refreshed body it
-// answers with instead of a redirect.
-func callDrawControlAPI(t *testing.T, srv http.Handler, r *http.Request) string {
+// callPageAPI runs one page action the way the pages' fetch calls do —
+// Accept: application/json — and returns the refreshed body it answers
+// with instead of a redirect.
+func callPageAPI(t *testing.T, srv http.Handler, r *http.Request) string {
 	t.Helper()
 	r.Header.Set("Accept", "application/json")
 	rec := httptest.NewRecorder()
@@ -477,7 +477,7 @@ func TestDrawControlDrawAPI(t *testing.T) {
 
 	path := drawActionPath(g.ID.String(), prize.ID.String())
 	form := url.Values{"back": {drawBackControl}}
-	html := callDrawControlAPI(t, srv, post(t, path, form, ownerReq))
+	html := callPageAPI(t, srv, post(t, path, form, ownerReq))
 	for _, want := range []string{"王小明", "已抽 1 / 1 名", "名額已抽完", "可抽賓客 0 位"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("refreshed body missing %q", want)
@@ -493,7 +493,7 @@ func TestDrawControlDrawAPI(t *testing.T) {
 
 	// The quota is full: the refusal arrives as the banner, still without
 	// a redirect.
-	html = callDrawControlAPI(t, srv, post(t, path, form, ownerReq))
+	html = callPageAPI(t, srv, post(t, path, form, ownerReq))
 	if !strings.Contains(html, drawQuotaFull.Error()) {
 		t.Errorf("refused draw missing banner %q", drawQuotaFull.Error())
 	}
@@ -522,7 +522,7 @@ func TestDrawControlStateAPI(t *testing.T) {
 		t.Fatalf("create prize: %v", err)
 	}
 
-	html := callDrawControlAPI(t, srv, get(drawControlPath(g.ID)+"/state", ownerReq))
+	html := callPageAPI(t, srv, get(drawControlPath(g.ID)+"/state", ownerReq))
 	for _, want := range []string{"三獎：保溫杯", "已抽 0 / 2 名", "可抽賓客 0 位"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("state body missing %q", want)
@@ -561,7 +561,7 @@ func TestSetPrizeGroupAPI(t *testing.T) {
 		t.Fatalf("create member: %v", err)
 	}
 
-	html := callDrawControlAPI(t, srv, post(t, prizeGroupPath(g.ID, prize.ID), url.Values{"group_id": {group.ID.String()}}, ownerReq))
+	html := callPageAPI(t, srv, post(t, prizeGroupPath(g.ID, prize.ID), url.Values{"group_id": {group.ID.String()}}, ownerReq))
 	for _, want := range []string{
 		`class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">大學同學<`,
 		"抽出一位",

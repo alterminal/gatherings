@@ -7,9 +7,17 @@ package gatherings
 // draw will hand out — see model.Prize; the draw screen shows the tier
 // marked 正在抽獎 — only one at a time — while winner records will build
 // on check-in later.
+//
+// The list drives those actions over the API rather than by submitting
+// forms: a request sent with Accept: application/json is answered with
+// the refreshed list body — the tiers, their winners and the quota total
+// after the change — which the page swaps in place, so a switch, a
+// delete or a draw never costs a full page load. A plain form post keeps
+// the redirects as the no-JavaScript fallback.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -41,10 +49,11 @@ var prizeDrawMethods = []model.PrizeDrawMethod{
 // already registered; the prize's own segment is {prizeID}.
 func (h *Handler) registerPrizeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/prizes", h.listPrizes)
+	mux.HandleFunc("GET /gatherings/{id}/prizes/state", h.prizesState)
 	mux.HandleFunc("GET /gatherings/{id}/prizes/new", h.newPrizeForm)
 	mux.HandleFunc("POST /gatherings/{id}/prizes", h.createPrize)
-	// The literal "import" segments outrank the {prizeID} wildcard of the
-	// update route, so these take precedence for them.
+	// The literal "state" and "import" segments outrank the {prizeID}
+	// wildcard of the update route, so these take precedence for them.
 	mux.HandleFunc("GET /gatherings/{id}/prizes/import", h.importPrizesForm)
 	mux.HandleFunc("POST /gatherings/{id}/prizes/import", h.importPrizes)
 	mux.HandleFunc("GET /gatherings/{id}/prizes/import/template", h.prizesImportTemplate)
@@ -70,23 +79,55 @@ func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var prizes []model.Prize
-	err := h.db.WithContext(r.Context()).
-		Where("gathering_id = ?", g.ID).
-		Order("position ASC, created_at ASC").
-		Find(&prizes).Error
+	// An unknown ?draw= value says nothing; it is not worth a banner over
+	// tampered links.
+	view, err := h.prizesView(r.Context(), acc, g, drawRefusal(r.URL.Query().Get("draw")).Error())
 	if err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
+	h.render.Render(w, http.StatusOK, "prizes", view)
+}
+
+// prizesState answers the list's 重新整理 button: the same body the page
+// renders, as JSON, so a list left open picks up a status the host
+// switched on the draw control page without a reload.
+func (h *Handler) prizesState(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	view, err := h.prizesView(r.Context(), acc, g, "")
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	h.renderPrizes(w, r, acc, view)
+}
+
+// prizesView assembles the list's body: the tiers in draw order, the
+// winner records grouped per tier, the 限定群組 names and the quota total.
+// banner is shown above the list, empty when there is nothing to report.
+func (h *Handler) prizesView(ctx context.Context, acc *model.Account, g *model.Gathering, banner string) (web.PrizesView, error) {
+	var prizes []model.Prize
+	err := h.db.WithContext(ctx).
+		Where("gathering_id = ?", g.ID).
+		Order("position ASC, created_at ASC").
+		Find(&prizes).Error
+	if err != nil {
+		return web.PrizesView{}, err
+	}
 	var winnerRows []model.Winner
-	err = h.db.WithContext(r.Context()).
+	err = h.db.WithContext(ctx).
 		Where("gathering_id = ?", g.ID).
 		Order("created_at ASC, id ASC").
 		Find(&winnerRows).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return web.PrizesView{}, err
 	}
 	winners := make(map[uuid.UUID][]model.Winner)
 	for _, winner := range winnerRows {
@@ -98,10 +139,9 @@ func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
 			groupIDs = append(groupIDs, *prize.GroupID)
 		}
 	}
-	groupNames, err := guestGroupNames(h.db.WithContext(r.Context()), g.ID, groupIDs)
+	groupNames, err := guestGroupNames(h.db.WithContext(ctx), g.ID, groupIDs)
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return web.PrizesView{}, err
 	}
 	prizeGroups := make(map[uuid.UUID]string)
 	total := 0
@@ -111,17 +151,51 @@ func (h *Handler) listPrizes(w http.ResponseWriter, r *http.Request) {
 			prizeGroups[prize.ID] = groupNames[*prize.GroupID]
 		}
 	}
-	// An unknown ?draw= value says nothing; it is not worth a banner over
-	// tampered links.
-	h.render.Render(w, http.StatusOK, "prizes", web.PrizesView{
+	return web.PrizesView{
 		Nav:           h.navGathering(acc, g, "prizes"),
 		Gathering:     *g,
 		Prizes:        prizes,
 		Winners:       winners,
 		PrizeGroups:   prizeGroups,
 		TotalQuantity: total,
-		Error:         drawRefusal(r.URL.Query().Get("draw")).Error(),
-	})
+		Error:         banner,
+	}, nil
+}
+
+// renderPrizes writes the list's body as JSON, wrapped in an html field
+// the page swaps in place. The fragment arrives escaped from
+// html/template, so it is safe to inject.
+func (h *Handler) renderPrizes(w http.ResponseWriter, r *http.Request, acc *model.Account, view web.PrizesView) {
+	html, err := h.render.Fragment("prizes", "prizes-body", view)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(struct {
+		HTML string `json:"html"`
+	}{HTML: html}); err != nil {
+		return
+	}
+}
+
+// prizesResult answers one of the list's actions: the refreshed list as
+// JSON for the page's fetch calls, or the redirect back to the list for a
+// plain form post — the no-JavaScript fallback. banner only travels with
+// the JSON answer; a refused draw on a plain post is redirected by
+// redirectDrawRefused instead.
+func (h *Handler) prizesResult(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, banner string) {
+	if !wantsJSON(r) {
+		http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+		return
+	}
+	view, err := h.prizesView(r.Context(), acc, g, banner)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	h.renderPrizes(w, r, acc, view)
 }
 
 // newPrizeForm renders the blank create form.
@@ -139,7 +213,8 @@ func (h *Handler) newPrizeForm(w http.ResponseWriter, r *http.Request) {
 
 // createPrize stores a prize tier submitted from the create form. A
 // blank position appends the tier after the gathering's current last
-// one.
+// one. The list's random generator posts here too, one tier per call,
+// and takes the refreshed list as its answer.
 func (h *Handler) createPrize(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -151,6 +226,12 @@ func (h *Handler) createPrize(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parsePrizeForm(r)
 	if msg != "" {
+		// The list's generators call create over the API with no form to
+		// re-render, so the message travels as the list's banner instead.
+		if wantsJSON(r) {
+			h.prizesResult(w, r, acc, g, msg)
+			return
+		}
 		h.renderPrizeFormError(w, r, acc, g, createPrizeView(g.ID, f.PrizeForm), msg)
 		return
 	}
@@ -177,10 +258,18 @@ func (h *Handler) createPrize(w http.ResponseWriter, r *http.Request) {
 		GroupID:     f.groupID,
 	}
 	if err := h.writePrize(r.Context(), g.ID, &prize, true); err != nil {
+		if wantsJSON(r) {
+			if errors.Is(err, errPrizeGroupMissing) {
+				h.prizesResult(w, r, acc, g, prizeGroupMissingMessage)
+				return
+			}
+			h.serverError(w, r, acc)
+			return
+		}
 		h.prizeWriteError(w, r, acc, g, createPrizeView(g.ID, f.PrizeForm), err)
 		return
 	}
-	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+	h.prizesResult(w, r, acc, g, "")
 }
 
 // editPrizeForm renders the edit form pre-filled with the prize tier.
@@ -238,6 +327,10 @@ func (h *Handler) updatePrize(w http.ResponseWriter, r *http.Request) {
 // (or no longer) one of the gathering's guest groups.
 var errPrizeGroupMissing = errors.New("prize group not in gathering")
 
+// prizeGroupMissingMessage is errPrizeGroupMissing written for the host,
+// shown on the form and as the list's banner alike.
+const prizeGroupMissingMessage = "找不到所選的限定群組，請重新選擇。"
+
 // writePrize creates or saves the prize tier and, when it is limited to a
 // guest group, confirms in the same transaction that the group belongs to
 // the gathering — the column carries no foreign key, see model.Prize. The
@@ -276,7 +369,7 @@ func (h *Handler) writePrize(ctx context.Context, gatheringID uuid.UUID, prize *
 // is a server error otherwise.
 func (h *Handler) prizeWriteError(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, view web.PrizeFormView, err error) {
 	if errors.Is(err, errPrizeGroupMissing) {
-		h.renderPrizeFormError(w, r, acc, g, view, "找不到所選的限定群組，請重新選擇。")
+		h.renderPrizeFormError(w, r, acc, g, view, prizeGroupMissingMessage)
 		return
 	}
 	h.serverError(w, r, acc)
@@ -300,7 +393,7 @@ func (h *Handler) deletePrize(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
-	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+	h.prizesResult(w, r, acc, g, "")
 }
 
 // updatePrizeStatus switches one prize tier's draw status from the
@@ -350,7 +443,7 @@ func (h *Handler) updatePrizeStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+	h.prizesResult(w, r, acc, g, "")
 }
 
 // demoteDrawingPrizes takes every 正在抽獎 tier of the gathering except
