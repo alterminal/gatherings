@@ -682,6 +682,8 @@
   }
   .draw-ctl-groups form { margin: 0; }
   .btn-ghost.draw-ctl-group {
+    position: relative;
+    overflow: hidden;
     width: 100%;
     padding: 16px 12px;
     border-width: 2px;
@@ -689,7 +691,30 @@
     font-size: 17px;
     overflow-wrap: anywhere;
     touch-action: manipulation;
+    /* A long press must not raise the phone's text-selection callout. */
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
   }
+  /* Choosing a group takes a deliberate long press, so the button fills
+     a bar along its bottom edge while the finger rests (--hold is driven
+     by the page script) and a plain tap leaves it empty. */
+  .btn-ghost.draw-ctl-group::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: var(--hold, 0%);
+    height: 4px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  .btn-ghost.draw-ctl-group.active::after { background: #fff; }
+  .btn-ghost.draw-ctl-group.holding { border-color: var(--accent); }
+  /* The long-press hint is only shown once the page script drives the
+     hold; without JavaScript a tap still posts the form directly. */
+  p.draw-ctl-hold-hint { display: none; margin: 0; font-size: 14px; }
+  #draw-ctl-body.hold-ready p.draw-ctl-hold-hint { display: block; }
   .btn-ghost.draw-ctl-group.active { border-color: var(--accent); background: var(--accent); color: #fff; }
   .btn-ghost.draw-ctl-group[disabled] { opacity: 0.6; cursor: default; }
   @media (max-width: 520px) {

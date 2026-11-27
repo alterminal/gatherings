@@ -27,10 +27,12 @@
   <span class="draw-ctl-label">正在抽獎</span>
   <h2 class="draw-ctl-name">{{.Prize.Name}}</h2>
   {{if eq .Prize.DrawMethod "group"}}
-  <!-- 群組抽獎：以按鈕列出活動的所有群組，按下即設定此獎項的群組；
-       選好群組前抽獎按鈕保持停用。 -->
+  <!-- 群組抽獎：以按鈕列出活動的所有群組，長按才會設定此獎項的群組，
+       單手拿手機的誤觸不會換組；選好群組前抽獎按鈕保持停用。 -->
   <span class="draw-ctl-quota">群組抽獎{{if not .Prize.GroupID}} · 尚未選擇群組{{end}}</span>
   {{if $.Groups}}
+  <!-- 提示只在 JavaScript 接手長按時出現；沒有 JavaScript 時按鈕照舊點一下就提交。 -->
+  <p class="sub draw-ctl-hold-hint">長按群組名稱約 0.7 秒才會切換，避免按錯。</p>
   {{$selected := ""}}{{with .Prize.GroupID}}{{$selected = .String}}{{end}}
   <div class="draw-ctl-groups">
     {{range $.Groups}}
@@ -94,6 +96,97 @@
   // busy keeps a second tap from racing the first: the server guards the
   // quota on its own, but the phone should not offer the button mid-draw.
   let busy = false;
+  // hold-ready turns on the long-press hint; without JavaScript the group
+  // buttons keep posting on a plain tap.
+  body.classList.add('hold-ready');
+
+  // A group button switches the tier's group, so a stray tap — easy with
+  // the phone held in one hand — would pick the wrong group. The pick
+  // only happens after a deliberate press: the bar along the button's
+  // bottom edge fills while the finger rests, and a tap, a cancelled
+  // press or a finger that wanders off clears it again.
+  const HOLD_MS = 700;
+  const HOLD_SLOP = 12;
+  let hold = null; // the press under way: { button, form, x, y, frame }
+  let held = null; // the form a finished long press asked to submit
+
+  function stopHold() {
+    if (!hold) {
+      return;
+    }
+    cancelAnimationFrame(hold.frame);
+    hold.button.classList.remove('holding');
+    hold.button.style.removeProperty('--hold');
+    hold = null;
+  }
+
+  body.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) {
+      return;
+    }
+    const button = event.target.closest('.draw-ctl-group');
+    if (!button || button.disabled || busy) {
+      return;
+    }
+    const form = button.closest('form[data-group-form]');
+    if (!form) {
+      return;
+    }
+    stopHold();
+    hold = { button, form, x: event.clientX, y: event.clientY, frame: 0 };
+    const start = performance.now();
+    button.classList.add('holding');
+    button.style.setProperty('--hold', '0%');
+    const step = (now) => {
+      if (!hold) {
+        return;
+      }
+      const ratio = Math.min((now - start) / HOLD_MS, 1);
+      button.style.setProperty('--hold', (ratio * 100).toFixed(1) + '%');
+      if (ratio < 1) {
+        hold.frame = requestAnimationFrame(step);
+        return;
+      }
+      const form = hold.form;
+      stopHold();
+      // Arm the submit listener for this form: the switch goes through.
+      held = form;
+      if (typeof form.requestSubmit === 'function') {
+        form.requestSubmit();
+      } else {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      }
+    };
+    hold.frame = requestAnimationFrame(step);
+  });
+
+  body.addEventListener('pointermove', (event) => {
+    if (!hold) {
+      return;
+    }
+    if (Math.abs(event.clientX - hold.x) > HOLD_SLOP || Math.abs(event.clientY - hold.y) > HOLD_SLOP) {
+      stopHold();
+    }
+  });
+  body.addEventListener('pointerup', stopHold);
+  body.addEventListener('pointercancel', stopHold);
+  // A long press on a phone also raises the text-selection callout.
+  body.addEventListener('contextmenu', (event) => {
+    if (event.target.closest('.draw-ctl-group')) {
+      event.preventDefault();
+    }
+  });
+  // Enter or Space on a focused group button arrives as a click with
+  // detail 0: that is deliberate by nature, so it needs no hold.
+  body.addEventListener('click', (event) => {
+    if (event.detail !== 0) {
+      return;
+    }
+    const button = event.target.closest('.draw-ctl-group');
+    if (button && !button.disabled && button.closest('form[data-group-form]')) {
+      held = button.closest('form[data-group-form]');
+    }
+  });
 
   // call sends one control action as the API call and swaps in the
   // refreshed body. The fragment arrives escaped from html/template, so
@@ -128,21 +221,28 @@
       return;
     }
     event.preventDefault();
-    if (busy) {
-      return;
-    }
-    if (form.matches('[data-draw-form]')) {
+    if (form.matches('[data-group-form]')) {
+      // A finished long press armed this form; a plain tap still reaches
+      // submit and must be swallowed so it cannot switch the group.
+      const armed = held === form;
+      held = null;
+      if (!armed || busy) {
+        return;
+      }
+      // The group buttons of one tier lock together: the first pick wins
+      // and a second press cannot race it to another group.
+      form.closest('.draw-ctl-groups').querySelectorAll('button').forEach((button) => {
+        button.disabled = true;
+      });
+    } else {
+      if (busy) {
+        return;
+      }
       // A phone tap can easily land twice: lock the draw button while the
       // call is in flight.
       const button = form.querySelector('button');
       button.disabled = true;
       button.textContent = '抽出中…';
-    } else {
-      // The group buttons of one tier lock together: the first tap wins
-      // and a second tap cannot race it to another group.
-      form.closest('.draw-ctl-groups').querySelectorAll('button').forEach((button) => {
-        button.disabled = true;
-      });
     }
     call(form.action, {
       method: 'POST',

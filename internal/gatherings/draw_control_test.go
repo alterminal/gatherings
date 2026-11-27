@@ -269,6 +269,7 @@ func TestDrawControlGroupPrizeShowsGroups(t *testing.T) {
 		`name="group_id" value="` + friends.ID.String() + `"`,
 		`class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">大學同學<`,
 		`class="btn-ghost draw-ctl-group" type="submit" aria-pressed="false">新郎親友<`,
+		"長按群組名稱",
 		`action="` + drawActionPath(g.ID.String(), prize.ID.String()) + `"`,
 		"抽出一位",
 	} {
