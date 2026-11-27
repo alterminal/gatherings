@@ -668,9 +668,55 @@
     letter-spacing: 0.08em;
     touch-action: manipulation;
   }
-  .draw-ctl-prize form .btn.draw-ctl-btn { margin-top: 0; }
   .btn.draw-ctl-btn[disabled] { opacity: 0.5; cursor: default; }
   .btn.draw-ctl-btn[disabled]:hover { background: var(--accent); }
+  /* Drawing is a slide rather than a tap: the thumb travels from the left
+     end of its track to the right end, and only a drag that reaches the
+     far end releases the prize. A stray tap springs back and draws
+     nothing. Without JavaScript the thumb still posts the form. */
+  .draw-ctl-slide {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 64px;
+    border-radius: 14px;
+    background: var(--accent);
+    overflow: hidden;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .draw-ctl-slide-text {
+    color: #fff;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+  }
+  .draw-ctl-slide-thumb {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: 68px;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--accent);
+    font-family: inherit;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: grab;
+    touch-action: none;
+    transition: transform 0.25s ease;
+  }
+  .draw-ctl-slide.sliding .draw-ctl-slide-thumb { transition: none; cursor: grabbing; }
+  .draw-ctl-slide-thumb[disabled] { opacity: 0.5; cursor: default; }
+  .draw-ctl-slide-thumb:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   /* A 群組 tier lists the gathering's guest groups as thumb-sized buttons;
      the tier's current group is filled in. */
   .draw-ctl-groups {

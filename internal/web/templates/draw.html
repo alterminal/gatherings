@@ -66,7 +66,12 @@
   {{else}}
   <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.Prize.ID}}/draw" data-draw-form>
     <input type="hidden" name="back" value="{{$.Back}}">
-    <button class="btn draw-ctl-btn" type="submit">抽出一位</button>
+    <!-- 抽獎是滑動而非點按：拇指從左端拖到右端才會抽出，
+         手機單手誤觸點一下不會抽。沒有 JavaScript 時點按仍會提交。 -->
+    <div class="draw-ctl-slide" data-slide>
+      <span class="draw-ctl-slide-text">滑動抽出一位</span>
+      <button class="draw-ctl-slide-thumb" type="submit" aria-label="滑動抽出">→</button>
+    </div>
   </form>
   {{end}}
 </section>
@@ -109,6 +114,33 @@
   const HOLD_SLOP = 12;
   let hold = null; // the press under way: { button, form, x, y, frame }
   let held = null; // the form a finished long press asked to submit
+
+  // The draw action is a slide too: the host drags the thumb across its
+  // track, and only a drag that reaches the far end releases the prize.
+  // A tap, or a drag let go half way, springs back and draws nothing.
+  const SLIDE_REACH = 0.8;
+  let slide = null; // the drag under way: { form, thumb, track, max, startX, dx }
+  let released = null; // the draw form a finished slide asked to submit
+
+  function endSlide(finished) {
+    if (!slide) {
+      return;
+    }
+    const current = slide;
+    slide = null;
+    current.track.classList.remove('sliding');
+    if (finished && current.max > 0 && current.dx >= current.max * SLIDE_REACH) {
+      released = current.form;
+      current.thumb.style.transform = 'translateX(' + current.max + 'px)';
+      if (typeof current.form.requestSubmit === 'function') {
+        current.form.requestSubmit();
+      } else {
+        current.form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      }
+      return;
+    }
+    current.thumb.style.transform = '';
+  }
 
   function stopHold() {
     if (!hold) {
@@ -160,7 +192,32 @@
     hold.frame = requestAnimationFrame(step);
   });
 
+  body.addEventListener('pointerdown', (event) => {
+    const thumb = event.target.closest('.draw-ctl-slide-thumb');
+    if (!thumb || thumb.disabled || busy) {
+      return;
+    }
+    const form = thumb.closest('form[data-draw-form]');
+    const track = thumb.closest('[data-slide]');
+    if (!form || !track) {
+      return;
+    }
+    // Keeps the phone from turning the drag into a page scroll or a text
+    // selection, and keeps the release from counting as a tap.
+    event.preventDefault();
+    thumb.setPointerCapture(event.pointerId);
+    const max = Math.max(track.getBoundingClientRect().width - thumb.offsetWidth - 8, 0);
+    slide = { form, thumb, track, max, startX: event.clientX, dx: 0 };
+    track.classList.add('sliding');
+    thumb.style.transform = 'translateX(0)';
+  });
+
   body.addEventListener('pointermove', (event) => {
+    if (slide) {
+      const dx = Math.min(Math.max(event.clientX - slide.startX, 0), slide.max);
+      slide.dx = dx;
+      slide.thumb.style.transform = 'translateX(' + dx + 'px)';
+    }
     if (!hold) {
       return;
     }
@@ -168,18 +225,29 @@
       stopHold();
     }
   });
-  body.addEventListener('pointerup', stopHold);
-  body.addEventListener('pointercancel', stopHold);
+  body.addEventListener('pointerup', () => {
+    stopHold();
+    endSlide(true);
+  });
+  body.addEventListener('pointercancel', () => {
+    stopHold();
+    endSlide(false);
+  });
   // A long press on a phone also raises the text-selection callout.
   body.addEventListener('contextmenu', (event) => {
     if (event.target.closest('.draw-ctl-group')) {
       event.preventDefault();
     }
   });
-  // Enter or Space on a focused group button arrives as a click with
-  // detail 0: that is deliberate by nature, so it needs no hold.
+  // Enter or Space on a focused control arrives as a click with detail 0:
+  // that is deliberate by nature, so it needs neither a hold nor a slide.
   body.addEventListener('click', (event) => {
     if (event.detail !== 0) {
+      return;
+    }
+    const thumb = event.target.closest('.draw-ctl-slide-thumb');
+    if (thumb && !thumb.disabled && thumb.closest('form[data-draw-form]')) {
+      released = thumb.closest('form[data-draw-form]');
       return;
     }
     const button = event.target.closest('.draw-ctl-group');
@@ -235,14 +303,21 @@
         button.disabled = true;
       });
     } else {
-      if (busy) {
+      // A finished slide arms the draw form; a tap on the thumb still
+      // reaches submit and must be swallowed so it cannot draw.
+      const ready = released === form;
+      released = null;
+      if (!ready || busy) {
         return;
       }
-      // A phone tap can easily land twice: lock the draw button while the
-      // call is in flight.
-      const button = form.querySelector('button');
-      button.disabled = true;
-      button.textContent = '抽出中…';
+      // Keep the control locked while the call is in flight.
+      form.querySelectorAll('button').forEach((button) => {
+        button.disabled = true;
+      });
+      const text = form.querySelector('.draw-ctl-slide-text');
+      if (text) {
+        text.textContent = '抽出中…';
+      }
     }
     call(form.action, {
       method: 'POST',

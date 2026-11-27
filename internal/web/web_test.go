@@ -410,8 +410,10 @@ func TestDrawControlBodyFragment(t *testing.T) {
 		"已抽 1 / 3 名",
 		"王小明",
 		`data-draw-form`,
+		`data-slide`,
+		`class="draw-ctl-slide-thumb"`,
 		`name="back" value="control"`,
-		"抽出一位",
+		"滑動抽出一位",
 	} {
 		if !strings.Contains(fragment, want) {
 			t.Errorf("片段缺少 %q", want)

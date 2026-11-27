@@ -92,7 +92,9 @@ func TestDrawControlShowsDrawingPrize(t *testing.T) {
 		"可抽賓客 1 位",
 		`action="` + drawActionPath(g.ID.String(), drawing.ID.String()) + `"`,
 		`name="back" value="` + drawBackControl + `"`,
-		"抽出一位",
+		`class="draw-ctl-slide" data-slide`,
+		`class="draw-ctl-slide-thumb" type="submit"`,
+		"滑動抽出一位",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("draw control missing %q", want)
