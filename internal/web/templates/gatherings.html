@@ -6,14 +6,14 @@
       <h1>我的活動</h1>
       <p class="sub">建立並管理你的活動；賓客簽到與抽獎功能將陸續加入。</p>
     </div>
-    <a class="btn inline" href="/gatherings/new">+ 建立活動</a>
+    <a class="btn inline create-gathering" href="/gatherings/new">+ 建立活動</a>
   </div>
   {{if .Gatherings}}
-  <ul class="gathering-list">
+  <ul class="gathering-list pick-list">
     {{range .Gatherings}}
     <li>
-      <div class="list-row">
-        <a class="gathering-item" href="/gatherings/{{.ID}}/edit">
+      <a class="gathering-item" href="/gatherings/{{.ID}}/dashboard">
+        <span class="gathering-main">
           <span class="gathering-name">{{.Name}}</span>
           <span class="gathering-meta">
             {{if or .StartsAt .EndsAt}}
@@ -21,16 +21,9 @@
             {{else}}時間未定{{end}}
           </span>
           {{with .Description}}<span class="gathering-desc">{{.}}</span>{{end}}
-        </a>
-        <div class="row-actions">
-          <a class="btn-ghost compact" href="/gatherings/{{.ID}}/dashboard">現場總覽</a>
-          <a class="btn-ghost compact" href="/gatherings/{{.ID}}/tables">桌次管理</a>
-          <a class="btn-ghost compact" href="/gatherings/{{.ID}}/guests">賓客管理</a>
-          <a class="btn-ghost compact" href="/gatherings/{{.ID}}/seating">座位安排</a>
-          <a class="btn-ghost compact" href="/gatherings/{{.ID}}/gifts">禮物登記</a>
-          <a class="btn-ghost compact" href="/gatherings/{{.ID}}/prizes">獎品管理</a>
-        </div>
-      </div>
+        </span>
+        <span class="btn inline gathering-select">選擇活動</span>
+      </a>
     </li>
     {{end}}
   </ul>

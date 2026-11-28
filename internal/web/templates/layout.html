@@ -802,6 +802,15 @@
     color: var(--muted);
     font-size: 13px;
   }
+  /* 我的活動（/gatherings）：每列只留一顆「選擇活動」，整列都可點；
+     活動名稱區可縮，按鈕不壓縮，手機上不會擠出畫面。 */
+  .pick-list .gathering-item {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .pick-list .gathering-main { flex: 1; min-width: 0; }
+  .pick-list .gathering-select { flex: none; }
   .list-row { display: flex; align-items: center; gap: 12px; }
   .list-row .gathering-item { flex: 1; min-width: 0; }
   .list-row form { margin: 0; }
@@ -1032,9 +1041,12 @@
     .list-head { flex-direction: column; }
     .list-head .row-actions { flex-wrap: wrap; }
     .seat-list li { flex-wrap: wrap; }
-    /* The gathering rows carry four feature buttons; let the actions
-       wrap under the name instead of overflowing the viewport. */
     .list-row { flex-wrap: wrap; }
+    /* 我的活動：標題在上、建立活動佔滿整行，選擇活動留在活動資訊右側
+       （空間不足時仍以整列可點作為主要操作）。 */
+    .list-head .create-gathering { width: 100%; }
+    .pick-list .gathering-item { gap: 12px; }
+    .pick-list .gathering-select { padding: 10px 14px; }
 
     /* 獎品管理頁（/gatherings/{id}/prizes）在手機上改為堆疊卡片：
        名稱與資訊佔滿整行，四個狀態切換排成兩欄的大按鈕，抽出一位放在

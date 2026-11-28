@@ -612,7 +612,7 @@ func TestDeleteTable(t *testing.T) {
 	}
 }
 
-func TestGatheringListLinksToTables(t *testing.T) {
+func TestDashboardLinksToTables(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -623,11 +623,11 @@ func TestGatheringListLinksToTables(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	srv.ServeHTTP(rec, get(dashboardBase(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if want := "href=\"" + tablesBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("gathering list missing tables link %q", want)
+		t.Errorf("dashboard missing tables link %q", want)
 	}
 }

@@ -222,8 +222,19 @@ func TestGatheringListLinksToDashboard(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	if want := "href=\"" + dashboardBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
+	body := rec.Body.String()
+	if want := "href=\"" + dashboardBase(g.ID) + "\""; !strings.Contains(body, want) {
 		t.Errorf("gathering list missing dashboard link %q", want)
+	}
+	// The list is a chooser: one 選擇活動 button per gathering, plus the
+	// create button in the header; the six per-section shortcuts are gone.
+	if !strings.Contains(body, "選擇活動") {
+		t.Error("gathering list missing 選擇活動 button")
+	}
+	for _, gone := range []string{"現場總覽", "桌次管理", "賓客管理", "座位安排", "禮物登記", "獎品管理"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("gathering list still renders the %q shortcut", gone)
+		}
 	}
 }
 

@@ -324,7 +324,7 @@ func TestSeatGuestOwnershipEnforced(t *testing.T) {
 	}
 }
 
-func TestGatheringListLinksToSeating(t *testing.T) {
+func TestDashboardLinksToSeating(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -335,11 +335,11 @@ func TestGatheringListLinksToSeating(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	srv.ServeHTTP(rec, get(dashboardBase(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if want := "href=\"" + seatingBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("gathering list missing seating link %q", want)
+		t.Errorf("dashboard missing seating link %q", want)
 	}
 }

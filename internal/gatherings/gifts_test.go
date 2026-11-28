@@ -452,7 +452,7 @@ func TestDeleteGift(t *testing.T) {
 	}
 }
 
-func TestGatheringListLinksToGifts(t *testing.T) {
+func TestDashboardLinksToGifts(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -463,11 +463,11 @@ func TestGatheringListLinksToGifts(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	srv.ServeHTTP(rec, get(dashboardBase(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if want := "href=\"" + giftsBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("gathering list missing gifts link %q", want)
+		t.Errorf("dashboard missing gifts link %q", want)
 	}
 }

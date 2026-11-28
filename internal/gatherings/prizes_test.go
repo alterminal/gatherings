@@ -791,7 +791,7 @@ func TestDeletePrize(t *testing.T) {
 	}
 }
 
-func TestGatheringListLinksToPrizes(t *testing.T) {
+func TestDashboardLinksToPrizes(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -802,11 +802,11 @@ func TestGatheringListLinksToPrizes(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	srv.ServeHTTP(rec, get(dashboardBase(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if want := "href=\"" + prizesBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("gathering list missing prizes link %q", want)
+		t.Errorf("dashboard missing prizes link %q", want)
 	}
 }

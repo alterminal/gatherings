@@ -651,7 +651,7 @@ func TestDeleteGuest(t *testing.T) {
 	}
 }
 
-func TestGatheringListLinksToGuests(t *testing.T) {
+func TestDashboardLinksToGuests(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -662,11 +662,11 @@ func TestGatheringListLinksToGuests(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	srv.ServeHTTP(rec, get(dashboardBase(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if want := "href=\"" + guestsBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("gathering list missing guests link %q", want)
+		t.Errorf("dashboard missing guests link %q", want)
 	}
 }
