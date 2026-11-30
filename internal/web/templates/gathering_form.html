@@ -1,8 +1,18 @@
 {{define "title"}}{{.Title}} · Gatherings{{end}}
 {{define "content"}}
 <div class="card wide">
-  <h1>{{.Title}}</h1>
-  <p class="sub">活動名稱必填；時間與描述可留空，之後再補。</p>
+  <div class="list-head">
+    <div>
+      <h1>{{.Title}}</h1>
+      <p class="sub">活動名稱必填；時間與描述可留空，之後再補。</p>
+      {{with .ExportAction}}<p class="sub">匯出檔含活動設定、桌次、群組、賓客與禮金，可到「我的活動」匯入成新活動。</p>{{end}}
+    </div>
+    {{with .ExportAction}}
+    <div class="row-actions">
+      <a class="btn-ghost" href="{{.}}">匯出活動資料（JSON）</a>
+    </div>
+    {{end}}
+  </div>
   {{with .Error}}<div class="alert">{{.}}</div>{{end}}
   <form class="form" method="post" action="{{.Action}}">
     <div class="field">
@@ -61,11 +71,5 @@
       <button class="btn inline" type="submit">{{.SubmitLabel}}</button>
     </div>
   </form>
-  {{with .ExportAction}}
-  <div class="form-actions export-actions">
-    <a class="btn-ghost" href="{{.}}">匯出活動資料（JSON）</a>
-    <span class="sub">包含活動設定、桌次、群組、賓客與禮金；可到「我的活動」匯入成新活動。</span>
-  </div>
-  {{end}}
 </div>
 {{end}}

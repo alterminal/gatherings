@@ -99,6 +99,15 @@ func TestRenderNav(t *testing.T) {
 			want: []string{`<aside class="sidebar">`, "匯入活動", `action="/gatherings/import"`, `accept=".json,application/json"`, "無法解析 JSON 檔案", "第 1 位賓客"},
 		},
 		{
+			page: "dashboard",
+			data: DashboardView{
+				Nav:       Nav{SignedIn: true, Label: "王小明"},
+				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
+				UpdatedAt: time.Now(),
+			},
+			want: []string{"現場總覽", "年終尾牙", `href="/gatherings/` + gid.String() + `/export"`, "匯出 JSON"},
+		},
+		{
 			// The random guest generator is a front-end convenience on the
 			// guest list: it posts to the regular create endpoint, so it
 			// renders even when the list is still empty.
