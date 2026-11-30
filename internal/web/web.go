@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "gatherings", "gathering_form", "gathering_import", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -222,11 +222,27 @@ type GatheringFormView struct {
 	// delete button posting there.
 	DeleteAction string
 
+	// ExportAction is set only when editing; the template renders a
+	// link downloading the gathering as JSON.
+	ExportAction string
+
 	// Error is an optional validation message shown above the fields.
 	Error string
 }
 
-// TablesView is the data for one gathering's table management page.
+// GatheringImportView drives the activity import form: the upload of a
+// JSON file exported from another gathering, which creates a new one.
+type GatheringImportView struct {
+	Nav
+
+	// Action is where the form posts: /gatherings/import.
+	Action string
+
+	// Error is an optional whole-file message shown above the fields.
+	Error string
+	// Problems are per-item validation messages, e.g. "第 3 位賓客：…".
+	Problems []string
+}
 type TablesView struct {
 	Nav
 

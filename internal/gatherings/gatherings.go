@@ -62,7 +62,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings", h.list)
 	mux.HandleFunc("GET /gatherings/new", h.newForm)
 	mux.HandleFunc("POST /gatherings", h.create)
+	// Import creates a new gathering from an exported JSON file; it sits
+	// beside /gatherings/new, before the {id} wildcard routes.
+	mux.HandleFunc("GET /gatherings/import", h.importActivityForm)
+	mux.HandleFunc("POST /gatherings/import", h.importActivity)
 	mux.HandleFunc("GET /gatherings/{id}/edit", h.editForm)
+	mux.HandleFunc("GET /gatherings/{id}/export", h.exportActivity)
 	mux.HandleFunc("POST /gatherings/{id}", h.update)
 	mux.HandleFunc("POST /gatherings/{id}/delete", h.delete)
 	h.registerDashboardRoutes(mux)
@@ -380,6 +385,7 @@ func editView(f web.GatheringForm, id uuid.UUID) web.GatheringFormView {
 		Title:        "編輯活動",
 		SubmitLabel:  "儲存變更",
 		DeleteAction: action + "/delete",
+		ExportAction: action + "/export",
 	}
 }
 

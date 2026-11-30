@@ -60,7 +60,7 @@ func TestRenderNav(t *testing.T) {
 		{
 			page: "gatherings",
 			data: GatheringsView{Nav: Nav{SignedIn: true, Label: "王小明"}},
-			want: []string{`<aside class="sidebar">`, "還沒有任何活動", `href="/gatherings/new"`},
+			want: []string{`<aside class="sidebar">`, "還沒有任何活動", `href="/gatherings/new"`, `href="/gatherings/import"`},
 		},
 		{
 			page: "gathering_form",
@@ -72,8 +72,8 @@ func TestRenderNav(t *testing.T) {
 				SubmitLabel: "建立活動",
 			},
 			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`, `name="text_color"`, `type="color"`, `name="checkin_account_label"`, `name="checkin_password_label"`},
-			// Delete is only rendered when editing.
-			notWant: []string{"刪除活動"},
+			// Delete and export are only rendered when editing.
+			notWant: []string{"刪除活動", "匯出活動資料"},
 		},
 		{
 			page: "gathering_form",
@@ -83,9 +83,20 @@ func TestRenderNav(t *testing.T) {
 				Title:        "編輯活動",
 				SubmitLabel:  "儲存變更",
 				DeleteAction: "/gatherings/08ecb7d8-92b1-4c69-a5c5-93a0959e6f82/delete",
+				ExportAction: "/gatherings/08ecb7d8-92b1-4c69-a5c5-93a0959e6f82/export",
 				Error:        "結束時間必須晚於開始時間。",
 			},
-			want: []string{"編輯活動", "儲存變更", "刪除活動", "/delete", "結束時間必須晚於開始時間。"},
+			want: []string{"編輯活動", "儲存變更", "刪除活動", "/delete", "結束時間必須晚於開始時間。", "匯出活動資料", "/export"},
+		},
+		{
+			page: "gathering_import",
+			data: GatheringImportView{
+				Nav:      Nav{SignedIn: true, Label: "王小明"},
+				Action:   "/gatherings/import",
+				Error:    "無法解析 JSON 檔案，請確認檔案內容未損毀。",
+				Problems: []string{"第 1 位賓客：請輸入賓客姓名。"},
+			},
+			want: []string{`<aside class="sidebar">`, "匯入活動", `action="/gatherings/import"`, `accept=".json,application/json"`, "無法解析 JSON 檔案", "第 1 位賓客"},
 		},
 		{
 			// The random guest generator is a front-end convenience on the

@@ -6,7 +6,10 @@
       <h1>我的活動</h1>
       <p class="sub">建立並管理你的活動；賓客簽到與抽獎功能將陸續加入。</p>
     </div>
-    <a class="btn inline create-gathering" href="/gatherings/new">+ 建立活動</a>
+    <div class="row-actions">
+      <a class="btn-ghost import-gathering" href="/gatherings/import">匯入活動</a>
+      <a class="btn inline create-gathering" href="/gatherings/new">+ 建立活動</a>
+    </div>
   </div>
   {{if .Gatherings}}
   <ul class="gathering-list pick-list">
