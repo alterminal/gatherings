@@ -38,9 +38,9 @@ type Handler struct {
 	sessions *session.Store
 	render   *web.Renderer
 
-	// screenRefresh is how often an open screen (大屏) re-reads the tiers
-	// being drawn; NewHandler sets the production interval and tests
-	// shorten it.
+	// screenRefresh is how often an open live page — the screen (大屏) and
+	// the draw control page — re-reads what it shows; NewHandler sets the
+	// production interval and tests shorten it.
 	screenRefresh time.Duration
 }
 

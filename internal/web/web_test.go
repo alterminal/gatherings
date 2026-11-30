@@ -386,6 +386,8 @@ func TestRenderNav(t *testing.T) {
 			// The draw control page drives its draw and group buttons
 			// through the API: the body container names the state URL and
 			// the script asks for the JSON answer instead of a redirect.
+			// It also names the events stream and the version of the body
+			// it was served, so the page follows the stage by itself.
 			page: "draw",
 			data: DrawControlView{
 				Nav:       Nav{Hidden: true},
@@ -396,10 +398,13 @@ func TestRenderNav(t *testing.T) {
 				}},
 				PoolSize: 1,
 				Back:     "control",
+				Version:  "abc123",
 			},
 			want: []string{
 				`id="draw-ctl-body"`,
 				`data-state-url="/gatherings/` + gid.String() + `/draw/state"`,
+				`data-events-url="/gatherings/` + gid.String() + `/draw/events"`,
+				`data-version="abc123"`,
 				`data-refresh`,
 				`headers: { Accept: 'application/json' }`,
 				"三獎：保溫杯",
@@ -413,7 +418,13 @@ func TestRenderNav(t *testing.T) {
 				// 抽出後先演大屏的中獎動畫，再換上 API 回傳的片段。
 				`startRolls()`,
 				`newWinners(html)`,
-				`apply(data.html, done)`,
+				`apply(data.html, data.version, done)`,
+				// 連上即時更新的串流，換上新內容前先比對版本，
+				// 不重換自己剛換上的那一份。
+				`new EventSource(eventsUrl)`,
+				`source.addEventListener('state'`,
+				`next.version === applied`,
+				`tryApply(update)`,
 				`winner.className = 'draw-roll-winner'`,
 				`roll.classList.add('draw-roll-reveal')`,
 				`roll.classList.add('draw-roll-spin')`,
@@ -723,6 +734,115 @@ for (const fallback of [boot(true), boot(false, false)]) {
 	cmd.Stdin = strings.NewReader(rec.Body.String())
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("煙花腳本測試失敗：%v\n%s", err, output)
+	}
+}
+
+// 執行控制頁腳本，驗證即時推送：重複的版本不重換內容、新版本才換上、
+// 壞掉的資料忽略、沒有版本的舊快取頁照樣接受第一份推送；無 Node 時略過。
+func TestRenderDrawControlStream(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("未安裝 Node，略過即時更新腳本行為測試")
+	}
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	r.Render(rec, http.StatusOK, "draw", DrawControlView{
+		Nav:       Nav{Hidden: true},
+		Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing},
+		Back:      "control",
+		Version:   "v1",
+	})
+	const script = `const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const html = require("node:fs").readFileSync(0, "utf8");
+const source = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+  .map(m => m[1]).find(code => code.includes("new EventSource(eventsUrl)"));
+assert.ok(source, "渲染後缺少即時更新腳本");
+
+function boot(version) {
+  const writes = [];
+  let markup = '<p id="initial">initial</p>';
+  const body = {
+    dataset: { stateUrl: "/g/1/draw/state", eventsUrl: "/g/1/draw/events", version },
+    classList: { add() {} },
+    addEventListener() {},
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    get innerHTML() { return markup; },
+    set innerHTML(value) { markup = value; writes.push(value); },
+  };
+  const refresh = { disabled: false, addEventListener() {} };
+  const canvas = { hidden: true, getContext: () => null };
+  const document = {
+    hidden: false,
+    getElementById: name => name === "draw-ctl-body" ? body : name === "draw-ctl-fireworks" ? canvas : null,
+    querySelector: selector => selector === "[data-refresh]" ? refresh : null,
+    createElement: tag => tag === "template" ? { content: { querySelectorAll: () => [] } } : {},
+    addEventListener() {},
+  };
+  const sources = [];
+  class EventSourceStub {
+    constructor(url) { this.url = url; this.handlers = {}; sources.push(this); }
+    addEventListener(name, callback) { (this.handlers[name] = this.handlers[name] || []).push(callback); }
+    emit(name, payload) { (this.handlers[name] || []).forEach(cb => cb({ data: payload })); }
+  }
+  const window = {
+    EventSource: EventSourceStub,
+    matchMedia: () => ({ matches: false }),
+    addEventListener() {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    performance: { now: () => 0 },
+    getComputedStyle: () => ({ transform: "none" }),
+    innerWidth: 400, innerHeight: 800, devicePixelRatio: 1,
+  };
+  vm.runInNewContext(source, {
+    window, document, EventSource: EventSourceStub,
+    setTimeout: () => 0,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    performance: { now: () => 0 },
+  });
+  return { body, writes, sources, emit(version, markup) { sources[0].emit("state", JSON.stringify({ html: markup, version })); } };
+}
+
+const page = boot("v1");
+assert.equal(page.sources.length, 1);
+assert.equal(page.sources[0].url, "/g/1/draw/events");
+
+page.emit("v1", "<p>same</p>");
+assert.equal(page.writes.length, 0, "重複的版本不應重換內容");
+
+page.emit("v2", "<p>new tier</p>");
+assert.equal(page.writes.length, 1, "新版本要換上新內容");
+assert.equal(page.body.innerHTML, "<p>new tier</p>");
+
+page.emit("v2", "<p>again</p>");
+assert.equal(page.writes.length, 1, "同一版本不重換");
+
+page.emit("v3", "<p>third</p>");
+assert.equal(page.writes.length, 2);
+
+page.sources[0].emit("state", "not json");
+assert.equal(page.writes.length, 2, "壞掉的資料要忽略");
+
+const legacy = boot("");
+assert.equal(legacy.body.dataset.version, "");
+legacy.emit("v9", "<p>legacy</p>");
+assert.equal(legacy.writes.length, 1, "舊快取頁照樣接受第一份推送");
+
+const stale = boot("v1");
+stale.emit("v4", "<p>fresh</p>");
+assert.equal(stale.writes.length, 1);
+console.log("ALL OK");
+`
+	cmd := exec.Command(node, "-e", script)
+	cmd.Stdin = strings.NewReader(rec.Body.String())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("即時更新腳本測試失敗：%v\n%s", err, output)
 	}
 }
 

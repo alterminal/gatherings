@@ -568,6 +568,12 @@ type DrawControlView struct {
 	// Error is a banner message shown above the tiers; set when a draw
 	// was refused, carried back by the ?draw= redirect parameter.
 	Error string
+
+	// Version fingerprints the body's state. The page carries the version
+	// of the body it was served, and every refreshed body travels with
+	// its own, so a live page can skip a push it already shows — the body
+	// its own action just brought in — instead of swapping it again.
+	Version string
 }
 
 // ScreenStatusView is the live part of the screen (大屏): the tiers being

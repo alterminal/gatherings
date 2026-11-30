@@ -15,12 +15,21 @@ package gatherings
 // after the change — which the page swaps in place, so a tap never costs a
 // full page load. A plain form post keeps the redirects as the
 // no-JavaScript fallback.
+//
+// It also follows the stage by itself: an SSE stream (/draw/events) pushes
+// the body whenever the tier being drawn, its group, the winners or the
+// pool change, so a tier a co-host switches on the prize page — or a group
+// picked on another phone — lands here without pressing 重新整理.
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -35,12 +44,21 @@ import (
 // keeps the prize list as the landing page.
 const drawBackControl = "control"
 
+// drawControlUpdate is one push of the control page's body: the fragment
+// and the version of the state it renders, so the page can tell a body it
+// already shows from a fresh one.
+type drawControlUpdate struct {
+	HTML    string `json:"html"`
+	Version string `json:"version"`
+}
+
 // registerDrawControlRoutes mounts the draw control routes on mux. They
 // nest under /gatherings/{id} and reuse the {id} and {prizeID} segment
 // names the gathering and prize routes already registered.
 func (h *Handler) registerDrawControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/draw", h.drawControl)
 	mux.HandleFunc("GET /gatherings/{id}/draw/state", h.drawControlState)
+	mux.HandleFunc("GET /gatherings/{id}/draw/events", h.drawControlEvents)
 	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/group", h.setPrizeGroup)
 }
 
@@ -86,6 +104,94 @@ func (h *Handler) drawControlState(w http.ResponseWriter, r *http.Request) {
 	h.renderDrawControl(w, r, acc, view)
 }
 
+// drawControlEvents streams the control page's body as Server-Sent Events:
+// the current body right away, then a fresh one whenever the tier being
+// drawn, its group, the winners or the pool change. The phone in the
+// host's hand therefore follows a tier a co-host switches on the prize
+// page — or a group picked on another device — without pressing 重新整理.
+// Each push carries the version of the state behind it, so the page can
+// drop a push it already shows.
+func (h *Handler) drawControlEvents(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		h.serverError(w, r, acc)
+		return
+	}
+
+	// An event stream must not be buffered: each write has to reach the
+	// phone as it happens.
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprint(w, "retry: 3000\n\n")
+	flusher.Flush()
+
+	ctx := r.Context()
+	last := ""
+	// update re-reads the page body and pushes it when it changed; it
+	// reports false once the stream can no longer continue.
+	update := func() bool {
+		// The gathering is re-read on every tick: the body also carries
+		// the event's own phase, so switching it to or from 抽獎中 has to
+		// reach the page like any other change.
+		var current model.Gathering
+		if err := h.db.WithContext(ctx).First(&current, "id = ?", g.ID).Error; err != nil {
+			return false
+		}
+		view, err := h.drawControlView(ctx, &current, "")
+		if err != nil {
+			return false
+		}
+		html, err := h.render.Fragment("draw", "draw-ctl-body", view)
+		if err != nil {
+			return false
+		}
+		if html == last {
+			// An idle comment keeps intermediaries from closing a stream
+			// that has nothing new to say.
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return false
+			}
+			flusher.Flush()
+			return true
+		}
+		last = html
+		payload, err := json.Marshal(drawControlUpdate{HTML: html, Version: view.Version})
+		if err != nil {
+			return false
+		}
+		if _, err := fmt.Fprintf(w, "event: state\ndata: %s\n\n", payload); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !update() {
+		return
+	}
+	ticker := time.NewTicker(h.screenRefresh)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !update() {
+				return
+			}
+		}
+	}
+}
+
 // drawControlView assembles the control page's body: the tiers being drawn
 // with the winners drawn so far, how many guests are left in the pool, a
 // 抽出一位 button per tier with open slots and, for a 群組 tier, the
@@ -121,7 +227,7 @@ func (h *Handler) drawControlView(ctx context.Context, g *model.Gathering, refus
 		}
 		break
 	}
-	return web.DrawControlView{
+	view := web.DrawControlView{
 		// The page is held in hand during the draw: no sidebar, only the
 		// back link to the dashboard the template carries itself.
 		Nav:       web.Nav{Hidden: true},
@@ -131,7 +237,28 @@ func (h *Handler) drawControlView(ctx context.Context, g *model.Gathering, refus
 		PoolSize:  len(pool),
 		Back:      drawBackControl,
 		Error:     refusal.Error(),
-	}, nil
+	}
+	version, err := drawControlVersion(view)
+	if err != nil {
+		return web.DrawControlView{}, err
+	}
+	view.Version = version
+	return view, nil
+}
+
+// drawControlVersion fingerprints the page body's state. The body a page
+// action answers with and the body the live stream pushes are rendered
+// from the same state, so they carry the same version, and the page can
+// skip a push it already shows instead of swapping it in again — which
+// would restart the cards' rolls right after a draw.
+func drawControlVersion(view web.DrawControlView) (string, error) {
+	// Version itself is still empty here: it is what this hash becomes.
+	payload, err := json.Marshal(view)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:8]), nil
 }
 
 // drawControlResult answers a draw or group action: the refreshed body as
@@ -162,8 +289,9 @@ func (h *Handler) drawControlResult(w http.ResponseWriter, r *http.Request, acc 
 }
 
 // renderDrawControl writes the control page's body as JSON, wrapped in an
-// html field the page swaps in place. The fragment arrives escaped from
-// html/template, so it is safe to inject.
+// html field the page swaps in place, with the version of the state it
+// rendered so the page can tell later pushes apart. The fragment arrives
+// escaped from html/template, so it is safe to inject.
 func (h *Handler) renderDrawControl(w http.ResponseWriter, r *http.Request, acc *model.Account, view web.DrawControlView) {
 	html, err := h.render.Fragment("draw", "draw-ctl-body", view)
 	if err != nil {
@@ -172,9 +300,7 @@ func (h *Handler) renderDrawControl(w http.ResponseWriter, r *http.Request, acc 
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(struct {
-		HTML string `json:"html"`
-	}{HTML: html}); err != nil {
+	if err := json.NewEncoder(w).Encode(drawControlUpdate{HTML: html, Version: view.Version}); err != nil {
 		return
 	}
 }

@@ -9,8 +9,12 @@
   </div>
   <h1>抽獎控制</h1>
   <!-- 抽獎與群組選擇都以 fetch 呼叫 API，回傳的內容原地換上；
-       停用 JavaScript 時表單照舊提交，伺服器再重導回本頁。 -->
-  <div id="draw-ctl-body" data-state-url="/gatherings/{{.Gathering.ID}}/draw/state">
+       停用 JavaScript 時表單照舊提交，伺服器再重導回本頁。
+       頁面也連上即時更新的串流：獎項或群組在別的裝置換了，
+       伺服器會把新的內容推過來，不必按重新整理。
+       data-version 是這份內容的版本，腳本用它跳過自己剛換上的那一份。 -->
+  <div id="draw-ctl-body" data-state-url="/gatherings/{{.Gathering.ID}}/draw/state"
+       data-events-url="/gatherings/{{.Gathering.ID}}/draw/events" data-version="{{.Version}}">
     {{template "draw-ctl-body" .}}
   </div>
 </div>
@@ -107,10 +111,17 @@
     return;
   }
   const stateUrl = body.dataset.stateUrl;
+  const eventsUrl = body.dataset.eventsUrl;
   const refresh = document.querySelector('[data-refresh]');
   // busy keeps a second tap from racing the first: the server guards the
   // quota on its own, but the phone should not offer the button mid-draw.
   let busy = false;
+  // applied is the version of the body on screen, and pending the newest
+  // body the stream pushed while the page was mid-action. The stream skips
+  // a push the page already shows — the body its own action just brought
+  // in — and holds the rest until nothing is being drawn or held.
+  let applied = body.dataset.version || '';
+  let pending = null;
   // hold-ready turns on the long-press hint; without JavaScript the group
   // buttons keep posting on a plain tap.
   body.classList.add('hold-ready');
@@ -405,14 +416,46 @@
     return wins;
   }
 
+  // tryApply takes a body the stream pushed: it drops one the page already
+  // shows, and waits while a draw is being revealed or a finger is on a
+  // control — pulling the markup away mid-gesture would lose the press.
+  // The newest body is kept and applied once the page is free again.
+  function tryApply(next) {
+    if (next.version && next.version === applied) {
+      return;
+    }
+    if (busy || hold || slide) {
+      pending = next;
+      return;
+    }
+    pending = null;
+    apply(next.html, next.version);
+  }
+
+  // flushPending takes the body a push had to leave for later now that the
+  // page is free again: a reveal that finished, or a gesture that ended
+  // without drawing, must not leave the page on the stale body.
+  function flushPending() {
+    if (!pending) {
+      return;
+    }
+    const next = pending;
+    pending = null;
+    tryApply(next);
+  }
+
   // apply runs the reveal for every fresh winner, then swaps in the new
   // body and rebuilds its rolls. busy stays on until the swap so a second
   // tap or a refresh cannot race the animation.
-  function apply(html, done) {
+  function apply(html, version, done) {
     const swap = () => {
       body.innerHTML = html;
+      applied = version || '';
       startRolls();
       busy = false;
+      // A body the stream pushed mid-draw is the fresher one: the page
+      // takes it now that nothing is being revealed or held.
+      flushPending();
       if (done) {
         done();
       }
@@ -422,6 +465,9 @@
       swap();
       return;
     }
+    // A reveal of its own, from a draw made on another device, is not
+    // under busy yet: hold the page for it, so a push cannot cut it short.
+    busy = true;
     let remaining = wins.length;
     function finished() {
       remaining--;
@@ -541,10 +587,12 @@
   body.addEventListener('pointerup', () => {
     stopHold();
     endSlide(true);
+    flushPending();
   });
   body.addEventListener('pointercancel', () => {
     stopHold();
     endSlide(false);
+    flushPending();
   });
   // A long press on a phone also raises the text-selection callout.
   body.addEventListener('contextmenu', (event) => {
@@ -587,7 +635,7 @@
         if (typeof data.html === 'string') {
           // apply keeps busy on until the animation has finished and the
           // refreshed body is in place.
-          apply(data.html, done);
+          apply(data.html, data.version, done);
           return;
         }
         busy = false;
@@ -601,6 +649,27 @@
   // The rolls are built by the script, so the cards start rolling as soon
   // as the page opens, exactly as on the big screen.
   startRolls();
+
+  // The page follows the stage on its own, like the 大屏: the server pushes
+  // the body whenever the tier being drawn, its group, the winners or the
+  // pool change, so a tier switched on the prize page — or a group picked
+  // on another phone — lands here without pressing 重新整理. EventSource
+  // reconnects by itself after a phone sleeping or a dropped connection.
+  if (window.EventSource && eventsUrl) {
+    const source = new EventSource(eventsUrl);
+    source.addEventListener('state', (event) => {
+      let update;
+      try {
+        update = JSON.parse(event.data);
+      } catch (err) {
+        return;
+      }
+      if (!update || typeof update.html !== 'string') {
+        return;
+      }
+      tryApply(update);
+    });
+  }
 
   // The forms are re-created with every swap, so the listeners sit on the
   // body container and catch their submits where they happen.

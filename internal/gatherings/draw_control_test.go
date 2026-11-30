@@ -5,6 +5,8 @@ package gatherings
 // package.
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"gatherings/internal/model"
 )
@@ -97,6 +100,10 @@ func TestDrawControlShowsDrawingPrize(t *testing.T) {
 		">李小美<",
 		`action="` + drawActionPath(g.ID.String(), drawing.ID.String()) + `"`,
 		`name="back" value="` + drawBackControl + `"`,
+		// 頁面自己連上即時更新的串流，並帶著手上這份內容的版本。
+		`data-events-url="` + drawControlPath(g.ID) + `/events"`,
+		`data-version="`,
+		`new EventSource(eventsUrl)`,
 		`class="draw-ctl-slide" data-slide`,
 		`class="draw-ctl-slide-thumb" type="submit"`,
 		"滑動抽出一位",
@@ -580,5 +587,278 @@ func TestSetPrizeGroupAPI(t *testing.T) {
 	}
 	if reloaded.GroupID == nil || *reloaded.GroupID != group.ID {
 		t.Errorf("group after set = %v, want %s", reloaded.GroupID, group.ID)
+	}
+}
+
+func TestDrawControlEventsRequiresSignIn(t *testing.T) {
+	srv := newServer(t, testDB(t))
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, drawControlPath(uuid.New())+"/events", nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+		t.Errorf("GET draw control events anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestDrawControlEventsOwnershipEnforced(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	_, ownerReq := signIn(t, db, "owner@example.com")
+	other, _ := signIn(t, db, "other@example.com")
+	foreign := model.Gathering{OwnerID: other.ID, Name: "別人的活動"}
+	if err := db.Create(&foreign).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(drawControlPath(foreign.ID)+"/events", ownerReq))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("foreign draw control events status = %d, want 404", rec.Code)
+	}
+}
+
+// openDrawControlEvents opens the control page's stream and returns its
+// reader; the request is cancelled and the body closed when the test ends.
+func openDrawControlEvents(t *testing.T, srv *httptest.Server, cookie string, gatheringID uuid.UUID) *bufio.Reader {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+drawControlPath(gatheringID)+"/events", nil)
+	if err != nil {
+		cancel()
+		t.Fatalf("build control events request: %v", err)
+	}
+	req.Header.Set("Cookie", cookie)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		cancel()
+		t.Fatalf("open control events: %v", err)
+	}
+	t.Cleanup(func() {
+		resp.Body.Close()
+		cancel()
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("control events status = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("control events content type = %q, want text/event-stream", ct)
+	}
+	return bufio.NewReader(resp.Body)
+}
+
+// readDrawControlEvent reads the next push of the control page's body,
+// skipping the keep-alive comments in between.
+func readDrawControlEvent(t *testing.T, r *bufio.Reader) drawControlUpdate {
+	t.Helper()
+	event := ""
+	var data strings.Builder
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read control event stream: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		switch {
+		case line == "":
+			if event == "state" && data.Len() > 0 {
+				var update drawControlUpdate
+				if err := json.Unmarshal([]byte(data.String()), &update); err != nil {
+					t.Fatalf("decode control event %q: %v", data.String(), err)
+				}
+				if update.HTML == "" {
+					t.Fatalf("control event without a body: %q", data.String())
+				}
+				return update
+			}
+			event = ""
+			data.Reset()
+		case strings.HasPrefix(line, "event: "):
+			event = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			data.WriteString(strings.TrimPrefix(line, "data: "))
+		}
+	}
+}
+
+// The control page follows the stage by itself: a group picked on another
+// phone, a tier another host switches on the prize page and a winner drawn
+// elsewhere all arrive on the stream, each with a new version.
+func TestDrawControlEventsPushChanges(t *testing.T) {
+	db := testDB(t)
+	srv := newDrawStreamServer(t, db, 20*time.Millisecond)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	family := model.GuestGroup{GatheringID: g.ID, Name: "新郎親友"}
+	friends := model.GuestGroup{GatheringID: g.ID, Name: "大學同學"}
+	for _, group := range []*model.GuestGroup{&family, &friends} {
+		if err := db.Create(group).Error; err != nil {
+			t.Fatalf("create group %q: %v", group.Name, err)
+		}
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "群組大獎", Quantity: 2, Position: 1,
+		Status: model.PrizeDrawing, DrawMethod: model.PrizeDrawGroup, GroupID: &family.ID}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	lee := model.Guest{GatheringID: g.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB", CheckinAt: &arrived}
+	for _, guest := range []*model.Guest{&wang, &lee} {
+		if err := db.Create(guest).Error; err != nil {
+			t.Fatalf("create guest %q: %v", guest.Name, err)
+		}
+	}
+	for _, member := range []model.GuestGroupMember{{GroupID: family.ID, GuestID: wang.ID}, {GroupID: friends.ID, GuestID: lee.ID}} {
+		if err := db.Create(&member).Error; err != nil {
+			t.Fatalf("create member: %v", err)
+		}
+	}
+
+	reader := openDrawControlEvents(t, srv, ownerReq.Header.Get("Cookie"), g.ID)
+
+	initial := readDrawControlEvent(t, reader)
+	for _, want := range []string{
+		"群組大獎",
+		"限 新郎親友 · 可抽 1 位",
+		`class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">新郎親友<`,
+	} {
+		if !strings.Contains(initial.HTML, want) {
+			t.Errorf("initial control event missing %q", want)
+		}
+	}
+	if initial.Version == "" {
+		t.Error("initial control event carries no version")
+	}
+
+	// A co-host picks another group for the tier on their own phone.
+	if err := db.Model(&prize).Update("group_id", friends.ID).Error; err != nil {
+		t.Fatalf("switch group: %v", err)
+	}
+	moved := readDrawControlEvent(t, reader)
+	for _, want := range []string{
+		"限 大學同學 · 可抽 1 位",
+		`class="btn-ghost draw-ctl-group active" type="submit" aria-pressed="true">大學同學<`,
+	} {
+		if !strings.Contains(moved.HTML, want) {
+			t.Errorf("event after the group switch missing %q", want)
+		}
+	}
+	if strings.Contains(moved.HTML, `aria-pressed="true">新郎親友<`) {
+		t.Error("event after the group switch still marks the old group")
+	}
+	if moved.Version == initial.Version {
+		t.Error("group switch left the version unchanged")
+	}
+
+	// The next tier goes on stage from the prize page: both updates commit
+	// together so the page never sees a half-switched state.
+	next := model.Prize{GatheringID: g.ID, Name: "頭獎：iPhone", Quantity: 1, Position: 2, Status: model.PrizeWaiting}
+	if err := db.Create(&next).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&prize).Update("status", model.PrizeDrawn).Error; err != nil {
+			return err
+		}
+		return tx.Model(&next).Update("status", model.PrizeDrawing).Error
+	})
+	if err != nil {
+		t.Fatalf("switch drawing tier: %v", err)
+	}
+	switched := readDrawControlEvent(t, reader)
+	for _, want := range []string{"頭獎：iPhone", "已抽 0 / 1 名", "可抽賓客"} {
+		if !strings.Contains(switched.HTML, want) {
+			t.Errorf("event after the tier switch missing %q", want)
+		}
+	}
+	if strings.Contains(switched.HTML, "群組大獎") {
+		t.Error("event after the tier switch still shows the old tier")
+	}
+	if switched.Version == moved.Version {
+		t.Error("tier switch left the version unchanged")
+	}
+
+	// A winner drawn on another device arrives here too, with the count.
+	winner := model.Winner{GatheringID: g.ID, PrizeID: next.ID, GuestID: &wang.ID, GuestName: wang.Name}
+	if err := db.Create(&winner).Error; err != nil {
+		t.Fatalf("create winner: %v", err)
+	}
+	drawn := readDrawControlEvent(t, reader)
+	for _, want := range []string{"王小明", "已抽 1 / 1 名", "名額已抽完", "可抽賓客 1 位"} {
+		if !strings.Contains(drawn.HTML, want) {
+			t.Errorf("event after a draw missing %q", want)
+		}
+	}
+}
+
+// The state API and the stream fingerprint the same state the same way, so
+// the page can drop a push that only repeats the body its own action
+// brought in — and the version the page was served matches its state.
+func TestDrawControlStateVersion(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 2, Status: model.PrizeDrawing}
+	if err := db.Create(&prize).Error; err != nil {
+		t.Fatalf("create prize: %v", err)
+	}
+	state := func() drawControlUpdate {
+		t.Helper()
+		req := get(drawControlPath(g.ID)+"/state", ownerReq)
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("state status = %d, want 200", rec.Code)
+		}
+		var update drawControlUpdate
+		if err := json.Unmarshal(rec.Body.Bytes(), &update); err != nil {
+			t.Fatalf("decode state body: %v", err)
+		}
+		if update.HTML == "" || update.Version == "" {
+			t.Fatalf("state body = %+v, want html and version", update)
+		}
+		return update
+	}
+
+	first := state()
+	if again := state(); again.Version != first.Version {
+		t.Errorf("version changed without a change: %q then %q", first.Version, again.Version)
+	}
+
+	// The page carries the version of the body it was served, so the push
+	// that only repeats that body is skipped instead of swapped in again.
+	req := get(drawControlPath(g.ID), ownerReq)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("page status = %d, want 200", rec.Code)
+	}
+	if want := `data-version="` + first.Version + `"`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("page missing %q", want)
+	}
+
+	// A winner drawn changes the state, and the version with it.
+	arrived := time.Now().Truncate(time.Microsecond)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	if err := db.Create(&wang).Error; err != nil {
+		t.Fatalf("create guest: %v", err)
+	}
+	winner := model.Winner{GatheringID: g.ID, PrizeID: prize.ID, GuestID: &wang.ID, GuestName: wang.Name}
+	if err := db.Create(&winner).Error; err != nil {
+		t.Fatalf("create winner: %v", err)
+	}
+	if drawn := state(); drawn.Version == first.Version {
+		t.Error("version unchanged after a draw")
 	}
 }
