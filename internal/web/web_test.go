@@ -116,7 +116,16 @@ func TestRenderNav(t *testing.T) {
 				Nav:       Nav{SignedIn: true, Label: "王小明"},
 				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
 			},
-			want: []string{"還沒有任何賓客", "隨機生成", `data-random-guests`, `data-action="/gatherings/` + gid.String() + `/guests"`, "document.querySelector('[data-random-guests]')"},
+			want: []string{
+				"還沒有任何賓客", "隨機生成", `data-random-guests`, `data-action="/gatherings/` + gid.String() + `/guests"`,
+				// 名單的操作走 API：容器帶著重新整理的狀態網址，表單帶著
+				// 委派用的記號與確認訊息，腳本改以 fetch 送出。
+				`id="guests-body"`,
+				`data-state-url="/gatherings/` + gid.String() + `/guests/state"`,
+				`data-refresh`,
+				"headers: { Accept: 'application/json' }",
+				"document.getElementById('guests-body')",
+			},
 		},
 		{
 			page: "guests",
@@ -126,7 +135,7 @@ func TestRenderNav(t *testing.T) {
 				Guests:         []model.Guest{{ID: tid, Name: "王小明", Account: "ABC234", Password: "XYZ789"}},
 				CheckedInCount: 0,
 			},
-			want: []string{"賓客管理", "王小明", "ABC234", "隨機生成", "位賓客"},
+			want: []string{"賓客管理", "王小明", "ABC234", "隨機生成", "位賓客", `data-guests-form`, `data-confirm=`, `/guests/` + tid.String() + `/delete`},
 		},
 		{
 			page: "guest_form",

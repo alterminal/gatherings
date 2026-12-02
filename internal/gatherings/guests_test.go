@@ -4,6 +4,7 @@ package gatherings
 // gatherings_test.go within the same package.
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -485,7 +486,7 @@ func TestCheckinAndUncheckinGuest(t *testing.T) {
 		"已簽到 1",
 		"未簽到",                  // 遲到中
 		"已簽到 2024-06-15 18:30", // 已到場
-		"/checkin\">", "/uncheckin\">",
+		"/checkin\" data-guests-form", "/uncheckin\" data-guests-form",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("guest list missing %q", want)
@@ -545,6 +546,90 @@ func TestCheckinAndUncheckinGuest(t *testing.T) {
 	srv.ServeHTTP(rec, get(base, ownerReq))
 	if body := rec.Body.String(); !strings.Contains(body, "已簽到 1") {
 		t.Error("header count after uncheckin does not show 已簽到 1")
+	}
+}
+
+// 賓客管理頁的操作走 API：回應帶 Accept: application/json 時回傳換新後的
+// 名單片段，而不是重導；表單本身仍是沒有 JavaScript 時的後備。
+func TestGuestActionsAPI(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	guest := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", PersonCount: 2}
+	doomed := model.Guest{GatheringID: g.ID, Name: "將被刪除", Account: "GONE01", Password: "BBBBBB", PersonCount: 1}
+	for _, x := range []*model.Guest{&guest, &doomed} {
+		if err := db.Create(x).Error; err != nil {
+			t.Fatalf("create guest %q: %v", x.Name, err)
+		}
+	}
+	base := guestsBase(g.ID)
+
+	// 簽到：回應就是最新的名單，帶著已簽到的時間與取消簽到按鈕。
+	html := callPageAPI(t, srv, post(t, base+"/"+guest.ID.String()+"/checkin", url.Values{}, ownerReq))
+	for _, want := range []string{"共 2 位賓客", "已簽到 1", base + "/" + guest.ID.String() + "/uncheckin"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed list after check-in missing %q", want)
+		}
+	}
+	var arrived model.Guest
+	if err := db.First(&arrived, guest.ID).Error; err != nil {
+		t.Fatalf("reload guest: %v", err)
+	}
+	if arrived.CheckinAt == nil {
+		t.Error("CheckinAt after API check-in is nil")
+	}
+
+	// 取消簽到：同一份名單換回未簽到，計數也歸零。
+	html = callPageAPI(t, srv, post(t, base+"/"+guest.ID.String()+"/uncheckin", url.Values{}, ownerReq))
+	for _, want := range []string{"已簽到 0", "未簽到", base + "/" + guest.ID.String() + "/checkin"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed list after undo missing %q", want)
+		}
+	}
+
+	// 刪除：回應是拿掉該列之後的名單，人數也跟著減少。
+	html = callPageAPI(t, srv, post(t, base+"/"+doomed.ID.String()+"/delete", url.Values{}, ownerReq))
+	if strings.Contains(html, "將被刪除") {
+		t.Error("refreshed list still shows the deleted guest")
+	}
+	if !strings.Contains(html, "共 1 位賓客") {
+		t.Error("refreshed list after delete missing the updated count")
+	}
+
+	// 隨機生成走的建立端點同樣以名單回應，新賓客直接出現在回應裡。
+	html = callPageAPI(t, srv, post(t, base, url.Values{"name": {"新賓客"}}, ownerReq))
+	for _, want := range []string{"新賓客", "共 2 位賓客"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("refreshed list after create missing %q", want)
+		}
+	}
+
+	// 重新整理：GET 狀態端點回傳同一份名單。
+	if html := callPageAPI(t, srv, get(base+"/state", ownerReq)); !strings.Contains(html, "新賓客") {
+		t.Error("state endpoint body missing the guest added last")
+	}
+
+	// 驗證失敗時，fetch 呼叫拿到 JSON 錯誤而不是整頁的表單。
+	rec := httptest.NewRecorder()
+	bad := post(t, base, url.Values{}, ownerReq)
+	bad.Header.Set("Accept", "application/json")
+	srv.ServeHTTP(rec, bad)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid create = %d, want 422", rec.Code)
+	}
+	var payload struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode error body: %v", err)
+	}
+	if payload.Error == "" {
+		t.Error("JSON error body is empty")
 	}
 }
 

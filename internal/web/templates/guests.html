@@ -1,72 +1,135 @@
 {{define "title"}}賓客管理 · {{.Gathering.Name}} · Gatherings{{end}}
 {{define "content"}}
 <div class="card wider">
-  <div class="list-head">
-    <div>
-      <h1>賓客管理</h1>
-      <p class="sub">{{.Gathering.Name}}{{if .Guests}} · 共 {{len .Guests}} 位賓客 · 已簽到 {{.CheckedInCount}}{{end}}</p>
-    </div>
-    <div class="row-actions">
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/groups">群組管理</a>
-      <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/guests/import">匯入賓客</a>
-      <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">+ 新增賓客</a>
-    </div>
+  <!-- 簽到、取消簽到、刪除與隨機生成都以 fetch 呼叫 API，伺服器回傳重新整理
+       後的頁面內容原地換上，不再整頁跳轉；停用 JavaScript 時表單照舊提交，
+       伺服器再重導回本頁。 -->
+  <div id="guests-body" data-state-url="/gatherings/{{.Gathering.ID}}/guests/state">
+    {{template "guests-body" .}}
   </div>
-  <form class="gen-bar" data-random-guests data-action="/gatherings/{{.Gathering.ID}}/guests">
-    <label class="gen-label" for="random-guest-count">隨機生成（測試用）</label>
-    <input class="gen-count" id="random-guest-count" name="count" type="number"
-           value="10" min="1" max="100" inputmode="numeric">
-    <span class="gen-unit">位賓客</span>
-    <button class="btn-ghost compact" type="submit">生成</button>
-    <span class="gen-status" role="status"></span>
-  </form>
-  {{if .Guests}}
-  <ul class="gathering-list">
-    {{range .Guests}}
-    <li>
-      <div class="list-row">
-        <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/edit">
-          <span class="gathering-name">{{.Name}}</span>
-          <span class="gathering-meta">座位人數 {{.PersonCount}} 人 · 帳號 <span class="code">{{.Account}}</span> · 密碼 <span class="code">{{.Password}}</span>{{with checkinTime .CheckinAt}} · <span class="checkin">已簽到 {{.}}</span>{{else}} · 未簽到{{end}}</span>
-        </a>
-        {{if .CheckinAt}}
-        <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/uncheckin">
-          <button class="btn-ghost compact" type="submit">取消簽到</button>
-        </form>
-        {{else}}
-        <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/checkin">
-          <button class="btn inline compact" type="submit">簽到</button>
-        </form>
-        {{end}}
-        <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/delete">
-          <button class="btn-danger compact" type="submit"
-                  onclick="return confirm('確定要刪除「{{.Name}}」嗎？此操作無法復原。');">刪除</button>
-        </form>
-      </div>
-    </li>
-    {{end}}
-  </ul>
-  {{else}}
-  <div class="empty">
-    <p class="empty-title">還沒有任何賓客</p>
-    <p class="sub">新增賓客即可產生簽到帳號與密碼；賓客報到與抽獎功能將陸續加入。</p>
-    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">新增第一位賓客</a>
-  </div>
-  {{end}}
 </div>
 {{end}}
+{{define "guests-body"}}
+<div class="list-head">
+  <div>
+    <h1>賓客管理</h1>
+    <p class="sub">{{.Gathering.Name}}{{if .Guests}} · 共 {{len .Guests}} 位賓客 · 已簽到 {{.CheckedInCount}}{{end}}</p>
+  </div>
+  <div class="row-actions">
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/groups">群組管理</a>
+    <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/guests/import">匯入賓客</a>
+    <!-- 重新整理同樣走 API：只換上最新的名單，不整頁跳轉。現場簽到可能
+         在別的裝置上發生，這個按鈕讓清單不必重新載入頁面就能追上。 -->
+    <button class="btn-ghost compact" type="button" data-refresh>重新整理</button>
+    <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">+ 新增賓客</a>
+  </div>
+</div>
+<form class="gen-bar" data-random-guests data-action="/gatherings/{{.Gathering.ID}}/guests">
+  <label class="gen-label" for="random-guest-count">隨機生成（測試用）</label>
+  <input class="gen-count" id="random-guest-count" name="count" type="number"
+         value="10" min="1" max="100" inputmode="numeric">
+  <span class="gen-unit">位賓客</span>
+  <button class="btn-ghost compact" type="submit">生成</button>
+  <span class="gen-status" role="status"></span>
+</form>
+{{if .Guests}}
+<ul class="gathering-list">
+  {{range .Guests}}
+  <li>
+    <div class="list-row">
+      <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/edit">
+        <span class="gathering-name">{{.Name}}</span>
+        <span class="gathering-meta">座位人數 {{.PersonCount}} 人 · 帳號 <span class="code">{{.Account}}</span> · 密碼 <span class="code">{{.Password}}</span>{{with checkinTime .CheckinAt}} · <span class="checkin">已簽到 {{.}}</span>{{else}} · 未簽到{{end}}</span>
+      </a>
+      {{if .CheckinAt}}
+      <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/uncheckin" data-guests-form>
+        <button class="btn-ghost compact" type="submit">取消簽到</button>
+      </form>
+      {{else}}
+      <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/checkin" data-guests-form>
+        <button class="btn inline compact" type="submit">簽到</button>
+      </form>
+      {{end}}
+      <form method="post" action="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/delete" data-guests-form
+            data-confirm="確定要刪除「{{.Name}}」嗎？此操作無法復原。">
+        <button class="btn-danger compact" type="submit">刪除</button>
+      </form>
+    </div>
+  </li>
+  {{end}}
+</ul>
+{{else}}
+<div class="empty">
+  <p class="empty-title">還沒有任何賓客</p>
+  <p class="sub">新增賓客即可產生簽到帳號與密碼；賓客報到與抽獎功能將陸續加入。</p>
+  <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">新增第一位賓客</a>
+</div>
+{{end}}{{end}}
 {{define "scripts"}}
 <script>
-// Random guests for testing (隨機生成): posts one random name per guest to
-// the regular create endpoint, letting the server generate the check-in
-// account and password, then reloads the list.
+// The guest list drives its actions through the API instead of full page
+// loads: check-in, undo check-in, delete and the random generator post with
+// fetch, and the server answers with the refreshed list, which is swapped in
+// place. The forms stay the fallback when JavaScript is off: they post
+// normally and the server redirects back here.
 (() => {
-  const form = document.querySelector('[data-random-guests]');
-  if (!form) return;
-  const count = form.querySelector('input[name="count"]');
-  const button = form.querySelector('button');
-  const status = form.querySelector('.gen-status');
+  const body = document.getElementById('guests-body');
+  if (!body) {
+    return;
+  }
+  const stateUrl = body.dataset.stateUrl;
+  // busy keeps a second action from racing the first: the server guards
+  // every change on its own, but the list should not be swapped twice.
+  let busy = false;
 
+  // swap replaces the list with the body the API sent back, keeping the
+  // random generator's count as typed. The fragment arrives escaped from
+  // html/template, so it is safe to inject.
+  function swap(html) {
+    const count = body.querySelector('.gen-count');
+    const value = count ? count.value : null;
+    body.innerHTML = html;
+    const next = body.querySelector('.gen-count');
+    if (next && value !== null) {
+      next.value = value;
+    }
+  }
+
+  function showStatus(className, text) {
+    const status = body.querySelector('.gen-status');
+    if (!status) {
+      return;
+    }
+    status.className = className;
+    status.textContent = text;
+  }
+
+  // call sends one action as the API call and swaps in the refreshed
+  // list. A failed call reloads the page so the host is never left with a
+  // stale row.
+  function call(url, init) {
+    busy = true;
+    return fetch(url, init)
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error('status ' + res.status);
+        }
+        return res.json();
+      })
+      .then((data) => {
+        if (typeof data.html !== 'string') {
+          throw new Error('missing body');
+        }
+        swap(data.html);
+        busy = false;
+      })
+      .catch(() => window.location.reload());
+  }
+
+  // Random guests for testing (隨機生成): posts one random name per guest to
+  // the regular create endpoint, letting the server generate the check-in
+  // account and password, then swaps in the last refreshed list instead of
+  // reloading the page.
   const surnames = '陳林黃張李王吳劉蔡楊許鄭謝洪邱曾廖賴徐周葉蘇莊江呂何蕭羅高潘簡朱鍾游詹沈傅彭余盧'.split('');
   const given = '志建俊雅美子怡家永淑明秀佩冠姿柏郁珮書思語芯'.split('');
   const given2 = '豪呈宇蓁玲婷軒宏慧芬霖君瑄綺誠惠翔瑋涵蓉珊傑均'.split('');
@@ -74,6 +137,11 @@
 
   const names = new Set();
   const randomName = () => {
+    // The page no longer reloads, so the pool of unused name triples would
+    // run dry after many batches: start over rather than loop forever.
+    if (names.size >= surnames.length * given.length * given2.length) {
+      names.clear();
+    }
     let name = '';
     do {
       name = pick(surnames) + pick(given) + pick(given2);
@@ -82,30 +150,90 @@
     return name;
   };
 
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
+  async function generate(form) {
+    const count = form.querySelector('input[name="count"]');
+    const button = form.querySelector('button');
     const total = Math.min(100, Math.max(1, parseInt(count.value, 10) || 1));
-    if (!confirm(`確定要新增 ${total} 位隨機賓客嗎？`)) return;
-
+    if (!window.confirm(`確定要新增 ${total} 位隨機賓客嗎？`)) {
+      return;
+    }
+    busy = true;
     button.disabled = true;
-    status.className = 'gen-status';
+    let html = '';
     for (let i = 0; i < total; i++) {
-      status.textContent = `生成中… ${i}/${total}`;
-      const body = new FormData();
-      body.append('name', randomName());
+      showStatus('gen-status', `生成中… ${i}/${total}`);
+      const payload = new FormData();
+      payload.append('name', randomName());
       try {
-        const response = await fetch(form.dataset.action, { method: 'POST', body });
-        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const response = await fetch(form.dataset.action, {
+          method: 'POST',
+          headers: { Accept: 'application/json' },
+          body: payload,
+        });
+        if (!response.ok) {
+          throw new Error('HTTP ' + response.status);
+        }
+        const data = await response.json();
+        if (typeof data.html === 'string') {
+          html = data.html;
+        }
       } catch (err) {
-        status.className = 'gen-status error';
-        status.textContent = `已新增 ${i} 位，第 ${i + 1} 位失敗（${err.message}）`;
-        button.disabled = false;
+        busy = false;
+        if (html) {
+          swap(html);
+        } else {
+          button.disabled = false;
+        }
+        showStatus('gen-status error', `已新增 ${i} 位，第 ${i + 1} 位失敗（${err.message}）`);
         return;
       }
     }
-    status.className = 'gen-status ok';
-    status.textContent = `已新增 ${total} 位，重新整理中…`;
-    location.reload();
+    busy = false;
+    swap(html);
+    showStatus('gen-status ok', `已新增 ${total} 位`);
+  }
+
+  // The forms are re-created with every swap, so the listeners sit on the
+  // body container and catch their submits where they happen.
+  body.addEventListener('submit', (event) => {
+    const form = event.target.closest('form[data-guests-form], form[data-random-guests]');
+    if (!form) {
+      return;
+    }
+    event.preventDefault();
+    if (busy) {
+      return;
+    }
+    if (form.matches('[data-random-guests]')) {
+      generate(form);
+      return;
+    }
+    if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+      return;
+    }
+    // Keep the row's controls locked while the call is in flight.
+    form.querySelectorAll('button').forEach((button) => {
+      button.disabled = true;
+    });
+    call(form.action, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: new URLSearchParams(new FormData(form)),
+    });
+  });
+
+  // 重新整理 pulls the same body from the state API, so a check-in made on
+  // another device shows up without a page reload.
+  body.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-refresh]');
+    if (!button || busy) {
+      return;
+    }
+    button.disabled = true;
+    call(stateUrl, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
   });
 })();
 </script>

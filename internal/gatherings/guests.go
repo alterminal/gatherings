@@ -4,9 +4,17 @@ package gatherings
 // the account's gatherings: listing, creating, editing and deleting the
 // gathering's guests and their check-in passwords, and marking guests
 // checked in.
+//
+// The list drives those actions over the API rather than by submitting
+// forms: a request sent with Accept: application/json is answered with the
+// refreshed list body, which the page swaps in place, so a check-in, an undo
+// or a delete never costs a full page load. A plain form post keeps the
+// redirects as the no-JavaScript fallback.
 
 import (
+	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -49,6 +57,7 @@ const (
 // already registered; the guest's own segment is {guestID}.
 func (h *Handler) registerGuestRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/guests", h.listGuests)
+	mux.HandleFunc("GET /gatherings/{id}/guests/state", h.guestsState)
 	mux.HandleFunc("GET /gatherings/{id}/guests/new", h.newGuestForm)
 	mux.HandleFunc("POST /gatherings/{id}/guests", h.createGuest)
 	// The literal "import" segments outrank the {guestID} wildcard of the
@@ -75,14 +84,39 @@ func (h *Handler) listGuests(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	view, err := h.guestsView(r.Context(), acc, g)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	h.render.Render(w, http.StatusOK, "guests", view)
+}
+
+// guestsState answers the list's 重新整理 button: the same body the page
+// renders, as JSON, so a list left open picks up a check-in made on another
+// device without a reload.
+func (h *Handler) guestsState(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	h.guestsResult(w, r, acc, g)
+}
+
+// guestsView loads the gathering's guests, accounts and passwords included,
+// with the checked-in count the header summarises.
+func (h *Handler) guestsView(ctx context.Context, acc *model.Account, g *model.Gathering) (web.GuestsView, error) {
 	var guests []model.Guest
-	err := h.db.WithContext(r.Context()).
+	err := h.db.WithContext(ctx).
 		Where("gathering_id = ?", g.ID).
 		Order("created_at ASC").
 		Find(&guests).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return web.GuestsView{}, err
 	}
 	checkedIn := 0
 	for _, guest := range guests {
@@ -90,12 +124,46 @@ func (h *Handler) listGuests(w http.ResponseWriter, r *http.Request) {
 			checkedIn++
 		}
 	}
-	h.render.Render(w, http.StatusOK, "guests", web.GuestsView{
+	return web.GuestsView{
 		Nav:            h.navGathering(acc, g, "guests"),
 		Gathering:      *g,
 		Guests:         guests,
 		CheckedInCount: checkedIn,
-	})
+	}, nil
+}
+
+// renderGuests writes the list's body as JSON, wrapped in an html field the
+// page swaps in place. The fragment arrives escaped from html/template, so it
+// is safe to inject.
+func (h *Handler) renderGuests(w http.ResponseWriter, r *http.Request, acc *model.Account, view web.GuestsView) {
+	html, err := h.render.Fragment("guests", "guests-body", view)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(struct {
+		HTML string `json:"html"`
+	}{HTML: html}); err != nil {
+		return
+	}
+}
+
+// guestsResult answers one of the list's actions: the refreshed list as JSON
+// for the page's fetch calls, or the redirect back to the list for a plain
+// form post — the no-JavaScript fallback.
+func (h *Handler) guestsResult(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering) {
+	if !wantsJSON(r) {
+		http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+		return
+	}
+	view, err := h.guestsView(r.Context(), acc, g)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	h.renderGuests(w, r, acc, view)
 }
 
 // newGuestForm renders the blank create form.
@@ -127,7 +195,7 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseGuestForm(r)
 	if msg != "" {
-		h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f.GuestForm), msg)
+		h.guestFormError(w, r, acc, g, createGuestView(g.ID, f.GuestForm), msg)
 		return
 	}
 
@@ -155,7 +223,7 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 		}
 		err := h.db.WithContext(r.Context()).Create(&guest).Error
 		if err == nil {
-			http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+			h.guestsResult(w, r, acc, g)
 			return
 		}
 		switch uniqueConstraint(err) {
@@ -163,13 +231,13 @@ func (h *Handler) createGuest(w http.ResponseWriter, r *http.Request) {
 			if f.Account == "" {
 				continue
 			}
-			h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f.GuestForm), dupAccountMsg)
+			h.guestFormError(w, r, acc, g, createGuestView(g.ID, f.GuestForm), dupAccountMsg)
 			return
 		case passwordUniqueIndex:
 			if f.Password == "" {
 				continue
 			}
-			h.renderGuestFormError(w, acc, g, createGuestView(g.ID, f.GuestForm), dupPasswordMsg)
+			h.guestFormError(w, r, acc, g, createGuestView(g.ID, f.GuestForm), dupPasswordMsg)
 			return
 		default:
 			h.serverError(w, r, acc)
@@ -215,7 +283,7 @@ func (h *Handler) updateGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseGuestForm(r)
 	if msg != "" {
-		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), msg)
+		h.guestFormError(w, r, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), msg)
 		return
 	}
 	guest.Name = f.Name
@@ -228,14 +296,14 @@ func (h *Handler) updateGuest(w http.ResponseWriter, r *http.Request) {
 	}
 	err := h.db.WithContext(r.Context()).Save(guest).Error
 	if err == nil {
-		http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+		h.guestsResult(w, r, acc, g)
 		return
 	}
 	switch uniqueConstraint(err) {
 	case accountUniqueIndex:
-		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), dupAccountMsg)
+		h.guestFormError(w, r, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), dupAccountMsg)
 	case passwordUniqueIndex:
-		h.renderGuestFormError(w, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), dupPasswordMsg)
+		h.guestFormError(w, r, acc, g, editGuestView(g.ID, guest.ID, f.GuestForm), dupPasswordMsg)
 	default:
 		h.serverError(w, r, acc)
 	}
@@ -259,7 +327,7 @@ func (h *Handler) deleteGuest(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
-	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+	h.guestsResult(w, r, acc, g)
 }
 
 // checkinGuest marks one of the gathering's guests as checked in, stamped
@@ -286,7 +354,7 @@ func (h *Handler) checkinGuest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+	h.guestsResult(w, r, acc, g)
 }
 
 // uncheckinGuest clears one of the gathering's guests' check-in time,
@@ -311,7 +379,7 @@ func (h *Handler) uncheckinGuest(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
-	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+	h.guestsResult(w, r, acc, g)
 }
 
 // ownedGuest loads the guest addressed by the route, provided it belongs
@@ -471,6 +539,23 @@ func formFromGuest(guest *model.Guest) web.GuestForm {
 		Password:    guest.Password,
 		PersonCount: strconv.Itoa(guest.PersonCount),
 	}
+}
+
+// guestFormError answers a rejected form: the message as JSON for the page's
+// fetch calls (the random generator takes this path when a generated code collides), or
+// the re-rendered form for a plain post — the no-JavaScript fallback.
+func (h *Handler) guestFormError(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, view web.GuestFormView, msg string) {
+	if wantsJSON(r) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		if err := json.NewEncoder(w).Encode(struct {
+			Error string `json:"error"`
+		}{Error: msg}); err != nil {
+			return
+		}
+		return
+	}
+	h.renderGuestFormError(w, acc, g, view, msg)
 }
 
 // renderGuestFormError re-renders the form with a validation message.
