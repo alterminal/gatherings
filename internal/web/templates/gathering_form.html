@@ -68,6 +68,13 @@
              value="{{.Form.FireworksScale}}" placeholder="1">
       <span class="form-hint">揭曉中獎者時煙花散開的範圍；1 為預設大小，數字越大越盛大，可填 0.5 到 2。</span>
     </div>
+    <div class="field">
+      <label for="fireworks_sparks">中獎煙花火花數（可選）</label>
+      <input id="fireworks_sparks" name="fireworks_sparks" type="number"
+             min="12" max="200" step="1" inputmode="numeric"
+             value="{{.Form.FireworksSparks}}" placeholder="48">
+      <span class="form-hint">每個爆點噴出的火花數量；留空為預設 48，可填 12 到 200，數字越大越濃密。</span>
+    </div>
     <div class="form-actions">
       {{with .DeleteAction}}
       <button class="btn-danger" type="submit" formaction="{{.}}"

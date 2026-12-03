@@ -171,3 +171,42 @@ func TestFireworksMultiplier(t *testing.T) {
 		t.Errorf("FireworksScale = %v, want the default %v", got.FireworksScale, DefaultFireworksScale)
 	}
 }
+
+// The 中獎煙花火花數 is bounded the same way: out-of-range values clamp to
+// the nearest bound and an unset value reads as the default.
+func TestFireworksSparkCount(t *testing.T) {
+	cases := []struct {
+		sparks int
+		want   int
+	}{
+		{0, DefaultFireworksSparks},
+		{3, MinFireworksSparks},
+		{MinFireworksSparks, MinFireworksSparks},
+		{120, 120},
+		{MaxFireworksSparks, MaxFireworksSparks},
+		{999, MaxFireworksSparks},
+	}
+	for _, tc := range cases {
+		g := Gathering{FireworksSparks: tc.sparks}
+		if got := g.FireworksSparkCount(); got != tc.want {
+			t.Errorf("FireworksSparkCount(%v) = %v, want %v", tc.sparks, got, tc.want)
+		}
+	}
+
+	db := testDB(t)
+	owner := Account{Email: "sparks@example.com"}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	g := Gathering{OwnerID: owner.ID, Name: "火花測試"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	var got Gathering
+	if err := db.First(&got, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	if got.FireworksSparks != DefaultFireworksSparks {
+		t.Errorf("FireworksSparks = %v, want the default %v", got.FireworksSparks, DefaultFireworksSparks)
+	}
+}

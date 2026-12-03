@@ -20,7 +20,8 @@
 </div>
 <!-- 揭曉中獎者時的煙花覆蓋全螢幕；畫布放在片段之外，換上新片段時不會被拆掉。 -->
 <canvas id="draw-ctl-fireworks" class="draw-fireworks" aria-hidden="true" hidden
-        data-fireworks-scale="{{.Gathering.FireworksMultiplier}}"></canvas>
+        data-fireworks-scale="{{.Gathering.FireworksMultiplier}}"
+        data-fireworks-sparks="{{.Gathering.FireworksSparkCount}}"></canvas>
 {{end}}
 {{define "draw-ctl-body"}}
 <p class="sub">{{.Gathering.Name}} · 可抽賓客 {{.PoolSize}} 位</p>
@@ -210,13 +211,18 @@
   let fireworksContext = null;
   let fireworksRAF = null;
   let sparks = [];
-  const sparkMax = 420;
   const fireworkColors = ['#fbbf24', '#fb7185', '#38bdf8', '#a78bfa', '#34d399'];
-  // 中獎煙花大小：活動設定的倍率，沒設定時沿用預設的 1 倍。
+  // 中獎煙花大小與火花數：活動設定的倍率與每個爆點的火花數量，
+  // 沒設定時沿用預設的 1 倍與 48 顆。三個爆點的總量跟著調整上限。
   const fireworkScale = (() => {
     const scale = fireworks ? Number.parseFloat(fireworks.dataset.fireworksScale) : NaN;
     return Number.isFinite(scale) && scale > 0 ? scale : 1;
   })();
+  const fireworkSparks = (() => {
+    const count = fireworks ? Number.parseInt(fireworks.dataset.fireworksSparks, 10) : NaN;
+    return Number.isInteger(count) && count > 0 ? count : 48;
+  })();
+  const sparkMax = Math.max(420, fireworkSparks * 3);
 
   function stopFireworks() {
     if (fireworksRAF !== null) {
@@ -305,8 +311,8 @@
     const now = window.performance.now();
     for (let b = 0; b < bursts.length; b++) {
       const color = fireworkColors[Math.floor(Math.random() * fireworkColors.length)];
-      for (let i = 0; i < 48; i++) {
-        const angle = Math.PI * 2 * i / 48;
+      for (let i = 0; i < fireworkSparks; i++) {
+        const angle = Math.PI * 2 * i / fireworkSparks;
         const speed = (180 + Math.random() * 220) * Math.min(window.innerWidth / 900, 1.4) * fireworkScale;
         sparks.push({
           x: bursts[b].x, y: bursts[b].y,

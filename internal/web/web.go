@@ -205,6 +205,10 @@ type GatheringForm struct {
 	// submission can be echoed back untouched; blank keeps the default.
 	FireworksScale string
 
+	// FireworksSparks is the 中獎煙花火花數 as the raw number the host
+	// typed, the sparks each burst sprays; blank keeps the default.
+	FireworksSparks string
+
 	// CheckinAccountLabel and CheckinPasswordLabel are the 簽到頁欄位標籤,
 	// empty when the check-in page keeps its default 簽到帳號 / 簽到密碼.
 	CheckinAccountLabel  string
@@ -522,6 +526,10 @@ type ScreenView struct {
 	// FireworksScale is the spread multiplier for the 中獎煙花 the screen
 	// paints when a winner is revealed; 1 is the stock size.
 	FireworksScale float64
+
+	// FireworksSparks is how many sparks each burst sprays on the screen;
+	// 48 is the stock backdrop.
+	FireworksSparks int
 
 	// EventsURL is the Server-Sent Events stream that pushes the screen's
 	// live part when the host switches prize statuses or draws a winner.

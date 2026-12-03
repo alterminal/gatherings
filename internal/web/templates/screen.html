@@ -1,6 +1,6 @@
 {{define "title"}}大屏 · Gatherings{{end}}
 {{define "content"}}
-<div class="draw-screen" data-fireworks-scale="{{.FireworksScale}}"{{with .TextColor}} style="--draw-text: {{.}}"{{end}}>
+<div class="draw-screen" data-fireworks-scale="{{.FireworksScale}}" data-fireworks-sparks="{{.FireworksSparks}}"{{with .TextColor}} style="--draw-text: {{.}}"{{end}}>
   <div id="screen-status" data-events-url="{{.EventsURL}}">
     {{template "screen-status" .}}
   </div>
@@ -146,14 +146,19 @@
     var fireworksContext = null;
     var fireworksRAF = null;
     var sparks = [];
-    var sparkMax = 420;
     var fireworkColors = ["#fbbf24", "#fb7185", "#38bdf8", "#a78bfa", "#34d399"];
-    // 中獎煙花大小：活動設定的倍率，沒設定時沿用預設的 1 倍。
+    // 中獎煙花大小與火花數：活動設定的倍率與每個爆點的火花數量，
+    // 沒設定時沿用預設的 1 倍與 48 顆。三個爆點的總量跟著調整上限。
+    var fireworkRoot = document.querySelector(".draw-screen");
     var fireworkScale = (function () {
-      var root = document.querySelector(".draw-screen");
-      var scale = root ? parseFloat(root.getAttribute("data-fireworks-scale")) : NaN;
+      var scale = fireworkRoot ? parseFloat(fireworkRoot.getAttribute("data-fireworks-scale")) : NaN;
       return isNaN(scale) || scale <= 0 ? 1 : scale;
     })();
+    var fireworkSparks = (function () {
+      var count = fireworkRoot ? parseInt(fireworkRoot.getAttribute("data-fireworks-sparks"), 10) : NaN;
+      return isNaN(count) || count <= 0 ? 48 : count;
+    })();
+    var sparkMax = Math.max(420, fireworkSparks * 3);
 
     function stopFireworks() {
       if (fireworksRAF !== null) {
@@ -241,8 +246,8 @@
       var now = window.performance.now();
       for (var b = 0; b < bursts.length; b++) {
         var color = fireworkColors[Math.floor(Math.random() * fireworkColors.length)];
-        for (var i = 0; i < 48; i++) {
-          var angle = Math.PI * 2 * i / 48;
+        for (var i = 0; i < fireworkSparks; i++) {
+          var angle = Math.PI * 2 * i / fireworkSparks;
           var speed = (180 + Math.random() * 220) * Math.min(window.innerWidth / 900, 1.4) * fireworkScale;
           sparks.push({
             x: bursts[b].x, y: bursts[b].y,

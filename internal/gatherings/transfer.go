@@ -64,6 +64,7 @@ type activityGathering struct {
 	Description          *string `json:"description,omitempty"`
 	TextColor            string  `json:"text_color,omitempty"`
 	FireworksScale       float64 `json:"fireworks_scale,omitempty"`
+	FireworksSparks      int     `json:"fireworks_sparks,omitempty"`
 	CheckinAccountLabel  string  `json:"checkin_account_label,omitempty"`
 	CheckinPasswordLabel string  `json:"checkin_password_label,omitempty"`
 	StartsAt             *string `json:"starts_at"`
@@ -183,6 +184,7 @@ func (h *Handler) activityFile(r *http.Request, g *model.Gathering) (activityFil
 			Description:          g.Description,
 			TextColor:            g.TextColor,
 			FireworksScale:       g.FireworksMultiplier(),
+			FireworksSparks:      g.FireworksSparkCount(),
 			CheckinAccountLabel:  g.CheckinAccountLabel,
 			CheckinPasswordLabel: g.CheckinPasswordLabel,
 			StartsAt:             activityTime(g.StartsAt),
@@ -453,6 +455,13 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 	if fireworksScale < model.MinFireworksScale || fireworksScale > model.MaxFireworksScale {
 		return plan, nil, "煙花大小必須是 0.5 到 2 之間的數字。"
 	}
+	fireworksSparks := gf.FireworksSparks
+	if fireworksSparks == 0 {
+		fireworksSparks = model.DefaultFireworksSparks
+	}
+	if fireworksSparks < model.MinFireworksSparks || fireworksSparks > model.MaxFireworksSparks {
+		return plan, nil, "火花數必須是 12 到 200 的整數。"
+	}
 	startsAt, ok := parseActivityTime(gf.StartsAt)
 	if !ok {
 		return plan, nil, "開始時間格式不正確。"
@@ -471,6 +480,7 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 		Description:          gf.Description,
 		TextColor:            gf.TextColor,
 		FireworksScale:       fireworksScale,
+		FireworksSparks:      fireworksSparks,
 		CheckinAccountLabel:  gf.CheckinAccountLabel,
 		CheckinPasswordLabel: gf.CheckinPasswordLabel,
 		StartsAt:             startsAt,

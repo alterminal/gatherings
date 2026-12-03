@@ -181,6 +181,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		Description:          descPtr(f.Description),
 		TextColor:            f.TextColor,
 		FireworksScale:       f.fireworksScale,
+		FireworksSparks:      f.fireworksSparks,
 		CheckinAccountLabel:  f.CheckinAccountLabel,
 		CheckinPasswordLabel: f.CheckinPasswordLabel,
 		StartsAt:             f.startsAt,
@@ -227,6 +228,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	g.Description = descPtr(f.Description)
 	g.TextColor = f.TextColor
 	g.FireworksScale = f.fireworksScale
+	g.FireworksSparks = f.fireworksSparks
 	g.CheckinAccountLabel = f.CheckinAccountLabel
 	g.CheckinPasswordLabel = f.CheckinPasswordLabel
 	g.StartsAt = f.startsAt
@@ -298,9 +300,10 @@ func (h *Handler) ownedGathering(w http.ResponseWriter, r *http.Request, acc *mo
 // raw field strings so the form can be re-rendered with the user's input.
 type form struct {
 	web.GatheringForm
-	startsAt       *time.Time
-	endsAt         *time.Time
-	fireworksScale float64
+	startsAt        *time.Time
+	endsAt          *time.Time
+	fireworksScale  float64
+	fireworksSparks int
 }
 
 // parseForm reads and validates the create/edit form. It returns the
@@ -317,6 +320,7 @@ func parseForm(r *http.Request) (form, string) {
 	// The 中獎煙花大小 stays raw until validation so a bad value can be
 	// echoed back into the form; blank means the default size.
 	f.FireworksScale = strings.TrimSpace(r.FormValue("fireworks_scale"))
+	f.FireworksSparks = strings.TrimSpace(r.FormValue("fireworks_sparks"))
 	// The colour picker always submits a value; only a ticked
 	// 使用自訂顏色 keeps it, so an unticked box clears the colour and the
 	// screen falls back to its default palette.
@@ -350,6 +354,15 @@ func parseForm(r *http.Request) (form, string) {
 			return f, "煙花大小必須是 0.5 到 2 之間的數字。"
 		}
 		f.fireworksScale = scale
+	}
+	if f.FireworksSparks == "" {
+		f.fireworksSparks = model.DefaultFireworksSparks
+	} else {
+		sparks, err := strconv.Atoi(f.FireworksSparks)
+		if err != nil || sparks < model.MinFireworksSparks || sparks > model.MaxFireworksSparks {
+			return f, "火花數必須是 12 到 200 的整數。"
+		}
+		f.fireworksSparks = sparks
 	}
 
 	var err error
@@ -416,6 +429,7 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 		Description:          desc,
 		TextColor:            g.TextColor,
 		FireworksScale:       strconv.FormatFloat(g.FireworksMultiplier(), 'f', -1, 64),
+		FireworksSparks:      strconv.Itoa(g.FireworksSparkCount()),
 		CheckinAccountLabel:  g.CheckinAccountLabel,
 		CheckinPasswordLabel: g.CheckinPasswordLabel,
 		StartsAt:             web.FormatDatetimeLocal(g.StartsAt),

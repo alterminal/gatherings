@@ -38,6 +38,12 @@ type Gathering struct {
 	// that predate it read as the default.
 	FireworksScale float64 `gorm:"not null;default:1" json:"fireworks_scale"`
 
+	// FireworksSparks is how many sparks each 中獎煙花 burst sprays when a
+	// winner is revealed: more sparks make a denser bloom, fewer a sparser
+	// one. The database defaults the column to 48, the stock backdrop, so
+	// rows that predate it read as the default.
+	FireworksSparks int `gorm:"not null;default:48" json:"fireworks_sparks"`
+
 	// CheckinAccountLabel and CheckinPasswordLabel are the host's wording
 	// for the check-in page's two credential fields, so an event can ask
 	// for "姓名" and "手機末四碼" instead of an account and a password.
@@ -106,6 +112,33 @@ const (
 	// chose one, including every row created before the column existed.
 	DefaultFireworksScale = 1.0
 )
+
+// The bounds of FireworksSparks: each reveal sprays one burst from each of
+// three points, so 12 is a sparse sprinkle and 200 a dense bloom.
+const (
+	// MinFireworksSparks is the fewest sparks a burst may have.
+	MinFireworksSparks = 12
+	// MaxFireworksSparks is the most sparks a burst may have.
+	MaxFireworksSparks = 200
+	// DefaultFireworksSparks is the burst size a gathering keeps when it
+	// never chose one, including every row created before the column.
+	DefaultFireworksSparks = 48
+)
+
+// FireworksSparkCount returns the sparks per 中獎煙花 burst, clamped to the
+// range the form and the import accept. A zero value — a row stored before
+// the column existed — reads as the default size.
+func (g Gathering) FireworksSparkCount() int {
+	switch {
+	case g.FireworksSparks <= 0:
+		return DefaultFireworksSparks
+	case g.FireworksSparks < MinFireworksSparks:
+		return MinFireworksSparks
+	case g.FireworksSparks > MaxFireworksSparks:
+		return MaxFireworksSparks
+	}
+	return g.FireworksSparks
+}
 
 // FireworksMultiplier returns the 中獎煙花 spread multiplier, clamped to
 // the range the form and the import accept. A zero value — a row stored
