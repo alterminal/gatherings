@@ -44,6 +44,14 @@ type Gathering struct {
 	// rows that predate it read as the default.
 	FireworksSparks int `gorm:"not null;default:48" json:"fireworks_sparks"`
 
+	// FireworksSparkScale is how big each spark of the 中獎煙花 is drawn —
+	// its dot, its tail and its glow — as a multiplier of the stock spark:
+	// 1 keeps the default, 0.5 a fine sprinkle and 3 a fat ember. It is
+	// independent of FireworksScale, which spreads the whole burst. The
+	// database defaults the column to 1 so rows that predate it read as
+	// the default.
+	FireworksSparkScale float64 `gorm:"not null;default:1" json:"fireworks_spark_scale"`
+
 	// CheckinAccountLabel and CheckinPasswordLabel are the host's wording
 	// for the check-in page's two credential fields, so an event can ask
 	// for "姓名" and "手機末四碼" instead of an account and a password.
@@ -125,6 +133,18 @@ const (
 	DefaultFireworksSparks = 48
 )
 
+// The bounds of FireworksSparkScale: how big each spark of a burst is
+// drawn, from a fine sprinkle to a fat ember.
+const (
+	// MinFireworksSparkScale is the smallest spark the form accepts.
+	MinFireworksSparkScale = 0.5
+	// MaxFireworksSparkScale is the largest spark the form accepts.
+	MaxFireworksSparkScale = 3.0
+	// DefaultFireworksSparkScale is the spark size a gathering keeps when
+	// it never chose one.
+	DefaultFireworksSparkScale = 1.0
+)
+
 // FireworksSparkCount returns the sparks per 中獎煙花 burst, clamped to the
 // range the form and the import accept. A zero value — a row stored before
 // the column existed — reads as the default size.
@@ -138,6 +158,22 @@ func (g Gathering) FireworksSparkCount() int {
 		return MaxFireworksSparks
 	}
 	return g.FireworksSparks
+}
+
+// FireworksSparkMultiplier returns the size multiplier each 中獎煙花 spark
+// is drawn with, clamped to the range the form and the import accept. A
+// zero value — a row stored before the column existed — reads as the stock
+// spark.
+func (g Gathering) FireworksSparkMultiplier() float64 {
+	switch {
+	case g.FireworksSparkScale <= 0:
+		return DefaultFireworksSparkScale
+	case g.FireworksSparkScale < MinFireworksSparkScale:
+		return MinFireworksSparkScale
+	case g.FireworksSparkScale > MaxFireworksSparkScale:
+		return MaxFireworksSparkScale
+	}
+	return g.FireworksSparkScale
 }
 
 // FireworksMultiplier returns the 中獎煙花 spread multiplier, clamped to

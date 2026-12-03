@@ -717,7 +717,7 @@ func TestDrawScreenUsesFireworksScale(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("draw screen status = %d, want 200", rec.Code)
 	}
-	for _, want := range []string{`data-fireworks-scale="1"`, `data-fireworks-sparks="48"`} {
+	for _, want := range []string{`data-fireworks-scale="1"`, `data-fireworks-sparks="48"`, `data-fireworks-spark-scale="1"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("draw screen missing %q", want)
 		}
@@ -725,6 +725,7 @@ func TestDrawScreenUsesFireworksScale(t *testing.T) {
 
 	g.FireworksScale = 1.7
 	g.FireworksSparks = 120
+	g.FireworksSparkScale = 2.4
 	if err := db.Save(&g).Error; err != nil {
 		t.Fatalf("store fireworks scale: %v", err)
 	}
@@ -733,7 +734,7 @@ func TestDrawScreenUsesFireworksScale(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("draw screen status = %d, want 200", rec.Code)
 	}
-	for _, want := range []string{`data-fireworks-scale="1.7"`, `data-fireworks-sparks="120"`} {
+	for _, want := range []string{`data-fireworks-scale="1.7"`, `data-fireworks-sparks="120"`, `data-fireworks-spark-scale="2.4"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("draw screen missing %q", want)
 		}

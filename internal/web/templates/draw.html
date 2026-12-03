@@ -21,7 +21,8 @@
 <!-- 揭曉中獎者時的煙花覆蓋全螢幕；畫布放在片段之外，換上新片段時不會被拆掉。 -->
 <canvas id="draw-ctl-fireworks" class="draw-fireworks" aria-hidden="true" hidden
         data-fireworks-scale="{{.Gathering.FireworksMultiplier}}"
-        data-fireworks-sparks="{{.Gathering.FireworksSparkCount}}"></canvas>
+        data-fireworks-sparks="{{.Gathering.FireworksSparkCount}}"
+        data-fireworks-spark-scale="{{.Gathering.FireworksSparkMultiplier}}"></canvas>
 {{end}}
 {{define "draw-ctl-body"}}
 <p class="sub">{{.Gathering.Name}} · 可抽賓客 {{.PoolSize}} 位</p>
@@ -222,6 +223,10 @@
     const count = fireworks ? Number.parseInt(fireworks.dataset.fireworksSparks, 10) : NaN;
     return Number.isInteger(count) && count > 0 ? count : 48;
   })();
+  const fireworkSparkScale = (() => {
+    const scale = fireworks ? Number.parseFloat(fireworks.dataset.fireworksSparkScale) : NaN;
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  })();
   const sparkMax = Math.max(420, fireworkSparks * 3);
 
   function stopFireworks() {
@@ -268,14 +273,14 @@
       ctx.strokeStyle = spark.color;
       ctx.fillStyle = spark.color;
       ctx.shadowColor = spark.color;
-      ctx.shadowBlur = 6;
-      ctx.lineWidth = 2;
+      ctx.shadowBlur = 6 * fireworkSparkScale;
+      ctx.lineWidth = 2 * fireworkSparkScale;
       ctx.beginPath();
       ctx.moveTo(spark.x + spark.vx * previous, spark.y + spark.vy * previous + 90 * tail * tail);
       ctx.lineTo(x, y);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+      ctx.arc(x, y, 1.8 * fireworkSparkScale, 0, Math.PI * 2);
       ctx.fill();
     }
     if (sparks.length > 0) {

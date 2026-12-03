@@ -75,6 +75,13 @@
              value="{{.Form.FireworksSparks}}" placeholder="48">
       <span class="form-hint">每個爆點噴出的火花數量；留空為預設 48，可填 12 到 200，數字越大越濃密。</span>
     </div>
+    <div class="field">
+      <label for="fireworks_spark_scale">中獎煙花火花大小（可選）</label>
+      <input id="fireworks_spark_scale" name="fireworks_spark_scale" type="number"
+             min="0.5" max="3" step="0.1" inputmode="decimal"
+             value="{{.Form.FireworksSparkScale}}" placeholder="1">
+      <span class="form-hint">每顆火花畫出來的粗細與光暈；留空為預設 1，可填 0.5 到 3，與上面的煙花大小（整體散開範圍）互不影響。</span>
+    </div>
     <div class="form-actions">
       {{with .DeleteAction}}
       <button class="btn-danger" type="submit" formaction="{{.}}"

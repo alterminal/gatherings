@@ -870,7 +870,7 @@ func TestDrawControlUsesFireworksScale(t *testing.T) {
 	srv := newServer(t, db)
 
 	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing, FireworksScale: 1.5, FireworksSparks: 90}
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing, FireworksScale: 1.5, FireworksSparks: 90, FireworksSparkScale: 2.2}
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
@@ -880,7 +880,7 @@ func TestDrawControlUsesFireworksScale(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("draw control status = %d, want 200", rec.Code)
 	}
-	for _, want := range []string{`data-fireworks-scale="1.5"`, `data-fireworks-sparks="90"`} {
+	for _, want := range []string{`data-fireworks-scale="1.5"`, `data-fireworks-sparks="90"`, `data-fireworks-spark-scale="2.2"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("draw control missing %q", want)
 		}

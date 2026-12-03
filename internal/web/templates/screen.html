@@ -1,6 +1,6 @@
 {{define "title"}}大屏 · Gatherings{{end}}
 {{define "content"}}
-<div class="draw-screen" data-fireworks-scale="{{.FireworksScale}}" data-fireworks-sparks="{{.FireworksSparks}}"{{with .TextColor}} style="--draw-text: {{.}}"{{end}}>
+<div class="draw-screen" data-fireworks-scale="{{.FireworksScale}}" data-fireworks-sparks="{{.FireworksSparks}}" data-fireworks-spark-scale="{{.FireworksSparkScale}}"{{with .TextColor}} style="--draw-text: {{.}}"{{end}}>
   <div id="screen-status" data-events-url="{{.EventsURL}}">
     {{template "screen-status" .}}
   </div>
@@ -158,6 +158,10 @@
       var count = fireworkRoot ? parseInt(fireworkRoot.getAttribute("data-fireworks-sparks"), 10) : NaN;
       return isNaN(count) || count <= 0 ? 48 : count;
     })();
+    var fireworkSparkScale = (function () {
+      var scale = fireworkRoot ? parseFloat(fireworkRoot.getAttribute("data-fireworks-spark-scale")) : NaN;
+      return isNaN(scale) || scale <= 0 ? 1 : scale;
+    })();
     var sparkMax = Math.max(420, fireworkSparks * 3);
 
     function stopFireworks() {
@@ -203,14 +207,14 @@
         ctx.strokeStyle = spark.color;
         ctx.fillStyle = spark.color;
         ctx.shadowColor = spark.color;
-        ctx.shadowBlur = 6;
-        ctx.lineWidth = 2;
+        ctx.shadowBlur = 6 * fireworkSparkScale;
+        ctx.lineWidth = 2 * fireworkSparkScale;
         ctx.beginPath();
         ctx.moveTo(spark.x + spark.vx * previous, spark.y + spark.vy * previous + 90 * tail * tail);
         ctx.lineTo(x, y);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+        ctx.arc(x, y, 1.8 * fireworkSparkScale, 0, Math.PI * 2);
         ctx.fill();
       }
       if (sparks.length > 0) {
