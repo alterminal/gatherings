@@ -131,3 +131,43 @@ func TestDeleteOwnerCascadesGatherings(t *testing.T) {
 		t.Errorf("other owner's gatherings = %d, want 1", count)
 	}
 }
+
+// The 中獎煙花大小 the form and the import accept is bounded; anything else
+// falls back to the nearest bound, and an unset value reads as the default.
+func TestFireworksMultiplier(t *testing.T) {
+	cases := []struct {
+		scale float64
+		want  float64
+	}{
+		{0, DefaultFireworksScale},
+		{0.2, MinFireworksScale},
+		{0.5, 0.5},
+		{1.3, 1.3},
+		{MaxFireworksScale, MaxFireworksScale},
+		{9, MaxFireworksScale},
+	}
+	for _, tc := range cases {
+		g := Gathering{FireworksScale: tc.scale}
+		if got := g.FireworksMultiplier(); got != tc.want {
+			t.Errorf("FireworksMultiplier(%v) = %v, want %v", tc.scale, got, tc.want)
+		}
+	}
+
+	// A fresh row keeps the column's default of one.
+	db := testDB(t)
+	owner := Account{Email: "scale@example.com"}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	g := Gathering{OwnerID: owner.ID, Name: "煙花測試"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	var got Gathering
+	if err := db.First(&got, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	if got.FireworksScale != DefaultFireworksScale {
+		t.Errorf("FireworksScale = %v, want the default %v", got.FireworksScale, DefaultFireworksScale)
+	}
+}

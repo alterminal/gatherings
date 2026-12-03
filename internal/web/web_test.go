@@ -71,7 +71,7 @@ func TestRenderNav(t *testing.T) {
 				Title:       "建立活動",
 				SubmitLabel: "建立活動",
 			},
-			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`, `name="text_color"`, `type="color"`, `name="checkin_account_label"`, `name="checkin_password_label"`},
+			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`, `name="text_color"`, `type="color"`, `name="fireworks_scale"`, `type="number"`, `name="checkin_account_label"`, `name="checkin_password_label"`},
 			// Delete and export are only rendered when editing.
 			notWant: []string{"刪除活動", "匯出活動資料"},
 		},
@@ -437,7 +437,8 @@ func TestRenderNav(t *testing.T) {
 				`winner.className = 'draw-roll-winner'`,
 				`roll.classList.add('draw-roll-reveal')`,
 				`roll.classList.add('draw-roll-spin')`,
-				`<canvas id="draw-ctl-fireworks" class="draw-fireworks" aria-hidden="true" hidden></canvas>`,
+				`<canvas id="draw-ctl-fireworks" class="draw-fireworks" aria-hidden="true" hidden`,
+				`data-fireworks-scale="1"></canvas>`,
 			},
 			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`},
 		},

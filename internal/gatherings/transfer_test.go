@@ -53,6 +53,7 @@ func seededActivity(t *testing.T, db *gorm.DB, ownerID uuid.UUID) *model.Gatheri
 		Name:                 "尾牙晚宴",
 		Description:          &desc,
 		TextColor:            "#123456",
+		FireworksScale:       1.4,
 		CheckinAccountLabel:  "姓名",
 		CheckinPasswordLabel: "手機末四碼",
 		StartsAt:             &start,
@@ -114,6 +115,7 @@ func TestExportActivity(t *testing.T) {
 		t.Errorf("format = %q v%d, want %q v%d", file.Format, file.Version, activityFormat, activityVersion)
 	}
 	if file.Gathering.Name != "尾牙晚宴" || file.Gathering.TextColor != "#123456" ||
+		file.Gathering.FireworksScale != 1.4 ||
 		file.Gathering.CheckinAccountLabel != "姓名" || file.Gathering.CheckinPasswordLabel != "手機末四碼" {
 		t.Errorf("gathering settings = %+v", file.Gathering)
 	}
@@ -183,6 +185,7 @@ func importBody(t *testing.T) []byte {
 			Name:                 "春酒宴",
 			Description:          &desc,
 			TextColor:            "#abcdef",
+			FireworksScale:       0.8,
 			CheckinAccountLabel:  "姓名",
 			CheckinPasswordLabel: "生日",
 			StartsAt:             &start,
@@ -231,7 +234,7 @@ func TestImportActivity(t *testing.T) {
 	if loc != "/gatherings/"+g.ID.String()+"/dashboard" {
 		t.Errorf("redirect = %q, want dashboard of %s", loc, g.ID)
 	}
-	if g.Name != "春酒宴" || g.TextColor != "#abcdef" {
+	if g.Name != "春酒宴" || g.TextColor != "#abcdef" || g.FireworksScale != 0.8 {
 		t.Errorf("settings = %+v", g)
 	}
 	if g.Status != model.GatheringNotStarted {
@@ -339,6 +342,15 @@ func TestImportActivityRejectsBadFiles(t *testing.T) {
 				return f
 			},
 			want: "檔案沒有活動名稱",
+		},
+		{
+			name: "fireworks scale out of range",
+			file: func(t *testing.T) activityFile {
+				f := base(t)
+				f.Gathering.FireworksScale = 3
+				return f
+			},
+			want: "煙花大小必須是 0.5 到 2",
 		},
 		{
 			name: "ends before starts",
@@ -481,6 +493,9 @@ func TestActivityRoundTrip(t *testing.T) {
 	}
 	if imported.Name != original.Name {
 		t.Errorf("name = %q, want %q", imported.Name, original.Name)
+	}
+	if imported.FireworksScale != original.FireworksScale {
+		t.Errorf("fireworks scale = %v, want %v", imported.FireworksScale, original.FireworksScale)
 	}
 	var tables, groups, guests, gifts int64
 	db.Model(&model.Table{}).Where("gathering_id = ?", imported.ID).Count(&tables)

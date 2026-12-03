@@ -862,3 +862,25 @@ func TestDrawControlStateVersion(t *testing.T) {
 		t.Error("version unchanged after a draw")
 	}
 }
+
+// The draw control page carries the activity's 中獎煙花大小 on the fireworks
+// canvas outside the swapped body, where the reveal reads it.
+func TestDrawControlUsesFireworksScale(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing, FireworksScale: 1.5}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(drawControlPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw control status = %d, want 200", rec.Code)
+	}
+	if want := `data-fireworks-scale="1.5"`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("draw control missing %q", want)
+	}
+}

@@ -63,6 +63,7 @@ type activityGathering struct {
 	Name                 string  `json:"name"`
 	Description          *string `json:"description,omitempty"`
 	TextColor            string  `json:"text_color,omitempty"`
+	FireworksScale       float64 `json:"fireworks_scale,omitempty"`
 	CheckinAccountLabel  string  `json:"checkin_account_label,omitempty"`
 	CheckinPasswordLabel string  `json:"checkin_password_label,omitempty"`
 	StartsAt             *string `json:"starts_at"`
@@ -181,6 +182,7 @@ func (h *Handler) activityFile(r *http.Request, g *model.Gathering) (activityFil
 			Name:                 g.Name,
 			Description:          g.Description,
 			TextColor:            g.TextColor,
+			FireworksScale:       g.FireworksMultiplier(),
 			CheckinAccountLabel:  g.CheckinAccountLabel,
 			CheckinPasswordLabel: g.CheckinPasswordLabel,
 			StartsAt:             activityTime(g.StartsAt),
@@ -442,6 +444,15 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 	if gf.TextColor != "" && !textColorPattern.MatchString(gf.TextColor) {
 		return plan, nil, "文字顏色格式不正確，請使用 #rrggbb。"
 	}
+	// A file written before 中獎煙花大小 existed has no value, which
+	// reads as the default; anything else must stay in the form's range.
+	fireworksScale := gf.FireworksScale
+	if fireworksScale == 0 {
+		fireworksScale = model.DefaultFireworksScale
+	}
+	if fireworksScale < model.MinFireworksScale || fireworksScale > model.MaxFireworksScale {
+		return plan, nil, "煙花大小必須是 0.5 到 2 之間的數字。"
+	}
 	startsAt, ok := parseActivityTime(gf.StartsAt)
 	if !ok {
 		return plan, nil, "開始時間格式不正確。"
@@ -459,6 +470,7 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 		Name:                 gf.Name,
 		Description:          gf.Description,
 		TextColor:            gf.TextColor,
+		FireworksScale:       fireworksScale,
 		CheckinAccountLabel:  gf.CheckinAccountLabel,
 		CheckinPasswordLabel: gf.CheckinPasswordLabel,
 		StartsAt:             startsAt,

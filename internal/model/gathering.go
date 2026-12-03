@@ -31,6 +31,13 @@ type Gathering struct {
 	// keeps the screen's default palette.
 	TextColor string `gorm:"size:7" json:"text_color,omitempty"`
 
+	// FireworksScale is how large the 中獎煙花 burst grows when a winner
+	// is revealed on the draw control page and the 大屏, as a multiplier
+	// of the default spread: 1 keeps the stock size, 0.5 a tight burst
+	// and 2 a wide one. The database defaults the column to 1 so rows
+	// that predate it read as the default.
+	FireworksScale float64 `gorm:"not null;default:1" json:"fireworks_scale"`
+
 	// CheckinAccountLabel and CheckinPasswordLabel are the host's wording
 	// for the check-in page's two credential fields, so an event can ask
 	// for "姓名" and "手機末四碼" instead of an account and a password.
@@ -85,6 +92,34 @@ func (s GatheringStatus) Label() string {
 	default:
 		return "未開始"
 	}
+}
+
+// The bounds of FireworksScale: the form accepts anything from a tight
+// burst to a wide one, and the drawing clamps anything else to the nearest
+// bound.
+const (
+	// MinFireworksScale is the smallest spread the form accepts.
+	MinFireworksScale = 0.5
+	// MaxFireworksScale is the largest spread the form accepts.
+	MaxFireworksScale = 2.0
+	// DefaultFireworksScale is the spread a gathering keeps when it never
+	// chose one, including every row created before the column existed.
+	DefaultFireworksScale = 1.0
+)
+
+// FireworksMultiplier returns the 中獎煙花 spread multiplier, clamped to
+// the range the form and the import accept. A zero value — a row stored
+// before the column existed — reads as the default size.
+func (g Gathering) FireworksMultiplier() float64 {
+	switch {
+	case g.FireworksScale <= 0:
+		return DefaultFireworksScale
+	case g.FireworksScale < MinFireworksScale:
+		return MinFireworksScale
+	case g.FireworksScale > MaxFireworksScale:
+		return MaxFireworksScale
+	}
+	return g.FireworksScale
 }
 
 // CheckinAccountFieldLabel returns the text the check-in page shows above

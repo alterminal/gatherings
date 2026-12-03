@@ -698,3 +698,39 @@ func TestDrawEventsAnnounceCheckins(t *testing.T) {
 		t.Errorf("re-check-in announcement = %q, want 李小美", got)
 	}
 }
+
+// The 中獎煙花大小 travels to the screen as the spread multiplier the
+// reveal reads from its fireworks canvas; a gathering that never chose one
+// keeps the default size.
+func TestDrawScreenUsesFireworksScale(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringDrawing}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	if want := `data-fireworks-scale="1"`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("draw screen missing %q", want)
+	}
+
+	g.FireworksScale = 1.7
+	if err := db.Save(&g).Error; err != nil {
+		t.Fatalf("store fireworks scale: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	if want := `data-fireworks-scale="1.7"`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("draw screen missing %q", want)
+	}
+}

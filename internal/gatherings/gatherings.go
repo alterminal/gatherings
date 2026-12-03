@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -179,6 +180,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		Name:                 f.Name,
 		Description:          descPtr(f.Description),
 		TextColor:            f.TextColor,
+		FireworksScale:       f.fireworksScale,
 		CheckinAccountLabel:  f.CheckinAccountLabel,
 		CheckinPasswordLabel: f.CheckinPasswordLabel,
 		StartsAt:             f.startsAt,
@@ -224,6 +226,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	g.Name = f.Name
 	g.Description = descPtr(f.Description)
 	g.TextColor = f.TextColor
+	g.FireworksScale = f.fireworksScale
 	g.CheckinAccountLabel = f.CheckinAccountLabel
 	g.CheckinPasswordLabel = f.CheckinPasswordLabel
 	g.StartsAt = f.startsAt
@@ -295,8 +298,9 @@ func (h *Handler) ownedGathering(w http.ResponseWriter, r *http.Request, acc *mo
 // raw field strings so the form can be re-rendered with the user's input.
 type form struct {
 	web.GatheringForm
-	startsAt *time.Time
-	endsAt   *time.Time
+	startsAt       *time.Time
+	endsAt         *time.Time
+	fireworksScale float64
 }
 
 // parseForm reads and validates the create/edit form. It returns the
@@ -310,6 +314,9 @@ func parseForm(r *http.Request) (form, string) {
 	f.CheckinPasswordLabel = strings.TrimSpace(r.FormValue("checkin_password_label"))
 	f.StartsAt = strings.TrimSpace(r.FormValue("starts_at"))
 	f.EndsAt = strings.TrimSpace(r.FormValue("ends_at"))
+	// The 中獎煙花大小 stays raw until validation so a bad value can be
+	// echoed back into the form; blank means the default size.
+	f.FireworksScale = strings.TrimSpace(r.FormValue("fireworks_scale"))
 	// The colour picker always submits a value; only a ticked
 	// 使用自訂顏色 keeps it, so an unticked box clears the colour and the
 	// screen falls back to its default palette.
@@ -334,6 +341,15 @@ func parseForm(r *http.Request) (form, string) {
 	}
 	if f.TextColor != "" && !textColorPattern.MatchString(f.TextColor) {
 		return f, "文字顏色格式不正確，請使用 #rrggbb。"
+	}
+	if f.FireworksScale == "" {
+		f.fireworksScale = model.DefaultFireworksScale
+	} else {
+		scale, err := strconv.ParseFloat(f.FireworksScale, 64)
+		if err != nil || scale < model.MinFireworksScale || scale > model.MaxFireworksScale {
+			return f, "煙花大小必須是 0.5 到 2 之間的數字。"
+		}
+		f.fireworksScale = scale
 	}
 
 	var err error
@@ -399,6 +415,7 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 		Name:                 g.Name,
 		Description:          desc,
 		TextColor:            g.TextColor,
+		FireworksScale:       strconv.FormatFloat(g.FireworksMultiplier(), 'f', -1, 64),
 		CheckinAccountLabel:  g.CheckinAccountLabel,
 		CheckinPasswordLabel: g.CheckinPasswordLabel,
 		StartsAt:             web.FormatDatetimeLocal(g.StartsAt),

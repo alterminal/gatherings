@@ -1,6 +1,6 @@
 {{define "title"}}大屏 · Gatherings{{end}}
 {{define "content"}}
-<div class="draw-screen"{{with .TextColor}} style="--draw-text: {{.}}"{{end}}>
+<div class="draw-screen" data-fireworks-scale="{{.FireworksScale}}"{{with .TextColor}} style="--draw-text: {{.}}"{{end}}>
   <div id="screen-status" data-events-url="{{.EventsURL}}">
     {{template "screen-status" .}}
   </div>
@@ -148,6 +148,12 @@
     var sparks = [];
     var sparkMax = 420;
     var fireworkColors = ["#fbbf24", "#fb7185", "#38bdf8", "#a78bfa", "#34d399"];
+    // 中獎煙花大小：活動設定的倍率，沒設定時沿用預設的 1 倍。
+    var fireworkScale = (function () {
+      var root = document.querySelector(".draw-screen");
+      var scale = root ? parseFloat(root.getAttribute("data-fireworks-scale")) : NaN;
+      return isNaN(scale) || scale <= 0 ? 1 : scale;
+    })();
 
     function stopFireworks() {
       if (fireworksRAF !== null) {
@@ -237,7 +243,7 @@
         var color = fireworkColors[Math.floor(Math.random() * fireworkColors.length)];
         for (var i = 0; i < 48; i++) {
           var angle = Math.PI * 2 * i / 48;
-          var speed = (180 + Math.random() * 220) * Math.min(window.innerWidth / 900, 1.4);
+          var speed = (180 + Math.random() * 220) * Math.min(window.innerWidth / 900, 1.4) * fireworkScale;
           sparks.push({
             x: bursts[b].x, y: bursts[b].y,
             vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,

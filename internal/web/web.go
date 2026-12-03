@@ -200,6 +200,11 @@ type GatheringForm struct {
 	// the screen keeps its default palette.
 	TextColor string
 
+	// FireworksScale is the 中獎煙花大小 as the raw number the host typed,
+	// a multiplier of the default spread. It stays a string so an invalid
+	// submission can be echoed back untouched; blank keeps the default.
+	FireworksScale string
+
 	// CheckinAccountLabel and CheckinPasswordLabel are the 簽到頁欄位標籤,
 	// empty when the check-in page keeps its default 簽到帳號 / 簽到密碼.
 	CheckinAccountLabel  string
@@ -513,6 +518,10 @@ type ScreenView struct {
 	// TextColor is the host's chosen colour for the screen's large type,
 	// blank when the gathering keeps the default palette.
 	TextColor string
+
+	// FireworksScale is the spread multiplier for the 中獎煙花 the screen
+	// paints when a winner is revealed; 1 is the stock size.
+	FireworksScale float64
 
 	// EventsURL is the Server-Sent Events stream that pushes the screen's
 	// live part when the host switches prize statuses or draws a winner.

@@ -61,6 +61,13 @@
       </div>
       <span class="form-hint">勾選後抽獎大屏的標題、獎項與姓名改用此顏色；未勾選則沿用預設配色。</span>
     </div>
+    <div class="field">
+      <label for="fireworks_scale">中獎煙花大小（可選）</label>
+      <input id="fireworks_scale" name="fireworks_scale" type="number"
+             min="0.5" max="2" step="0.1" inputmode="decimal"
+             value="{{.Form.FireworksScale}}" placeholder="1">
+      <span class="form-hint">揭曉中獎者時煙花散開的範圍；1 為預設大小，數字越大越盛大，可填 0.5 到 2。</span>
+    </div>
     <div class="form-actions">
       {{with .DeleteAction}}
       <button class="btn-danger" type="submit" formaction="{{.}}"

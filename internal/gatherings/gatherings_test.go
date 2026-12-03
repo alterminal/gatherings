@@ -206,6 +206,7 @@ func TestCreateGathering(t *testing.T) {
 		"ends_at":                {"2026-12-24T21:30"},
 		"use_text_color":         {"1"},
 		"text_color":             {"#FFCC00"},
+		"fireworks_scale":        {"1.6"},
 		"checkin_account_label":  {"姓名"},
 		"checkin_password_label": {"手機末四碼"},
 	}
@@ -230,6 +231,9 @@ func TestCreateGathering(t *testing.T) {
 	}
 	if g.CheckinAccountLabel != "姓名" || g.CheckinPasswordLabel != "手機末四碼" {
 		t.Errorf("check-in labels = %q/%q, want the submitted wording", g.CheckinAccountLabel, g.CheckinPasswordLabel)
+	}
+	if g.FireworksScale != 1.6 {
+		t.Errorf("FireworksScale = %v, want the submitted 1.6", g.FireworksScale)
 	}
 	wantStart, _ := time.ParseInLocation(web.DatetimeLocalLayout, "2026-12-24T18:00", time.Local)
 	wantEnd, _ := time.ParseInLocation(web.DatetimeLocalLayout, "2026-12-24T21:30", time.Local)
@@ -258,6 +262,10 @@ func TestCreateGathering(t *testing.T) {
 	// Left empty, the check-in labels fall back to the page's defaults.
 	if bare.CheckinAccountLabel != "" || bare.CheckinPasswordLabel != "" {
 		t.Errorf("check-in labels = %q/%q, want them empty", bare.CheckinAccountLabel, bare.CheckinPasswordLabel)
+	}
+	// Left empty, the fireworks keep the default size.
+	if bare.FireworksScale != model.DefaultFireworksScale {
+		t.Errorf("FireworksScale = %v, want the default %v", bare.FireworksScale, model.DefaultFireworksScale)
 	}
 	if bare.CheckinAccountFieldLabel() != "簽到帳號" || bare.CheckinPasswordFieldLabel() != "簽到密碼" {
 		t.Errorf("default labels = %q/%q, want 簽到帳號/簽到密碼", bare.CheckinAccountFieldLabel(), bare.CheckinPasswordFieldLabel())
@@ -298,6 +306,16 @@ func TestCreateValidation(t *testing.T) {
 			name:  "bad text colour",
 			form:  url.Values{"name": {"活動"}, "use_text_color": {"1"}, "text_color": {"royalblue"}},
 			error: "文字顏色格式不正確",
+		},
+		{
+			name:  "fireworks scale out of range",
+			form:  url.Values{"name": {"活動"}, "fireworks_scale": {"3"}},
+			error: "煙花大小必須是 0.5 到 2",
+		},
+		{
+			name:  "fireworks scale not a number",
+			form:  url.Values{"name": {"活動"}, "fireworks_scale": {"big"}},
+			error: "煙花大小必須是 0.5 到 2",
 		},
 		{
 			name:  "check-in account label too long",
@@ -346,7 +364,7 @@ func TestNewForm(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"建立活動", `action="/gatherings"`, `type="datetime-local"`, "登出"} {
+	for _, want := range []string{"建立活動", `action="/gatherings"`, `type="datetime-local"`, `name="fireworks_scale"`, "登出"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("create form missing %q", want)
 		}
@@ -363,7 +381,7 @@ func TestEditAndUpdate(t *testing.T) {
 	owner, req := signIn(t, db, "owner@example.com")
 	starts := time.Date(2026, 12, 24, 18, 0, 0, 0, time.Local)
 	g := model.Gathering{
-		OwnerID: owner.ID, Name: "舊名稱", StartsAt: &starts, TextColor: "#ffffff",
+		OwnerID: owner.ID, Name: "舊名稱", StartsAt: &starts, TextColor: "#ffffff", FireworksScale: 0.7,
 		CheckinAccountLabel: "姓名", CheckinPasswordLabel: "生日",
 	}
 	if err := db.Create(&g).Error; err != nil {
@@ -377,7 +395,7 @@ func TestEditAndUpdate(t *testing.T) {
 		t.Fatalf("edit form status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"舊名稱", `value="2026-12-24T18:00"`, "/gatherings/" + g.ID.String() + "/delete", `value="#ffffff"`, `value="1" checked`, `value="姓名"`, `value="生日"`} {
+	for _, want := range []string{"舊名稱", `value="2026-12-24T18:00"`, "/gatherings/" + g.ID.String() + "/delete", `value="#ffffff"`, `value="1" checked`, `value="姓名"`, `value="生日"`, `value="0.7"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("edit form missing %q", want)
 		}
@@ -415,6 +433,11 @@ func TestEditAndUpdate(t *testing.T) {
 		t.Errorf("check-in labels = %q/%q, want them cleared when omitted", got.CheckinAccountLabel, got.CheckinPasswordLabel)
 	}
 
+	// Omitting 中獎煙花大小 resets it to the default size.
+	if got.FireworksScale != model.DefaultFireworksScale {
+		t.Errorf("FireworksScale = %v, want the default %v when omitted", got.FireworksScale, model.DefaultFireworksScale)
+	}
+
 	// Ticking the box stores the picked colour.
 	withColor := url.Values{"name": {"新名稱"}, "use_text_color": {"1"}, "text_color": {"#123456"}}
 	rec = httptest.NewRecorder()
@@ -427,6 +450,20 @@ func TestEditAndUpdate(t *testing.T) {
 	}
 	if got.TextColor != "#123456" {
 		t.Errorf("TextColor = %q, want #123456", got.TextColor)
+	}
+
+	// A submitted 中獎煙花大小 is stored as typed.
+	withScale := url.Values{"name": {"新名稱"}, "fireworks_scale": {"1.9"}}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), withScale, req))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("update with fireworks scale status = %d, want 303", rec.Code)
+	}
+	if err := db.First(&got, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	if got.FireworksScale != 1.9 {
+		t.Errorf("FireworksScale = %v, want 1.9", got.FireworksScale)
 	}
 }
 
