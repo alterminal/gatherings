@@ -311,11 +311,22 @@
         }
         var names = [];
         for (var j = before; j < after.length; j++) {
-          names.push(after[j].textContent);
+          names.push(labelOf(after[j]));
         }
         wins.push({ roll: roll, names: names });
       }
       return wins;
+    }
+
+    // labelOf 讀出得獎名單一項的姓名與帳號。帳號在名字下方以較小字級
+    // 顯示，供同名賓客辨識；舊紀錄可能沒有帳號。
+    function labelOf(item) {
+      var name = item.querySelector(".draw-winner-name");
+      var account = item.querySelector(".draw-winner-account");
+      return {
+        name: name ? name.textContent : item.textContent,
+        account: account ? account.textContent : ""
+      };
     }
 
     // celebrate 從跑馬燈目前的位置接手，改由腳本逐格推進並加速，
@@ -326,7 +337,7 @@
         roll.classList.add("draw-roll-reveal");
         var winner = document.createElement("span");
         winner.className = "draw-roll-winner";
-        winner.textContent = names.join("、");
+        fillWinner(winner, names);
         roll.appendChild(winner);
         showFireworks(roll);
         setTimeout(done, revealHold);
@@ -370,6 +381,29 @@
         reveal();
       }
       window.requestAnimationFrame(frame);
+    }
+
+    // fillWinner 把揭曉的名字寫進軌道：每位中獎者一組，帳號以較小字級
+    // 放在名字下方。全部以 textContent 寫入，不經 HTML 解析。
+    function fillWinner(el, names) {
+      for (var i = 0; i < names.length; i++) {
+        if (i > 0) {
+          el.appendChild(document.createTextNode("、"));
+        }
+        var item = document.createElement("span");
+        item.className = "draw-roll-winner-item";
+        var name = document.createElement("span");
+        name.className = "draw-roll-winner-name";
+        name.textContent = names[i].name;
+        item.appendChild(name);
+        if (names[i].account) {
+          var account = document.createElement("span");
+          account.className = "draw-roll-winner-account";
+          account.textContent = names[i].account;
+          item.appendChild(account);
+        }
+        el.appendChild(item);
+      }
     }
 
     // prizeCards 以 data-prize-id 索引區塊內的獎項卡，供前後片段比對
@@ -516,7 +550,7 @@
   <li class="draw-prize" data-prize-id="{{.Prize.ID}}">
     <span class="draw-prize-name">{{.Prize.Name}}</span>
     <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}}{{end}}</span>
-    {{if .Winners}}<p class="draw-winners">{{range .Winners}}<span class="draw-winner">{{.}}</span>{{end}}</p>{{end}}
+    {{if .Winners}}<p class="draw-winners">{{range .Winners}}<span class="draw-winner"><span class="draw-winner-name">{{.Name}}</span>{{with .Account}}<span class="draw-winner-account">{{.}}</span>{{end}}</span>{{end}}</p>{{end}}
     {{if and .Pool (lt (len .Winners) .Prize.Quantity)}}<span class="draw-roll" aria-hidden="true">{{index .Pool 0}}</span>{{end}}
     {{if .Pool}}<ul class="draw-guests" hidden>
       {{range .Pool}}<li>{{.}}</li>{{end}}

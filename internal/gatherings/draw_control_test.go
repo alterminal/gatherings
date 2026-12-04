@@ -75,7 +75,7 @@ func TestDrawControlShowsDrawingPrize(t *testing.T) {
 			t.Fatalf("create guest %q: %v", guest.Name, err)
 		}
 	}
-	winner := model.Winner{GatheringID: g.ID, PrizeID: drawing.ID, GuestID: &wang.ID, GuestName: wang.Name}
+	winner := model.Winner{GatheringID: g.ID, PrizeID: drawing.ID, GuestID: &wang.ID, GuestName: wang.Name, GuestAccount: wang.Account}
 	if err := db.Create(&winner).Error; err != nil {
 		t.Fatalf("create winner: %v", err)
 	}
@@ -91,7 +91,9 @@ func TestDrawControlShowsDrawingPrize(t *testing.T) {
 		"返回控制面板",
 		"三獎：保溫杯",
 		"已抽 1 / 3 名",
-		"王小明",
+		// 控制頁的中獎名單與大屏一樣，在姓名下方帶小字帳號。
+		`class="draw-ctl-winner-name">王小明`,
+		`class="draw-ctl-winner-account">WANG01`,
 		"可抽賓客 1 位",
 		// 與大屏相同的跑馬燈：卡片帶著候選賓客，抽出後在原地揭曉。
 		`data-prize-id="` + drawing.ID.String() + `"`,

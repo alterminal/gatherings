@@ -476,7 +476,7 @@ func TestDrawControlBodyFragment(t *testing.T) {
 		Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing},
 		Prizes: []StagedPrize{{
 			Prize:   model.Prize{ID: tid, Name: "三獎：保溫杯", Quantity: 3, Status: model.PrizeDrawing},
-			Winners: []string{"王小明"},
+			Winners: []WinnerLabel{{Name: "王小明", Account: "WANG01"}},
 			Pool:    []string{"李小美"},
 		}},
 		PoolSize: 1,
@@ -561,14 +561,14 @@ func TestRenderScreenMarquee(t *testing.T) {
 	cases := []struct {
 		name     string
 		guests   []string
-		winners  []string
+		winners  []WinnerLabel
 		wantRoll bool
 	}{
 		{name: "單一嘉賓", guests: []string{"王小明"}, wantRoll: true},
 		{name: "多位嘉賓", guests: []string{"王小明", "李小美", "陳大同"}, wantRoll: true},
 		{name: "姓名安全轉義", guests: []string{`<img src=x onerror=alert(1)>`}, wantRoll: true},
 		{name: "候選名單為空"},
-		{name: "名額已滿", guests: []string{"李小美"}, winners: []string{"王小明"}},
+		{name: "名額已滿", guests: []string{"李小美"}, winners: []WinnerLabel{{Name: "王小明", Account: "WANG01"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -607,7 +607,9 @@ func TestRenderScreenMarquee(t *testing.T) {
 				`data-prize-id="`,
 				`window.requestAnimationFrame(frame)`,
 				`winner.className = "draw-roll-winner"`,
-				`winner.textContent = names.join("、")`,
+				`fillWinner(winner, names)`,
+				// 揭曉的帳號以較小字級放在姓名下方，供同名賓客辨識。
+				`account.className = "draw-roll-winner-account"`,
 				`pending = update.html`,
 				`@keyframes draw-roll-win`,
 				// 揭曉姓名才觸發煙花，獨立畫布不被 SSE 片段替換。
@@ -667,7 +669,19 @@ function boot(reduced = false, supported = true) {
   const document = {hidden: false,
     getElementById: name => name === "screen-status" ? status : name === "screen-fireworks" ? canvas : null,
     addEventListener: (name, callback) => { events[name] = callback; },
-    createElement: () => ({})};
+    createElement: () => node(),
+    createTextNode: text => node(text)};
+  function node(text) {
+    const el = {className: "", textContent: text || "", children: [],
+      appendChild(child) { this.children.push(child); return child; }};
+    return el;
+  }
+  // textOf renders a revealed node's text the way the browser reads it:
+  // the name with the account right beneath it.
+  function textOf(el) {
+    if (el.children.length === 0) return el.textContent;
+    return el.children.map(textOf).join("");
+  }
   const window = {innerWidth: 1200, innerHeight: 800, devicePixelRatio: 3,
     performance: {now: () => now}, matchMedia: () => ({matches: reduced}),
     getComputedStyle: () => ({transform: "none"}),
@@ -680,7 +694,7 @@ function boot(reduced = false, supported = true) {
   const roll = {classList: {remove() {}, add() {}}, querySelector: () => null,
     getBoundingClientRect: () => ({left: 100, top: 200, width: 500, height: 60}),
     appendChild(winner) { this.winner = winner; }};
-  return {canvas, raf, events, document, roll, timers, effects: sandbox.effects,
+  return {canvas, raf, events, document, roll, timers, effects: sandbox.effects, textOf,
     fills: () => fills,
     tick(time) {
       now = time;
@@ -691,8 +705,14 @@ function boot(reduced = false, supported = true) {
 }
 const screen = boot();
 assert.equal(screen.raf.size, 0, "載入時不應播放煙花");
-screen.effects.celebrate(screen.roll, ["王小明"], () => {});
-assert.equal(screen.roll.winner.textContent, "王小明");
+screen.effects.celebrate(screen.roll, [{name: "王小明", account: "WANG01"}], () => {});
+assert.equal(screen.roll.winner.children[0].children[0].textContent, "王小明");
+assert.equal(screen.roll.winner.children[0].children[1].className, "draw-roll-winner-account");
+assert.equal(screen.roll.winner.children[0].children[1].textContent, "WANG01");
+assert.equal(screen.textOf(screen.roll.winner), "王小明WANG01");
+const noAccount = boot();
+noAccount.effects.celebrate(noAccount.roll, [{name: "李小美", account: ""}], () => {});
+assert.equal(noAccount.textOf(noAccount.roll.winner), "李小美", "舊紀錄沒有帳號就只顯示姓名");
 assert.equal(screen.timers[0].delay, 3200, "保留原本揭曉停留時間");
 assert.equal(screen.canvas.hidden, false);
 assert.equal(screen.canvas.width, 2400, "像素倍率上限為兩倍");
@@ -727,17 +747,17 @@ assert.equal(screen.raf.size, 0);
 const spinning = boot();
 const track = {firstChild: {getBoundingClientRect: () => ({width: 500})}, style: {}};
 spinning.roll.querySelector = () => track;
-spinning.effects.celebrate(spinning.roll, ["陳大同"], () => {});
+spinning.effects.celebrate(spinning.roll, [{name: "陳大同", account: "CHEN03"}], () => {});
 spinning.tick(0);
 spinning.tick(1200);
 assert.equal(spinning.canvas.hidden, true, "跑馬燈加速時不提前播放煙花");
 spinning.tick(2800);
-assert.equal(spinning.roll.winner.textContent, "陳大同");
+assert.equal(spinning.textOf(spinning.roll.winner), "陳大同CHEN03");
 assert.equal(spinning.canvas.hidden, false, "加速結束揭曉時播放煙花");
 assert.equal(spinning.raf.size, 1);
 for (const fallback of [boot(true), boot(false, false)]) {
-  fallback.effects.celebrate(fallback.roll, ["李小美"], () => {});
-  assert.equal(fallback.roll.winner.textContent, "李小美", "降級不影響揭曉姓名");
+  fallback.effects.celebrate(fallback.roll, [{name: "李小美", account: "LEE02"}], () => {});
+  assert.equal(fallback.textOf(fallback.roll.winner), "李小美LEE02", "降級不影響揭曉姓名與帳號");
   assert.equal(fallback.canvas.hidden, true);
   assert.equal(fallback.raf.size, 0);
 }

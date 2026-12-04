@@ -44,6 +44,13 @@ type Winner struct {
 	// 王小明s may each win something.
 	GuestName string `gorm:"size:255;not null" json:"guest_name"`
 
+	// GuestAccount is the winner's login account (帳號) on the guest list,
+	// written beside GuestName for the same reason: the display shows it in
+	// smaller type under the name so two guests who share a name can be
+	// told apart, and it stays on the record after the guest link is
+	// severed. Records drawn before the column existed carry a blank one.
+	GuestAccount string `gorm:"size:255;not null;default:''" json:"guest_account"`
+
 	// CreatedAt is when the name was drawn; within a tier it orders the
 	// winners as they came out of the draw.
 	CreatedAt time.Time `gorm:"index:idx_gathering_winners_gathering_id_created_at,priority:2" json:"created_at"`

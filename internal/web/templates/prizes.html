@@ -78,7 +78,10 @@
       <ol class="winner-names">
         {{range .}}
         <li class="winner-item">
-          <span class="winner-name">{{.GuestName}}</span>
+          <span class="winner-who">
+            <span class="winner-name">{{.GuestName}}</span>
+            {{with .GuestAccount}}<span class="winner-account">{{.}}</span>{{end}}
+          </span>
           <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.PrizeID}}/winners/{{.ID}}/delete" data-prizes-form
                 data-confirm="確定要取消 {{.GuestName}} 的中獎紀錄嗎？此中獎者會回到抽獎池。">
             <button class="winner-cancel" type="submit" aria-label="取消 {{.GuestName}} 的中獎紀錄"

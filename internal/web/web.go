@@ -544,12 +544,21 @@ type ScreenView struct {
 	EventsURL string
 }
 
+// WinnerLabel is one drawn winner as the draw pages show them: the guest's
+// name with the account (帳號) beside it, printed in smaller type under the
+// name so two guests who share a name can be told apart. Account is blank on
+// records drawn before winner accounts were written down.
+type WinnerLabel struct {
+	Name    string
+	Account string
+}
+
 // StagedPrize is one tier being drawn on the draw screen paired with the
-// winner names already drawn for it, in draw order. The card shows those
-// names while the roll keeps flickering for the slots that remain open.
+// winners already drawn for it, in draw order. The card shows those names
+// while the roll keeps flickering for the slots that remain open.
 type StagedPrize struct {
 	Prize   model.Prize
-	Winners []string
+	Winners []WinnerLabel
 
 	// Pool holds the names of the guests a draw of this tier may still
 	// pick: checked in, not a winner yet and, when the tier has a 限定群組,

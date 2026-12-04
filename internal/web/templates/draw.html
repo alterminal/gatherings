@@ -63,7 +63,7 @@
   <span class="draw-ctl-quota">已抽 {{len .Winners}} / {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}} · 可抽 {{len $prize.Pool}} 位{{end}}</span>
   {{if .Winners}}
   <ol class="draw-ctl-winners">
-    {{range .Winners}}<li class="draw-ctl-winner">{{.}}</li>{{end}}
+    {{range .Winners}}<li class="draw-ctl-winner"><span class="draw-ctl-winner-name">{{.Name}}</span>{{with .Account}}<span class="draw-ctl-winner-account">{{.}}</span>{{end}}</li>{{end}}
   </ol>
   {{end}}
   {{if and .Pool (lt (len .Winners) .Prize.Quantity)}}
@@ -343,6 +343,42 @@
   });
   window.addEventListener('resize', stopFireworks);
 
+  // labelOf reads one winner list item: the name, and the account printed
+  // in smaller type under it so two guests of the same name can be told
+  // apart. Records drawn before accounts were kept carry none.
+  function labelOf(item) {
+    const name = item.querySelector('.draw-ctl-winner-name');
+    const account = item.querySelector('.draw-ctl-winner-account');
+    return {
+      name: name ? name.textContent : item.textContent,
+      account: account ? account.textContent : ''
+    };
+  }
+
+  // fillWinner writes the revealed names into the roll: one item per guest,
+  // the account in smaller type under the name. All as text, never parsed
+  // as HTML.
+  function fillWinner(el, names) {
+    for (let i = 0; i < names.length; i++) {
+      if (i > 0) {
+        el.appendChild(document.createTextNode('、'));
+      }
+      const item = document.createElement('span');
+      item.className = 'draw-roll-winner-item';
+      const name = document.createElement('span');
+      name.className = 'draw-roll-winner-name';
+      name.textContent = names[i].name;
+      item.appendChild(name);
+      if (names[i].account) {
+        const account = document.createElement('span');
+        account.className = 'draw-roll-winner-account';
+        account.textContent = names[i].account;
+        item.appendChild(account);
+      }
+      el.appendChild(item);
+    }
+  }
+
   // celebrate takes over the roll from where its CSS marquee is now, spins
   // it up frame by frame, then swaps the track for the winner's name. The
   // names go in as text, never parsed as HTML.
@@ -352,7 +388,7 @@
       roll.classList.add('draw-roll-reveal');
       const winner = document.createElement('span');
       winner.className = 'draw-roll-winner';
-      winner.textContent = names.join('、');
+      fillWinner(winner, names);
       roll.appendChild(winner);
       showFireworks(roll);
       setTimeout(done, revealHold);
@@ -426,7 +462,7 @@
       }
       const names = [];
       for (let j = before; j < after.length; j++) {
-        names.push(after[j].textContent);
+        names.push(labelOf(after[j]));
       }
       wins.push({ roll: roll, names: names });
     }

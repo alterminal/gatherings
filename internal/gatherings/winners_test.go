@@ -118,6 +118,9 @@ func TestDrawWinnerDrawsFromCheckedInUnwonPool(t *testing.T) {
 	if winners[0].GuestID == nil || *winners[0].GuestID != wang.ID {
 		t.Errorf("first winner GuestID = %v, want %v", winners[0].GuestID, wang.ID)
 	}
+	if winners[0].GuestAccount != "WANG01" {
+		t.Errorf("first winner GuestAccount = %q, want WANG01 written at draw time", winners[0].GuestAccount)
+	}
 
 	// 李小美 arrives; the next draw must skip the previous winner.
 	leeArrived := time.Now().Add(time.Minute).Truncate(time.Microsecond)
@@ -341,9 +344,9 @@ func TestPrizesListShowsWinners(t *testing.T) {
 			t.Fatalf("create prize %q: %v", prize.Name, err)
 		}
 	}
-	wonMug := model.Winner{GatheringID: g.ID, PrizeID: mugs.ID, GuestID: &wang.ID, GuestName: wang.Name, CreatedAt: base.Add(3 * time.Minute)}
+	wonMug := model.Winner{GatheringID: g.ID, PrizeID: mugs.ID, GuestID: &wang.ID, GuestName: wang.Name, GuestAccount: wang.Account, CreatedAt: base.Add(3 * time.Minute)}
 	// One win per guest: the covered 頭獎 belongs to someone else.
-	wonGrand := model.Winner{GatheringID: g.ID, PrizeID: grand.ID, GuestID: &lee.ID, GuestName: lee.Name, CreatedAt: base.Add(4 * time.Minute)}
+	wonGrand := model.Winner{GatheringID: g.ID, PrizeID: grand.ID, GuestID: &lee.ID, GuestName: lee.Name, GuestAccount: lee.Account, CreatedAt: base.Add(4 * time.Minute)}
 	for _, winner := range []*model.Winner{&wonMug, &wonGrand} {
 		if err := db.Create(winner).Error; err != nil {
 			t.Fatalf("create winner %q: %v", winner.GuestName, err)
@@ -359,6 +362,8 @@ func TestPrizesListShowsWinners(t *testing.T) {
 	for _, want := range []string{
 		"中獎名單",
 		`class="winner-name">王小明`, `class="winner-name">李小美`,
+		// 帳號以小字排在姓名下方，供同名賓客辨識。
+		`class="winner-account">WANG01`, `class="winner-account">LEE02`,
 		// The partially drawn tier counts down and can still draw.
 		"已抽 1/2", drawActionPath(g.ID.String(), mugs.ID.String()),
 		// The covered tier offers no draw and shows its full count.
@@ -416,8 +421,8 @@ func TestDrawScreenShowsDrawnWinners(t *testing.T) {
 			t.Fatalf("create guest %q: %v", guest.Name, err)
 		}
 	}
-	wonMug := model.Winner{GatheringID: g.ID, PrizeID: mugs.ID, GuestID: &wang.ID, GuestName: wang.Name, CreatedAt: base.Add(2 * time.Minute)}
-	wonGrand := model.Winner{GatheringID: g.ID, PrizeID: grand.ID, GuestID: &lee.ID, GuestName: lee.Name, CreatedAt: base.Add(3 * time.Minute)}
+	wonMug := model.Winner{GatheringID: g.ID, PrizeID: mugs.ID, GuestID: &wang.ID, GuestName: wang.Name, GuestAccount: wang.Account, CreatedAt: base.Add(2 * time.Minute)}
+	wonGrand := model.Winner{GatheringID: g.ID, PrizeID: grand.ID, GuestID: &lee.ID, GuestName: lee.Name, GuestAccount: lee.Account, CreatedAt: base.Add(3 * time.Minute)}
 	for _, winner := range []model.Winner{wonMug, wonGrand} {
 		if err := db.Create(&winner).Error; err != nil {
 			t.Fatalf("create winner %q: %v", winner.GuestName, err)
@@ -431,7 +436,9 @@ func TestDrawScreenShowsDrawnWinners(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`class="draw-winner">王小明`, `class="draw-winner">李小美`,
+		`class="draw-winner-name">王小明`, `class="draw-winner-name">李小美`,
+		// 大屏的中獎名單也在姓名下方帶帳號。
+		`class="draw-winner-account">WANG01`, `class="draw-winner-account">LEE02`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("draw screen missing winner %q", want)
@@ -501,12 +508,12 @@ func TestDrawEventsPushWinnerDrawn(t *testing.T) {
 
 	// The host draws: the winner goes up in a pill, and with the quota
 	// covered the roll — and the pool behind it — disappear.
-	winner := model.Winner{GatheringID: g.ID, PrizeID: prize.ID, GuestID: &wang.ID, GuestName: wang.Name}
+	winner := model.Winner{GatheringID: g.ID, PrizeID: prize.ID, GuestID: &wang.ID, GuestName: wang.Name, GuestAccount: wang.Account}
 	if err := db.Create(&winner).Error; err != nil {
 		t.Fatalf("create winner: %v", err)
 	}
 	drawn := readDrawEvent(t, reader)
-	for _, want := range []string{`class="draw-winner">王小明`, "名額 1 名"} {
+	for _, want := range []string{`class="draw-winner-name">王小明`, `class="draw-winner-account">WANG01`, "名額 1 名"} {
 		if !strings.Contains(drawn, want) {
 			t.Errorf("event after the draw missing %q: %q", want, drawn)
 		}
@@ -525,7 +532,7 @@ func TestDrawEventsPushWinnerDrawn(t *testing.T) {
 	if !strings.Contains(reopened, `class="draw-roll"`) {
 		t.Errorf("event after the cancel missing the roll: %q", reopened)
 	}
-	if strings.Contains(reopened, `class="draw-winner"`) {
+	if strings.Contains(reopened, `class="draw-winner-name"`) {
 		t.Errorf("event after the cancel still shows a winner: %q", reopened)
 	}
 }

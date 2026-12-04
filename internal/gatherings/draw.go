@@ -326,9 +326,12 @@ func (h *Handler) stagePrizes(ctx context.Context, gatheringID uuid.UUID, prizes
 	if err != nil {
 		return nil, err
 	}
-	byPrize := make(map[uuid.UUID][]string)
+	byPrize := make(map[uuid.UUID][]web.WinnerLabel)
 	for _, winner := range winners {
-		byPrize[winner.PrizeID] = append(byPrize[winner.PrizeID], winner.GuestName)
+		byPrize[winner.PrizeID] = append(byPrize[winner.PrizeID], web.WinnerLabel{
+			Name:    winner.GuestName,
+			Account: winner.GuestAccount,
+		})
 	}
 	groupNames, err := guestGroupNames(db, gatheringID, groupIDs)
 	if err != nil {
@@ -552,10 +555,11 @@ func (h *Handler) drawOne(ctx context.Context, g *model.Gathering, prize *model.
 		}
 		guest := pool[i.Int64()]
 		winner := model.Winner{
-			GatheringID: g.ID,
-			PrizeID:     locked.ID,
-			GuestID:     &guest.ID,
-			GuestName:   guest.Name,
+			GatheringID:  g.ID,
+			PrizeID:      locked.ID,
+			GuestID:      &guest.ID,
+			GuestName:    guest.Name,
+			GuestAccount: guest.Account,
 		}
 		return tx.Create(&winner).Error
 	})
