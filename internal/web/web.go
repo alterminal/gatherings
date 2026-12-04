@@ -241,6 +241,16 @@ type GatheringFormView struct {
 
 	// Error is an optional validation message shown above the fields.
 	Error string
+
+	// Stay marks the edit form, which saves over the API and swaps its
+	// refreshed body in place instead of navigating away. The create form
+	// leaves it false: once the gathering exists the host belongs on the
+	// list, not on a page that would create a second one.
+	Stay bool
+
+	// Saved marks the body re-rendered straight after a save, which shows
+	// the 已儲存 notice above the fields.
+	Saved bool
 }
 
 // GatheringImportView drives the activity import form: the upload of a

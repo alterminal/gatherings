@@ -72,8 +72,10 @@ func TestRenderNav(t *testing.T) {
 				SubmitLabel: "建立活動",
 			},
 			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`, `name="text_color"`, `type="color"`, `name="fireworks_scale"`, `name="fireworks_sparks"`, `name="fireworks_spark_scale"`, `type="number"`, `name="checkin_account_label"`, `name="checkin_password_label"`},
-			// Delete and export are only rendered when editing.
-			notWant: []string{"刪除活動", "匯出活動資料"},
+			// Delete and export are only rendered when editing, and only the
+			// edit form saves in place (data-stay) — creating must end up on
+			// the list.
+			notWant: []string{"刪除活動", "匯出活動資料", `data-stay="1"`},
 		},
 		{
 			page: "gathering_form",
@@ -82,11 +84,12 @@ func TestRenderNav(t *testing.T) {
 				Action:       "/gatherings/08ecb7d8-92b1-4c69-a5c5-93a0959e6f82",
 				Title:        "編輯活動",
 				SubmitLabel:  "儲存變更",
+				Stay:         true,
 				DeleteAction: "/gatherings/08ecb7d8-92b1-4c69-a5c5-93a0959e6f82/delete",
 				ExportAction: "/gatherings/08ecb7d8-92b1-4c69-a5c5-93a0959e6f82/export",
 				Error:        "結束時間必須晚於開始時間。",
 			},
-			want: []string{"編輯活動", "儲存變更", "刪除活動", "/delete", "結束時間必須晚於開始時間。", "匯出活動資料", "/export"},
+			want: []string{"編輯活動", "儲存變更", "刪除活動", "/delete", "結束時間必須晚於開始時間。", "匯出活動資料", "/export", `data-stay="1"`, "儲存中…"},
 		},
 		{
 			page: "gathering_import",
@@ -508,6 +511,62 @@ func TestDrawControlBodyFragment(t *testing.T) {
 		if strings.Contains(fragment, notWant) {
 			t.Errorf("片段不應包含 %q", notWant)
 		}
+	}
+}
+
+// 編輯表單的內容區塊同時是 API 回傳的片段：只帶標題、訊息與表單，
+// 不含容器、腳本或整頁外框，換上之後頁首與側邊欄都還在。
+func TestGatheringFormBodyFragment(t *testing.T) {
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	id := uuid.New()
+	action := "/gatherings/" + id.String()
+	view := GatheringFormView{
+		Form:         GatheringForm{Name: "年終尾牙"},
+		Action:       action,
+		Title:        "編輯活動",
+		SubmitLabel:  "儲存變更",
+		DeleteAction: action + "/delete",
+		Stay:         true,
+		Saved:        true,
+	}
+	fragment, err := r.Fragment("gathering_form", "gathering-form-body", view)
+	if err != nil {
+		t.Fatalf("Fragment: %v", err)
+	}
+	for _, want := range []string{
+		"已儲存。",
+		`value="年終尾牙"`,
+		`action="` + action + `"`,
+		`data-stay="1"`,
+		"儲存變更",
+		`class="save-status"`,
+		"刪除活動",
+	} {
+		if !strings.Contains(fragment, want) {
+			t.Errorf("片段缺少 %q", want)
+		}
+	}
+	for _, notWant := range []string{`id="gathering-form-body"`, "<script", `<aside class="sidebar">`, "登出"} {
+		if strings.Contains(fragment, notWant) {
+			t.Errorf("片段不應包含 %q", notWant)
+		}
+	}
+
+	// 驗證失敗的片段只帶訊息，不宣稱存檔成功。
+	view.Saved = false
+	view.Error = "請輸入活動名稱。"
+	fragment, err = r.Fragment("gathering_form", "gathering-form-body", view)
+	if err != nil {
+		t.Fatalf("Fragment: %v", err)
+	}
+	if !strings.Contains(fragment, "請輸入活動名稱。") {
+		t.Errorf("片段缺少驗證訊息")
+	}
+	if strings.Contains(fragment, "已儲存") {
+		t.Errorf("驗證失敗的片段不應顯示已儲存")
 	}
 }
 

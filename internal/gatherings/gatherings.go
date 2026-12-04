@@ -4,6 +4,7 @@
 package gatherings
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -172,7 +173,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseForm(r)
 	if msg != "" {
-		h.renderFormError(w, acc, nil, createView(f.GatheringForm), msg)
+		h.renderFormError(w, r, acc, nil, createView(f.GatheringForm), msg)
 		return
 	}
 	g := model.Gathering{
@@ -222,7 +223,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	f, msg := parseForm(r)
 	if msg != "" {
-		h.renderFormError(w, acc, g, editView(f.GatheringForm, g.ID), msg)
+		h.renderFormError(w, r, acc, g, editView(f.GatheringForm, g.ID), msg)
 		return
 	}
 	g.Name = f.Name
@@ -237,6 +238,14 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	g.EndsAt = f.endsAt
 	if err := h.db.WithContext(r.Context()).Save(g).Error; err != nil {
 		h.serverError(w, r, acc)
+		return
+	}
+	// The edit page's fetch posts here and takes the refreshed form as
+	// JSON, so saving keeps the host on the page. A plain form post — the
+	// no-JavaScript fallback — still lands on the list.
+	if wantsJSON(r) {
+		view := editView(formFromGathering(g), g.ID)
+		h.renderGatheringForm(w, r, acc, view, true, http.StatusOK)
 		return
 	}
 	http.Redirect(w, r, "/gatherings", http.StatusSeeOther)
@@ -426,6 +435,7 @@ func editView(f web.GatheringForm, id uuid.UUID) web.GatheringFormView {
 		Action:       action,
 		Title:        "編輯活動",
 		SubmitLabel:  "儲存變更",
+		Stay:         true,
 		DeleteAction: action + "/delete",
 		ExportAction: action + "/export",
 	}
@@ -453,14 +463,47 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 
 // renderFormError re-renders the form with a validation message. g is the
 // gathering being edited, nil when a create submission failed validation.
-func (h *Handler) renderFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.GatheringFormView, msg string) {
+func (h *Handler) renderFormError(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, view web.GatheringFormView, msg string) {
 	if g != nil {
 		view.Nav = h.navGathering(acc, g, "edit")
 	} else {
 		view.Nav = h.navHome(acc)
 	}
 	view.Error = msg
+	// The edit page's fetch takes the form body back as JSON so a refused
+	// save shows the message in place, with the host's own input still in
+	// the fields, instead of a full page render.
+	if g != nil && wantsJSON(r) {
+		h.renderGatheringForm(w, r, acc, view, false, http.StatusUnprocessableEntity)
+		return
+	}
 	h.render.Render(w, http.StatusUnprocessableEntity, "gathering_form", view)
+}
+
+// renderGatheringForm answers the edit page's fetch with the form's body as
+// JSON, which the page swaps in place. saved marks a successful save, whose
+// answer also carries the stored name so the sidebar and the tab title
+// follow a rename without a reload. The fragment arrives escaped from
+// html/template, so it is safe to inject.
+func (h *Handler) renderGatheringForm(w http.ResponseWriter, r *http.Request, acc *model.Account, view web.GatheringFormView, saved bool, status int) {
+	view.Saved = saved
+	html, err := h.render.Fragment("gathering_form", "gathering-form-body", view)
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	name := ""
+	if saved {
+		name = view.Form.Name
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(struct {
+		HTML  string `json:"html"`
+		Name  string `json:"name"`
+		Title string `json:"title"`
+	}{HTML: html, Name: name, Title: view.Title})
 }
 
 // serverError renders the generic error page.

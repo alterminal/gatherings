@@ -2,6 +2,7 @@ package gatherings
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -144,6 +145,15 @@ func post(t *testing.T, path string, form url.Values, base *http.Request) *http.
 	return r
 }
 
+// postJSON builds a POST that asks for the API answer — what the edit page's
+// fetch sends — with the session cookie from base.
+func postJSON(t *testing.T, path string, form url.Values, base *http.Request) *http.Request {
+	t.Helper()
+	r := post(t, path, form, base)
+	r.Header.Set("Accept", "application/json")
+	return r
+}
+
 // get builds a GET to path with the session cookie from base.
 func get(path string, base *http.Request) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -283,6 +293,100 @@ func TestCreateGathering(t *testing.T) {
 	}
 	if bare.CheckinAccountFieldLabel() != "簽到帳號" || bare.CheckinPasswordFieldLabel() != "簽到密碼" {
 		t.Errorf("default labels = %q/%q, want 簽到帳號/簽到密碼", bare.CheckinAccountFieldLabel(), bare.CheckinPasswordFieldLabel())
+	}
+}
+
+// The edit page saves over the API: the refreshed form comes back as JSON so
+// the host stays on the page, and the answer carries the stored name for the
+// sidebar. A refused save answers the same shape with the message, and a
+// plain form post still redirects to the list.
+func TestUpdateAnswersTheEditPageInPlace(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, req := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "舊名稱"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	path := "/gatherings/" + g.ID.String()
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, postJSON(t, path, url.Values{"name": {"新名稱"}}, req))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save status = %d, want 200 (the page stays)", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("Content-Type = %q, want JSON", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", cc)
+	}
+	var saved struct {
+		HTML  string `json:"html"`
+		Name  string `json:"name"`
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatalf("decode answer: %v (%s)", err, rec.Body.String())
+	}
+	for _, want := range []string{
+		"已儲存。",
+		`value="新名稱"`,
+		`data-stay="1"`,
+		`action="` + path + `"`,
+		"儲存變更",
+	} {
+		if !strings.Contains(saved.HTML, want) {
+			t.Errorf("refreshed form missing %q", want)
+		}
+	}
+	// The answer is the form body only: the layout (sidebar, sign-out,
+	// scripts) stays the page's own.
+	for _, notWant := range []string{"登出", `<aside class="sidebar">`, "<script"} {
+		if strings.Contains(saved.HTML, notWant) {
+			t.Errorf("refreshed form should not carry the layout, found %q", notWant)
+		}
+	}
+	if saved.Name != "新名稱" || saved.Title != "編輯活動" {
+		t.Errorf("answer name/title = %q/%q, want 新名稱/編輯活動", saved.Name, saved.Title)
+	}
+	var got model.Gathering
+	if err := db.First(&got, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	if got.Name != "新名稱" {
+		t.Errorf("Name = %q, want 新名稱", got.Name)
+	}
+
+	// A refused save keeps the page too: 422 with the message in the body.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, postJSON(t, path, url.Values{"name": {"   "}}, req))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("refused save status = %d, want 422", rec.Code)
+	}
+	var refused struct {
+		HTML string `json:"html"`
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil {
+		t.Fatalf("decode refused answer: %v (%s)", err, rec.Body.String())
+	}
+	if !strings.Contains(refused.HTML, "請輸入活動名稱。") {
+		t.Errorf("refused answer missing the message: %s", refused.HTML)
+	}
+	if strings.Contains(refused.HTML, "已儲存") {
+		t.Error("refused answer claims the save succeeded")
+	}
+	if refused.Name != "" {
+		t.Errorf("refused answer name = %q, want empty so the sidebar is left alone", refused.Name)
+	}
+
+	// The no-JavaScript post keeps its redirect.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, path, url.Values{"name": {"再改一次"}}, req))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/gatherings" {
+		t.Fatalf("plain post = %d %q, want 303 /gatherings", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
