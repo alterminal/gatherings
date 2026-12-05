@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "gatherings", "gathering_form", "gathering_import", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "landing", "gatherings", "gathering_form", "gathering_import", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -110,6 +110,14 @@ type LoginView struct {
 	Nav // always the zero value: signed-in visitors are redirected away
 
 	Error string // optional, a message key explaining a failed sign-in
+}
+
+// LandingView is the data for the public landing page (/landing), the page
+// anonymous visitors are sent to. Nav is always Nav{Hidden: true}: the page
+// brings its own header and call to action, so neither the sidebar nor the
+// anonymous header frames it.
+type LandingView struct {
+	Nav
 }
 
 // CheckinView is the data for the guest self check-in page — the anonymous

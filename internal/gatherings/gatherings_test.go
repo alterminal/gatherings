@@ -169,9 +169,45 @@ func TestListRequiresSignIn(t *testing.T) {
 	for _, path := range []string{"/", "/gatherings"} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-			t.Errorf("GET %s anonymous = %d %q, want 303 /login", path, rec.Code, rec.Header().Get("Location"))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+			t.Errorf("GET %s anonymous = %d %q, want 303 /landing", path, rec.Code, rec.Header().Get("Location"))
 		}
+	}
+}
+
+func TestLandingPageIntroducesFeatures(t *testing.T) {
+	srv := newServer(t, testDB(t))
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/landing", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"活動管理", "賓客管理", "桌次與座位", "門口 QR 自助簽到", "禮金簿",
+		"抽獎控制", "抽獎大屏", "現場總覽", "活動匯出與匯入", `href="/login"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("landing page missing %q", want)
+		}
+	}
+	// The page brings its own header and call to action; the app's
+	// anonymous header and the signed-in sidebar must stay off it.
+	if strings.Contains(body, `<header class="nav">`) || strings.Contains(body, `<aside class="sidebar">`) {
+		t.Error("landing page should not render the app navigation")
+	}
+}
+
+func TestLandingRedirectsSignedIn(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	_, req := signIn(t, db, "host@example.com")
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/landing", req))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Errorf("GET /landing signed in = %d %q, want 303 /", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
@@ -690,8 +726,8 @@ func TestDeletedAccountSignedOut(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, get("/gatherings", req))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Fatalf("status = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Fatalf("status = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 	if rec.Header().Get("Set-Cookie") == "" {
 		t.Error("expected the stale session cookie to be cleared on the response")

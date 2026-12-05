@@ -73,8 +73,8 @@ func TestDrawScreenRequiresSignIn(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, screenPath(uuid.New()), nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Errorf("GET draw anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("GET draw anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
@@ -400,8 +400,8 @@ func TestDrawEventsRequiresSignIn(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, screenPath(uuid.New())+"/events", nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Errorf("GET draw events anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("GET draw events anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

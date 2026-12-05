@@ -62,6 +62,9 @@ func NewHandler(db *gorm.DB, sessions *session.Store, render *web.Renderer) *Han
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", h.list)
 	mux.HandleFunc("GET /gatherings", h.list)
+	// The landing page is the anonymous front door: every signed-in route
+	// sends visitors without a session here.
+	mux.HandleFunc("GET /landing", h.landing)
 	mux.HandleFunc("GET /gatherings/new", h.newForm)
 	mux.HandleFunc("POST /gatherings", h.create)
 	// Import creates a new gathering from an exported JSON file; it sits
@@ -87,21 +90,32 @@ func (h *Handler) Register(mux *http.ServeMux) {
 }
 
 // requireAccount resolves the signed-in account or redirects to the
-// login page; the caller must stop when it returns nil.
+// landing page, the anonymous front door; the caller must stop when it
+// returns nil.
 func (h *Handler) requireAccount(w http.ResponseWriter, r *http.Request) *model.Account {
 	id := h.sessions.AccountID(r)
 	if id == uuid.Nil {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		http.Redirect(w, r, "/landing", http.StatusSeeOther)
 		return nil
 	}
 	var acc model.Account
 	if err := h.db.WithContext(r.Context()).First(&acc, "id = ?", id).Error; err != nil {
 		// The account was deleted after the session was issued.
 		_ = h.sessions.SignOut(w, r)
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		http.Redirect(w, r, "/landing", http.StatusSeeOther)
 		return nil
 	}
 	return &acc
+}
+
+// landing renders the public introduction page. Signed-in visitors are
+// sent to their gathering list: the page's only action is signing in.
+func (h *Handler) landing(w http.ResponseWriter, r *http.Request) {
+	if h.sessions.AccountID(r) != uuid.Nil {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	h.render.Render(w, http.StatusOK, "landing", web.LandingView{Nav: web.Nav{Hidden: true}})
 }
 
 // nav builds the navigation bar state for the account.

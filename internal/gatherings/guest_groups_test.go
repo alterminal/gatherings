@@ -105,7 +105,7 @@ func TestGuestGroupsAccessControl(t *testing.T) {
 				if rec.Code != auth.code {
 					t.Fatalf("狀態 = %d，預期 %d", rec.Code, auth.code)
 				}
-				if auth.req == nil && rec.Header().Get("Location") != "/login" {
+				if auth.req == nil && rec.Header().Get("Location") != "/landing" {
 					t.Error("未登入未導向登入頁")
 				}
 			})

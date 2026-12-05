@@ -523,8 +523,8 @@ func TestImportGuestsAccessControl(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, r)
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-			t.Errorf("%v %s anonymous = %d %q, want 303 /login", r.Method, r.URL.Path, rec.Code, rec.Header().Get("Location"))
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+			t.Errorf("%v %s anonymous = %d %q, want 303 /landing", r.Method, r.URL.Path, rec.Code, rec.Header().Get("Location"))
 		}
 	}
 

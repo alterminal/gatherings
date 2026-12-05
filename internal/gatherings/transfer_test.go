@@ -477,8 +477,8 @@ func TestImportActivityRequiresSignIn(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, upload(t, "/gatherings/import", "activity.json", importBody(t), nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Errorf("anonymous import = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("anonymous import = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
@@ -486,8 +486,8 @@ func TestImportFormRequiresSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/gatherings/import", nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Errorf("anonymous form = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("anonymous form = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

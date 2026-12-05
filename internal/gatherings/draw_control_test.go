@@ -26,8 +26,8 @@ func TestDrawControlRequiresSignIn(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, drawControlPath(uuid.New()), nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Errorf("GET draw control anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("GET draw control anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
@@ -597,8 +597,8 @@ func TestDrawControlEventsRequiresSignIn(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, drawControlPath(uuid.New())+"/events", nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Errorf("GET draw control events anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("GET draw control events anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

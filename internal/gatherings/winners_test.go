@@ -35,8 +35,8 @@ func TestDrawWinnerRequiresSignIn(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, drawActionPath(uuid.New().String(), uuid.New().String()), url.Values{}, nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
-		t.Errorf("POST draw anonymous = %d %q, want 303 /login", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("POST draw anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

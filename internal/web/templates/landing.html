@@ -1,0 +1,80 @@
+{{define "title"}}Gatherings · 活動現場工具{{end}}
+{{define "content"}}
+<div class="landing">
+  <header class="landing-top">
+    <a class="brand" href="/landing">Gatherings</a>
+    <a class="btn inline" href="/login">登入</a>
+  </header>
+
+  <section class="landing-hero">
+    <p class="landing-kicker">婚禮 · 年會 · 尾牙</p>
+    <h1>把活動現場的事，一次準備好</h1>
+    <p class="landing-lead">
+      從建立活動、發放簽到帳密，到門口 QR 自助簽到、桌次座位、禮金登記，
+      一路到抽獎控制與投影大屏——全部在同一個自架服務裡完成，
+      活動當天不依賴外部 SaaS。
+    </p>
+    <div class="landing-cta">
+      <a class="btn inline" href="/login">使用 SSO 帳號登入</a>
+      <a class="btn-ghost landing-link" href="#features">看看有哪些功能</a>
+    </div>
+    <p class="landing-note">沒有帳號？首次登入會自動建立，直接使用公司 SSO 即可。</p>
+  </section>
+
+  <section class="landing-features" id="features">
+    <h2 class="landing-h2">現場需要的，都在這裡</h2>
+    <ul class="landing-grid">
+      <li class="landing-item">
+        <h3>活動管理</h3>
+        <p>為每場婚宴、年會或尾牙建立獨立活動，擁有權彼此隔離；可上傳封面、簽到頁背景與大屏背景，並調整大屏文字顏色與中獎煙花效果。</p>
+      </li>
+      <li class="landing-item">
+        <h3>賓客管理</h3>
+        <p>建立賓客與簽到帳密（可自動產生），名單可用 Excel 範本一次匯入上千筆；任何一列有誤整批不匯入，並列出錯誤列號。</p>
+      </li>
+      <li class="landing-item">
+        <h3>桌次與座位</h3>
+        <p>用名稱範本批量建桌（例如「第{n}桌」），再把賓客指派入座或移桌；各桌人數與超額狀態一目瞭然，未入座名單集中在下方。</p>
+      </li>
+      <li class="landing-item">
+        <h3>門口 QR 自助簽到</h3>
+        <p>列印一張全場共用的簽到 QR 貼在門口；賓客用手機輸入自己的簽到帳密即完成簽到，重複掃描直接顯示原本的簽到卡。</p>
+      </li>
+      <li class="landing-item">
+        <h3>禮金簿</h3>
+        <p>逐筆登記禮金金額或實物禮物，可連結到賓客（禮到人未到也記得住）；依登記順序排列並即時統計禮金合計。</p>
+      </li>
+      <li class="landing-item">
+        <h3>抽獎控制</h3>
+        <p>主辦方用手機操作，滑動即可抽出一位；抽獎池是已簽到且尚未中獎的賓客，一人最多中獎一次，名額抽滿自動停止。</p>
+      </li>
+      <li class="landing-item">
+        <h3>抽獎大屏</h3>
+        <p>投影用的全螢幕頁面，沒有導覽列與按鈕；獎項狀態與中獎結果以 SSE 即時跟上，中獎者姓名與帳號直接上屏，配上煙花動畫。</p>
+      </li>
+      <li class="landing-item">
+        <h3>現場總覽</h3>
+        <p>一頁掌握活動狀態、簽到進度、座位入座與超額桌次、禮金筆數與合計、獎項名額與已抽出人數，以及最新簽到名單。</p>
+      </li>
+      <li class="landing-item">
+        <h3>活動匯出與匯入</h3>
+        <p>整場活動可下載為 JSON，包含設定、桌次、群組、賓客與禮金；上傳後以單一交易建立成新活動，方便備份或沿用去年的流程。</p>
+      </li>
+    </ul>
+  </section>
+
+  <section class="landing-flow">
+    <h2 class="landing-h2">活動當天的節奏</h2>
+    <ol class="landing-steps">
+      <li><strong>事前準備</strong><span>建立活動、匯入賓客、排好桌次，印出門口 QR 海報。</span></li>
+      <li><strong>開場簽到</strong><span>賓客掃碼輸入帳密簽到，現場總覽即時跳出最新名單。</span></li>
+      <li><strong>抽獎上屏</strong><span>投影大屏放著，主辦方在手機上滑動抽獎，中獎結果同步上屏。</span></li>
+    </ol>
+  </section>
+
+  <footer class="landing-foot">
+    <p>活動即將開始？用 SSO 帳號登入就能建立第一場活動。</p>
+    <a class="btn inline" href="/login">登入開始</a>
+  </footer>
+</div>
+{{end}}
