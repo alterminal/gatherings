@@ -52,9 +52,18 @@ func run() error {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
+	// The local password account is the offline way in, so it must exist
+	// before anything that needs the network.
+	if err := auth.SeedLocalAccount(db, auth.DefaultLocalLoginPassword); err != nil {
+		return fmt.Errorf("seed local account: %w", err)
+	}
+
+	// OIDC discovery needs the network. Starting without it is a supported
+	// mode (no network, local use): SSO is then unavailable and sign-in
+	// goes through /local-login.
 	provider, err := auth.NewProvider(ctx, cfg.OIDCIssuer, cfg.OIDCClientID, cfg.OIDCSecret, cfg.OIDCRedirectURL)
 	if err != nil {
-		return fmt.Errorf("init OIDC provider: %w", err)
+		log.Printf("WARNING: OIDC provider unavailable, SSO sign-in disabled (use /local-login): %v", err)
 	}
 	render, err := web.NewRenderer()
 	if err != nil {

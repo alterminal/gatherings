@@ -11,6 +11,7 @@
 | 功能 | 狀態 | 說明 |
 |---|---|---|
 | OIDC 單一登入 | ✅ 已完成 | Authorization Code Flow + PKCE (S256)，首次登入自動建立帳號 |
+| 本機帳號密碼登入 | ✅ 已完成 | 沒有網路、無法使用 SSO 時，開啟 `/local-login` 以帳號密碼登入（bcrypt 雜湊比對）；首次啟動時若尚無 `local` 帳號會自動建立（預設密碼 `KHbjb374MS5LE6DD`），既有帳號的密碼不會被重設；OIDC 無法連線時服務仍可啟動，只停用 SSO 入口 |
 | 登入首頁 | ✅ 已完成 | 未登入時自動導向 `/landing` 介紹頁：說明活動管理、賓客與座位、門口 QR 簽到、禮金、抽獎控制與大屏等功能，並提供 SSO 登入入口；已登入者開啟 `/landing` 會回到我的活動 |
 | 活動管理 | ✅ 已完成 | 建立／編輯／刪除自己的活動，擁有權隔離；可設定抽獎大屏的文字顏色（未設定則沿用預設配色）與中獎煙花大小（0.5–2 倍的散開範圍，未設定為 1）、火花數（每個爆點 12–200 顆，未設定為 48）及火花大小（每顆火花 0.5–3 倍粗細，未設定為 1）；可自訂簽到頁兩個欄位的標籤，用來提示賓客該輸入什麼（未設定則顯示「簽到帳號」「簽到密碼」） |
 | 活動圖片 | ✅ 已完成 | 每場活動可上傳封面、簽到頁背景與大屏背景（PNG／JPEG／WebP／GIF，單張上限 10 MB，檔案存於資料庫），依用途分區顯示縮圖與檔名、可逐張刪除；封面只保留一張，重新上傳取代舊封面；背景依上傳順序排列；大屏背景會套用為抽獎大屏背景（取順序第一張，畫面以淡白遮罩維持文字可讀，螢幕開啟中換圖也會即時換上）；刪除圖片或刪除活動皆連帶刪除其檔案 |
@@ -27,7 +28,7 @@
 
 - **語言**：Go 1.26（stdlib `net/http`，Go 1.22+ method routing，不使用框架）
 - **資料庫**：PostgreSQL 或 SQLite（`DATABASE_DRIVER` 切換）+ GORM（啟動時 AutoMigrate）；SQLite 使用純 Go 驅動 [glebarez/sqlite](https://github.com/glebarez/sqlite)，不需 CGO
-- **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入
+- **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入；另有本機帳號密碼登入（`/local-login`，bcrypt）供無網路的在地啟動使用
 - **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
 - **前端**：server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新
 - **QR Code**：[go-qrcode](https://github.com/skip2/go-qrcode)（產生簽到連結的 QR PNG）
@@ -63,7 +64,7 @@ CREATE DATABASE gatherings_dev;
 go run ./cmd/server
 ```
 
-伺服器會啟動在 `http://localhost:3000`，並自動執行資料庫遷移。
+伺服器會啟動在 `http://localhost:3000`，並自動執行資料庫遷移。沒有網路時 OIDC discovery 會失敗，伺服器仍會啟動（記錄一則警告並停用 SSO），此時改開 `http://localhost:3000/local-login`，以首次啟動自動建立的本機帳號 `local`／`KHbjb374MS5LE6DD` 登入。
 
 ### Docker 部署
 
@@ -128,16 +129,18 @@ docker run --rm -p 3000:3000 --env-file .env \
 | `GET/POST /checkin/{key}` | 賓客自助簽到頁（無需登入）：以簽到金錦顯示對應活動的資訊，輸入該活動賓客的簽到帳號與密碼完成簽到；憲證決定簽到誰（金錦只定位活動），重複簽到保留原時間，未知金錦回 404；僅活動已開始或抽獎中時可簽到（未開始或已結束回 422 並提示，已簽到者仍顯示原砒到卡）；簽到成功後設置賓客 JWT cookie，之後再開啟同連結直接顯示簽到卡（跨活動或賓客已刪的權杖退回帳號密碼表單） |
 | `POST /checkin/{key}/logout` | 清除賓客 JWT cookie 並轉回簽到頁（共享手機輪流簽到用；未知金錦回 404） |
 | `GET /gatherings/{id}/qrcodes` | 簽到 QRCode 頁（非本人或不存在回 404）：全場共用一張的門口簽到 QR（活動名稱、簽到連結 QR Code 與網址），列印後張貼於入口讓所有賓客掃同一張；缺少的金鑰於開啟時自動補發，既有金鑰沿用不重發；QR 內網址依當前瀏覽器網址產生 |
-| `GET /login` | 登入頁，支援 `?error=` 顯示失敗訊息 |
-| `GET /auth/start` | 產生 state / nonce / PKCE verifier，轉址到 OIDC provider |
+| `GET /login` | 登入頁，支援 `?error=` 顯示失敗訊息；頁面另提供本機帳號密碼登入入口 |
+| `GET /local-login` | 本機帳號密碼登入頁（無網路時的替代方案），已登入者轉回 `/` |
+| `POST /local-login` | 以 `email`（帳號）與 `password` 登入：比對有設定密碼雜湊的帳號；成功簽發登入 JWT 並轉回 `/`，失敗一律回 401 與「帳號或密碼不正確。」且不簽發 cookie |
+| `GET /auth/start` | 產生 state / nonce / PKCE verifier，轉址到 OIDC provider；啟動時無法連上 provider（如無網路）則轉回 `/login?error=sso` 提示改用本機登入 |
 | `GET /callback` | 驗證 state 與 ID token、佈建帳號、簽發登入 JWT |
 | `POST /logout` | 清除登入 cookie |
 
 ## 資料模型
 
-認證完全委派給 OIDC provider，帳號本身不儲存密碼：
+登入以 OIDC provider 為主；唯一例外是無網路時使用的本機帳號，它以 bcrypt 雜湊保存密碼（`PasswordHash`，OIDC 帳號為空）：
 
-- **`Account`**：應用程式使用者，以 email 為唯一鍵
+- **`Account`**：應用程式使用者，以 email 為唯一鍵；本機登入帳號的 email 即登入名稱（`local`），密碼只存 bcrypt 雜湊，OIDC 帳號不存密碼
 - **`OIDCIdentity`**：以 `(issuer, subject)` 為登入查找鍵，連結到某個 `Account`；首次登入時依 email 自動建立或綁定帳號
 - **`Gathering`**：一場實體活動（婚宴、尾牙等），由建立者（`Owner`）管理，是後續簽到與抽獎功能的掛勾點；名稱必填，時間與描述可選，抽獎大屏的文字顏色、中獎煙花大小（`FireworksScale`，散開範圍的倍率，預設 1，範圍 0.5–2）、火花數（`FireworksSparks`，每個爆點的火花數量，預設 48，範圍 12–200）與火花大小（`FireworksSparkScale`，每顆火花畫出的粗細倍率，預設 1，範圍 0.5–3）可自訂，狀態（未開始／已開始／抽獎中／已結束）可由現場總覽切換，刪除帳號時連帶刪除其活動
 - **`Guest`**：活動賓客名單上的一位賓客（人或一家人），不是應用程式帳號；簽到時以主辦方發放的**帳號＋明文密碼**識別——必須能讀回原文才能印在喜帖、現場告知，且僅授權「報到」這一件事——同一場活動內帳號、密碼各自唯一（一組帳號對應一位賓客），不同活動可重複使用，刪除活動時連帶刪除賓客

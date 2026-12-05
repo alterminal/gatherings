@@ -1,0 +1,20 @@
+{{define "title"}}本機登入 · Gatherings{{end}}
+{{define "content"}}
+<div class="card">
+  <h1>本機登入</h1>
+  <p class="sub">沒有網路、無法使用 SSO 時，以本機帳號密碼登入。</p>
+  {{with .Error}}<div class="alert">{{.}}</div>{{end}}
+  <form class="form" method="post" action="/local-login">
+    <div class="field">
+      <label for="email">帳號</label>
+      <input id="email" name="email" type="text" value="{{.Email}}" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required autofocus>
+    </div>
+    <div class="field">
+      <label for="password">密碼</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+    </div>
+    <button class="btn" type="submit">登入</button>
+  </form>
+  <p class="sub" style="margin-top:16px">有網路時可<a href="/login">改用 SSO 帳號登入</a>。</p>
+</div>
+{{end}}

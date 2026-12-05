@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "landing", "gatherings", "gathering_form", "gathering_import", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "local_login", "landing", "gatherings", "gathering_form", "gathering_import", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -110,6 +110,15 @@ type LoginView struct {
 	Nav // always the zero value: signed-in visitors are redirected away
 
 	Error string // optional, a message key explaining a failed sign-in
+}
+
+// LocalLoginView is the data for the local password sign-in page, the
+// offline fallback when the OIDC provider cannot be reached.
+type LocalLoginView struct {
+	Nav // always the zero value: signed-in visitors are redirected away
+
+	Email string // the submitted account name, re-filled after a failure
+	Error string // optional user-facing message explaining a failed sign-in
 }
 
 // LandingView is the data for the public landing page (/landing), the page

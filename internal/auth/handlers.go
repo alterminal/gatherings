@@ -30,6 +30,7 @@ const (
 	errExchange = "exchange"
 	errIDToken  = "idtoken"
 	errEmail    = "email"
+	errSSO      = "sso"
 	errInternal = "internal"
 )
 
@@ -39,6 +40,7 @@ var loginErrors = map[string]string{
 	errExchange: "無法與身份提供者完成登入交換，請稍後再試。",
 	errIDToken:  "身份提供者回傳的憑證無效，請重新登入。",
 	errEmail:    "身份提供者未提供已驗證的 email，無法登入。",
+	errSSO:      "目前無法連線身份提供者（可能沒有網路），請改用本機帳號密碼登入。",
 	errInternal: "系統發生錯誤，請稍後再試。",
 }
 
@@ -72,6 +74,8 @@ func NewHandler(p *Provider, db *gorm.DB, sessions *session.Store, render *web.R
 // Register mounts the routes on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /login", h.loginPage)
+	mux.HandleFunc("GET /local-login", h.localLoginPage)
+	mux.HandleFunc("POST /local-login", h.localLogin)
 	mux.HandleFunc("GET /auth/start", h.start)
 	mux.HandleFunc("GET /callback", h.callback)
 	mux.HandleFunc("POST /logout", h.logout)
@@ -90,10 +94,16 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // start begins the OIDC flow: it stores state/nonce/verifier in a
-// short-lived cookie and redirects to the provider's authorization URL.
+// short-lived cookie and redirects to the provider's authorization URL. With
+// no provider (discovery failed at startup, e.g. started offline) it sends
+// the visitor back to the login page with an explanation instead.
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	if h.sessions.AccountID(r) != uuid.Nil {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if h.provider == nil {
+		http.Redirect(w, r, "/login?error="+errSSO, http.StatusSeeOther)
 		return
 	}
 	f, err := newFlow()
