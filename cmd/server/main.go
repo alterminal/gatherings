@@ -58,11 +58,14 @@ func run() error {
 		return fmt.Errorf("seed local account: %w", err)
 	}
 
-	// OIDC discovery needs the network. Starting without it is a supported
-	// mode (no network, local use): SSO is then unavailable and sign-in
-	// goes through /local-login.
-	provider, err := auth.NewProvider(ctx, cfg.OIDCIssuer, cfg.OIDCClientID, cfg.OIDCSecret, cfg.OIDCRedirectURL)
-	if err != nil {
+	// OIDC discovery needs both configuration and the network. Running
+	// without either is a supported mode (no network, local use): SSO is
+	// then unavailable and sign-in goes through /local-login. An empty
+	// issuer means OIDC_* was left out entirely.
+	var provider *auth.Provider
+	if cfg.OIDCIssuer == "" {
+		log.Printf("OIDC not configured, SSO sign-in disabled (use /local-login)")
+	} else if provider, err = auth.NewProvider(ctx, cfg.OIDCIssuer, cfg.OIDCClientID, cfg.OIDCSecret, cfg.OIDCRedirectURL); err != nil {
 		log.Printf("WARNING: OIDC provider unavailable, SSO sign-in disabled (use /local-login): %v", err)
 	}
 	render, err := web.NewRenderer()

@@ -72,7 +72,7 @@ go run ./cmd/server
 docker compose up -d --build
 ```
 
-[`docker-compose.yml`](docker-compose.yml) 會一起啟動應用程式與 PostgreSQL（資料存於 named volume `db-data`）。環境變數寫在同目錄的 `.env`，compose 會自動讀取（缺漏時直接報錢提示）；`APP_PORT` 可改對外 port（預設 `3000`）。
+[`docker-compose.yml`](docker-compose.yml) 會一起啟動應用程式與 PostgreSQL（資料存於 named volume `db-data`）。環境變數寫在同目錄的 `.env`，compose 會自動讀取；只有 `JWT_SECRET`（簽章金鑰）必填（沒填時改用舊名 `SESSION_SECRET`），`OIDC_*` 四項全留空也能啟動，此時 SSO 停用，改開 `/local-login` 登入；`APP_PORT` 可改對外 port（預設 `3000`）。
 
 單獨建置／執行 image：
 
@@ -92,11 +92,11 @@ docker run --rm -p 3000:3000 --env-file .env \
 | `PORT` | HTTP 監聽 port（預設 `3000`） | `3000` |
 | `DATABASE_DRIVER` | 資料庫驅動：`postgres`（預設）或 `sqlite` | `sqlite` |
 | `DATABASE_URL` | PostgreSQL 連線字串；SQLite 時為資料庫檔案路徑 | `postgres://postgres:postgres@127.0.0.1:5432/gatherings_dev`、`gatherings.db` |
-| `JWT_SECRET` | 登入 JWT 的 HS256 簽章金鑰（`openssl rand -hex 32`；相容舊名 `SESSION_SECRET`） | |
-| `OIDC_WELL_KNOWN` | OIDC discovery 文件 URL，須以 `/.well-known/openid-configuration` 結尾 | `https://example.com/.well-known/openid-configuration` |
-| `OIDC_CLIENT_ID` | OIDC client ID | |
-| `OIDC_CLIENT_SECRET` | OIDC client secret | |
-| `OIDC_REDIRECT_URL` | 登入回呼網址 | `http://localhost:3000/callback` |
+| `JWT_SECRET` | 登入 JWT 的 HS256 簽章金鑰，必填（`openssl rand -hex 32`；相容舊名 `SESSION_SECRET`） | |
+| `OIDC_WELL_KNOWN` | OIDC discovery 文件 URL，須以 `/.well-known/openid-configuration` 結尾；選填，與其餘 `OIDC_*` 全填才啟用 SSO | `https://example.com/.well-known/openid-configuration` |
+| `OIDC_CLIENT_ID` | OIDC client ID；選填 | |
+| `OIDC_CLIENT_SECRET` | OIDC client secret；選填 | |
+| `OIDC_REDIRECT_URL` | 登入回呼網址；選填 | `http://localhost:3000/callback` |
 
 ## 路由
 
@@ -179,3 +179,6 @@ go test ./...
 ```bash
 TEST_DATABASE_DRIVER=sqlite go test ./...
 ```
+
+local
+KHbjb374MS5LE6DD

@@ -121,6 +121,24 @@ func TestLoadMissingRequired(t *testing.T) {
 	}
 }
 
+func TestLoadOIDCOptional(t *testing.T) {
+	env := validEnv()
+	for _, key := range []string{
+		"OIDC_WELL_KNOWN", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_REDIRECT_URL",
+	} {
+		delete(env, key)
+	}
+	setEnv(t, env)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.OIDCIssuer != "" {
+		t.Errorf("OIDCIssuer = %q, want empty when OIDC is disabled", cfg.OIDCIssuer)
+	}
+}
+
 func TestLoadLegacySessionSecretFallback(t *testing.T) {
 	env := validEnv()
 	env["SESSION_SECRET"] = env["JWT_SECRET"]

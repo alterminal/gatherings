@@ -40,9 +40,11 @@ type Config struct {
 	// JWTSecret signs the login JWTs (HS256; hex or raw bytes).
 	JWTSecret string
 
-	// OIDC settings for the single sign-on provider.
+	// OIDC settings for the single sign-on provider. They are optional: when
+	// all of them are empty, SSO is disabled and sign-in goes through the
+	// local password account (/local-login).
 	OIDCWellKnown   string // discovery document URL
-	OIDCIssuer      string // derived from WellKnown by trimming the suffix
+	OIDCIssuer      string // derived from WellKnown by trimming the suffix; empty when OIDC is disabled
 	OIDCClientID    string
 	OIDCSecret      string
 	OIDCRedirectURL string
@@ -85,17 +87,27 @@ func Load() (*Config, error) {
 	if cfg.JWTSecret == "" {
 		errs = append(errs, errors.New("JWT_SECRET is required"))
 	}
-	if cfg.OIDCWellKnown == "" {
-		errs = append(errs, errors.New("OIDC_WELL_KNOWN is required"))
+	// OIDC is all-or-nothing: either every variable is set (SSO available)
+	// or none is (SSO disabled, local password sign-in only). A partial set
+	// is a configuration mistake and would only fail at sign-in time.
+	oidcVars := []struct {
+		name  string
+		value string
+	}{
+		{"OIDC_WELL_KNOWN", cfg.OIDCWellKnown},
+		{"OIDC_CLIENT_ID", cfg.OIDCClientID},
+		{"OIDC_CLIENT_SECRET", cfg.OIDCSecret},
+		{"OIDC_REDIRECT_URL", cfg.OIDCRedirectURL},
 	}
-	if cfg.OIDCClientID == "" {
-		errs = append(errs, errors.New("OIDC_CLIENT_ID is required"))
+	var missingOIDC []string
+	for _, v := range oidcVars {
+		if v.value == "" {
+			missingOIDC = append(missingOIDC, v.name)
+		}
 	}
-	if cfg.OIDCSecret == "" {
-		errs = append(errs, errors.New("OIDC_CLIENT_SECRET is required"))
-	}
-	if cfg.OIDCRedirectURL == "" {
-		errs = append(errs, errors.New("OIDC_REDIRECT_URL is required"))
+	if len(missingOIDC) > 0 && len(missingOIDC) < len(oidcVars) {
+		errs = append(errs, fmt.Errorf("OIDC_* variables must be either all set or all empty, missing: %s",
+			strings.Join(missingOIDC, ", ")))
 	}
 
 	port := os.Getenv("PORT")
@@ -113,12 +125,16 @@ func Load() (*Config, error) {
 	// The issuer is the discovery URL without the standard suffix, e.g.
 	// "https://alterminal.com". go-oidc re-derives the discovery URL from
 	// the issuer and checks it against the document's own "issuer" claim.
-	issuer := strings.TrimSuffix(cfg.OIDCWellKnown, wellKnownSuffix)
-	if issuer == "" || issuer == cfg.OIDCWellKnown {
-		errs = append(errs, fmt.Errorf(
-			"OIDC_WELL_KNOWN must end with %q (got %q)", wellKnownSuffix, cfg.OIDCWellKnown))
+	// It stays empty when OIDC is disabled, which is how the server tells
+	// "no SSO configured" apart from "SSO configured but unreachable".
+	if cfg.OIDCWellKnown != "" {
+		issuer := strings.TrimSuffix(cfg.OIDCWellKnown, wellKnownSuffix)
+		if issuer == "" || issuer == cfg.OIDCWellKnown {
+			errs = append(errs, fmt.Errorf(
+				"OIDC_WELL_KNOWN must end with %q (got %q)", wellKnownSuffix, cfg.OIDCWellKnown))
+		}
+		cfg.OIDCIssuer = issuer
 	}
-	cfg.OIDCIssuer = issuer
 
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)

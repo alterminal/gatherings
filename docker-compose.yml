@@ -1,11 +1,14 @@
 # 單機部署：應用程式 + PostgreSQL（資料存於 named volume db-data）。
 #
-# 必要環境變數寫在同目錄的 .env（compose 會自動讀取）：
+# 開箱作業：docker compose up -d 即可啟動，compose 會自動讀取同目錄的 .env。
+# 只有 JWT_SECRET（JWT 簽章金鑰）是必要的，沒填時退回舊名 SESSION_SECRET：
 #   JWT_SECRET=$(openssl rand -hex 32)
-#   OIDC_WELL_KNOWN=https://example.com/.well-known/openid-configuration
-#   OIDC_CLIENT_ID=...
-#   OIDC_CLIENT_SECRET=...
-#   OIDC_REDIRECT_URL=http://localhost:3000/callback
+# 其餘皆可省略：
+#   APP_PORT          對外 port（預設 3000）
+#   POSTGRES_PASSWORD 資料庫密碼（預設 gatherings）
+#   POSTGRES_DB       資料庫名稱（預設 gatherings）
+#   OIDC_*            SSO 設定；四個一起填才啟用，全留空則停用 SSO，
+#                     改用 /local-login 以本機帳號登入
 #
 # 啟動：docker compose up -d --build
 
@@ -18,7 +21,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gatherings}
       POSTGRES_DB: ${POSTGRES_DB:-gatherings}
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # PostgreSQL 18 起資料改存於 PGDATA=/var/lib/postgresql/18/docker，
+      # 掛載點必須在上層 /var/lib/postgresql（掛在舊的 .../data 會直接拒絕啟動）。
+      - db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gatherings -d $${POSTGRES_DB}"]
       interval: 5s
@@ -32,11 +37,12 @@ services:
       - "${APP_PORT:-3000}:3000"
     environment:
       DATABASE_URL: postgres://gatherings:${POSTGRES_PASSWORD:-gatherings}@db:5432/${POSTGRES_DB:-gatherings}
-      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required (openssl rand -hex 32)}
-      OIDC_WELL_KNOWN: ${OIDC_WELL_KNOWN:?OIDC_WELL_KNOWN is required}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?OIDC_CLIENT_ID is required}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?OIDC_CLIENT_SECRET is required}
-      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:?OIDC_REDIRECT_URL is required}
+      # JWT_SECRET 為正式名稱，SESSION_SECRET 為相容舊名（兩者擇一即可）。
+      JWT_SECRET: ${JWT_SECRET:-${SESSION_SECRET:?JWT_SECRET 未設定，請執行 openssl rand -hex 32 後填入 .env}}
+      OIDC_WELL_KNOWN: ${OIDC_WELL_KNOWN:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
     depends_on:
       db:
         condition: service_healthy
