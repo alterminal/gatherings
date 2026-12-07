@@ -241,6 +241,12 @@ func TestCheckinCardShowsTable(t *testing.T) {
 	if strings.Contains(body, "尚未安排桌次") {
 		t.Error("seated guest's card still claims no table was assigned")
 	}
+	// The table is the card's hero: it is read at the door, so it must
+	// come before the guest name/time row rather than under it.
+	tableAt, doneAt := strings.Index(body, `class="checkin-table-name"`), strings.Index(body, `class="checkin-done"`)
+	if tableAt < 0 || doneAt < 0 || tableAt > doneAt {
+		t.Errorf("table block must precede the name/time row (table at %d, done at %d)", tableAt, doneAt)
+	}
 
 	other := &model.Gathering{OwnerID: w.banquet.OwnerID, Name: "其他尾牙", Status: model.GatheringStarted}
 	if err := db.Create(other).Error; err != nil {

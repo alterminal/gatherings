@@ -10,15 +10,22 @@
 <div class="card">
   <h1>{{if .AlreadyCheckedIn}}已完成簽到{{else}}簽到成功{{end}}</h1>
   <p class="sub">{{.Gathering.Name}}</p>
+  {{if .TableName}}
+  <div class="checkin-table">
+    <span class="checkin-table-label">您的桌次</span>
+    <span class="checkin-table-name">{{.TableName}}</span>
+  </div>
+  {{else}}
+  <div class="checkin-table unseated">
+    <span class="checkin-table-label">您的桌次</span>
+    <span class="checkin-table-name">尚未安排</span>
+    <span class="checkin-table-hint">尚未安排桌次，請洽現場服務人員。</span>
+  </div>
+  {{end}}
   <div class="checkin-done">
     <span class="done-name">{{.Guest.Name}}</span>
     <span class="done-time">{{checkinTime .Guest.CheckinAt}}</span>
   </div>
-  {{if .TableName}}
-  <p class="checkin-table">您的桌次：<strong>{{.TableName}}</strong></p>
-  {{else}}
-  <p class="sub">尚未安排桌次，請洽現場服務人員。</p>
-  {{end}}
   {{if .AlreadyCheckedIn}}
   <p class="sub">這組帳號已經簽到過了，上方是原本的簽到時間，無需重複簽到。</p>
   {{else}}

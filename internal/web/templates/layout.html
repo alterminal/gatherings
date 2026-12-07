@@ -369,20 +369,42 @@
     border-radius: 12px;
     background: #ecfdf5;
   }
-  .checkin-done .done-name { font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .checkin-done .done-name { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .checkin-done .done-time { color: var(--ok-text); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  /* The guest's table on the check-in success card: read at the door, so
-     the number is oversized and the label stays quiet. */
+  /* The guest's table on the check-in success card: the one fact read at
+     the door, so it is the card's hero — a big tinted block above the
+     name, with the number oversized and the label quiet. */
   .checkin-table {
-    margin: 0 0 16px;
-    padding: 14px 16px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--card);
-    color: var(--muted);
-    font-size: 14px;
+    margin: 4px 0 16px;
+    padding: 20px 16px 22px;
+    border: 1px solid #c7d2fe;
+    border-radius: 16px;
+    background: #eef2ff;
+    text-align: center;
   }
-  .checkin-table strong { display: block; margin-top: 2px; color: var(--text); font-size: 24px; font-weight: 700; }
+  .checkin-table-label {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+  }
+  .checkin-table-name {
+    display: block;
+    margin-top: 6px;
+    color: var(--accent);
+    font-size: clamp(40px, 13vw, 60px);
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  /* Unseated guests get the same block, visibly muted, so the door staff
+     can tell "no table yet" from "table 12" at a glance. */
+  .checkin-table.unseated { border-style: dashed; border-color: var(--border); background: var(--bg); }
+  .checkin-table.unseated .checkin-table-name { color: var(--muted); font-size: clamp(24px, 8vw, 32px); font-weight: 700; }
+  .checkin-table-hint { display: block; margin-top: 8px; color: var(--muted); font-size: 13px; }
 
   /* The door check-in QR page (/gatherings/{id}/qrcodes): one shared,
      printable poster card for the whole gathering. */
