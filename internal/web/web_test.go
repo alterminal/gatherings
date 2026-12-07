@@ -210,10 +210,12 @@ func TestRenderNav(t *testing.T) {
 				Key:       "8XQ2M7KT",
 				Gathering: model.Gathering{ID: gid, Name: "文華婚宴", Status: model.GatheringStarted},
 			},
-			want: []string{`<header class="nav">`, "文華婚宴", "已開始", `action="/checkin/8XQ2M7KT"`, "簽到帳號", "簽到密碼", `type="password"`},
+			want: []string{`<header class="nav">`, "文華婚宴", "已開始", `action="/checkin/8XQ2M7KT"`, "簽到帳號", "簽到密碼", `type="text"`},
 			// The form names the event but never the guest behind the key,
-			// and guests never sign in.
-			notWant: []string{"登出", "簽到成功"},
+			// and guests never sign in. The credential field must not be a
+			// password input: browsers then treat the pair as a signup form
+			// and warn about a weak password the guest never chose.
+			notWant: []string{"登出", "簽到成功", `type="password"`},
 		},
 		{
 			// The host may rename the two credential fields; the page

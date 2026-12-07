@@ -88,12 +88,17 @@ func TestCheckinPageShowsGatheringNotGuests(t *testing.T) {
 		"2026-12-24 18:00",
 		"已開始",
 		`action="/checkin/8XQ2M7KT"`,
-		`name="account"`, `name="password"`,
+		`name="account"`, `name="password"`, `type="text"`,
 		"簽到帳號", "簽到密碼",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("check-in page missing %q", want)
 		}
+	}
+	// A password input makes browsers offer to save the credentials and
+	// warn about a weak password the guest never chose.
+	if strings.Contains(body, `type="password"`) {
+		t.Error("check-in page rendered a password input for the check-in code")
 	}
 	for _, leak := range []string{"王小明", "李小美", "WANG01", "LEE02", "AAAAAA", "BBBBBB"} {
 		if strings.Contains(body, leak) {

@@ -56,8 +56,9 @@
     </div>
     <div class="field">
       <label for="password">{{.Gathering.CheckinPasswordFieldLabel}}</label>
-      <input id="password" name="password" type="password" maxlength="255" required
-             autocomplete="off" autocapitalize="characters"{{if .Error}} aria-invalid="true"{{end}}>
+      <input id="password" name="password" type="text" maxlength="255" required
+             autocomplete="off" autocapitalize="characters" spellcheck="false"
+             {{if .Error}}aria-invalid="true"{{end}}>
     </div>
     <div class="form-actions">
       <button class="btn" type="submit">簽到</button>
