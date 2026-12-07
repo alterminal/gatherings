@@ -198,6 +198,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		FireworksScale:       f.fireworksScale,
 		FireworksSparks:      f.fireworksSparks,
 		FireworksSparkScale:  f.fireworksSparkScale,
+		ScreenQRCode:         f.ScreenQRCode,
 		CheckinAccountLabel:  f.CheckinAccountLabel,
 		CheckinPasswordLabel: f.CheckinPasswordLabel,
 		StartsAt:             f.startsAt,
@@ -246,6 +247,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	g.FireworksScale = f.fireworksScale
 	g.FireworksSparks = f.fireworksSparks
 	g.FireworksSparkScale = f.fireworksSparkScale
+	g.ScreenQRCode = f.ScreenQRCode
 	g.CheckinAccountLabel = f.CheckinAccountLabel
 	g.CheckinPasswordLabel = f.CheckinPasswordLabel
 	g.StartsAt = f.startsAt
@@ -354,6 +356,9 @@ func parseForm(r *http.Request) (form, string) {
 	if r.FormValue("use_text_color") != "" {
 		f.TextColor = strings.ToLower(strings.TrimSpace(r.FormValue("text_color")))
 	}
+	// A ticked 大屏簽到 QR 碼 shows the check-in QR on the projector; an
+	// unticked box switches it off again.
+	f.ScreenQRCode = r.FormValue("screen_qr_code") != ""
 
 	if f.Name == "" {
 		return f, "請輸入活動名稱。"
@@ -468,6 +473,7 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 		FireworksScale:       strconv.FormatFloat(g.FireworksMultiplier(), 'f', -1, 64),
 		FireworksSparks:      strconv.Itoa(g.FireworksSparkCount()),
 		FireworksSparkScale:  strconv.FormatFloat(g.FireworksSparkMultiplier(), 'f', -1, 64),
+		ScreenQRCode:         g.ScreenQRCode,
 		CheckinAccountLabel:  g.CheckinAccountLabel,
 		CheckinPasswordLabel: g.CheckinPasswordLabel,
 		StartsAt:             web.FormatDatetimeLocal(g.StartsAt),

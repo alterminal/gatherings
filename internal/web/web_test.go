@@ -386,6 +386,23 @@ func TestRenderNav(t *testing.T) {
 			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`, "登出", "<form", "<button", "<a ", "年終尾牙", `class="draw-gathering"`},
 		},
 		{
+			// 大屏簽到 QR 碼 掛在畫面角落，與抽獎內容各自獨立：沒有獎項
+			// 在台上時它仍留在投影幕上。
+			page: "screen",
+			data: ScreenView{
+				Nav:        Nav{Hidden: true},
+				QRCode:     template.URL("data:image/png;base64,AAAA"),
+				CheckinURL: "https://example.com/checkin/ABCD2345",
+			},
+			want: []string{
+				`class="draw-qr"`,
+				`data-checkin-url="https://example.com/checkin/ABCD2345"`,
+				`src="data:image/png;base64,AAAA"`,
+				"掃碼簽到",
+			},
+			notWant: []string{"抽獎進行中", `class="draw-prize"`},
+		},
+		{
 			// With nothing being drawn the screen shows no draw content at
 			// all — not even a placeholder line or the gathering's name —
 			// only its backdrop.

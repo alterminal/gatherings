@@ -56,6 +56,7 @@ func seededActivity(t *testing.T, db *gorm.DB, ownerID uuid.UUID) *model.Gatheri
 		FireworksScale:       1.4,
 		FireworksSparks:      96,
 		FireworksSparkScale:  1.5,
+		ScreenQRCode:         true,
 		CheckinAccountLabel:  "姓名",
 		CheckinPasswordLabel: "手機末四碼",
 		StartsAt:             &start,
@@ -118,7 +119,7 @@ func TestExportActivity(t *testing.T) {
 	}
 	if file.Gathering.Name != "尾牙晚宴" || file.Gathering.TextColor != "#123456" ||
 		file.Gathering.FireworksScale != 1.4 || file.Gathering.FireworksSparks != 96 ||
-		file.Gathering.FireworksSparkScale != 1.5 ||
+		file.Gathering.FireworksSparkScale != 1.5 || !file.Gathering.ScreenQRCode ||
 		file.Gathering.CheckinAccountLabel != "姓名" || file.Gathering.CheckinPasswordLabel != "手機末四碼" {
 		t.Errorf("gathering settings = %+v", file.Gathering)
 	}
@@ -191,6 +192,7 @@ func importBody(t *testing.T) []byte {
 			FireworksScale:       0.8,
 			FireworksSparks:      120,
 			FireworksSparkScale:  2.5,
+			ScreenQRCode:         true,
 			CheckinAccountLabel:  "姓名",
 			CheckinPasswordLabel: "生日",
 			StartsAt:             &start,
@@ -239,7 +241,7 @@ func TestImportActivity(t *testing.T) {
 	if loc != "/gatherings/"+g.ID.String()+"/dashboard" {
 		t.Errorf("redirect = %q, want dashboard of %s", loc, g.ID)
 	}
-	if g.Name != "春酒宴" || g.TextColor != "#abcdef" || g.FireworksScale != 0.8 || g.FireworksSparks != 120 || g.FireworksSparkScale != 2.5 {
+	if g.Name != "春酒宴" || g.TextColor != "#abcdef" || g.FireworksScale != 0.8 || g.FireworksSparks != 120 || g.FireworksSparkScale != 2.5 || !g.ScreenQRCode {
 		t.Errorf("settings = %+v", g)
 	}
 	if g.Status != model.GatheringNotStarted {
@@ -525,6 +527,9 @@ func TestActivityRoundTrip(t *testing.T) {
 	}
 	if imported.FireworksSparkScale != original.FireworksSparkScale {
 		t.Errorf("fireworks spark size = %v, want %v", imported.FireworksSparkScale, original.FireworksSparkScale)
+	}
+	if !imported.ScreenQRCode {
+		t.Error("大屏簽到 QR 碼 = false, want the exported switch imported")
 	}
 	var tables, groups, guests, gifts int64
 	db.Model(&model.Table{}).Where("gathering_id = ?", imported.ID).Count(&tables)

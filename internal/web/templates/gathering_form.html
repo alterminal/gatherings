@@ -137,6 +137,14 @@
       <span class="form-hint">勾選後抽獎大屏的標題、獎項與姓名改用此顏色；未勾選則沿用預設配色。</span>
     </div>
     <div class="field">
+      <label for="screen_qr_code">大屏簽到 QR 碼</label>
+      <label class="checkbox">
+        <input id="screen_qr_code" name="screen_qr_code" type="checkbox" value="1"{{if .Form.ScreenQRCode}} checked{{end}}>
+        在大屏右下角顯示門口簽到 QR
+      </label>
+      <span class="form-hint">勾選後抽獎大屏的右下角會顯示全場共用的簽到 QR（與門口海報同一條連結），賓客可對著投影幕掃碼簽到；隨時勾選或取消，開啟中的大屏會在數秒內跟著顯示或隱藏，不必重新載入。</span>
+    </div>
+    <div class="field">
       <label for="fireworks_scale">中獎煙花大小（可選）</label>
       <input id="fireworks_scale" name="fireworks_scale" type="number"
              min="0.5" max="2" step="0.1" inputmode="decimal"

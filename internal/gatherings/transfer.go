@@ -66,6 +66,7 @@ type activityGathering struct {
 	FireworksScale       float64 `json:"fireworks_scale,omitempty"`
 	FireworksSparks      int     `json:"fireworks_sparks,omitempty"`
 	FireworksSparkScale  float64 `json:"fireworks_spark_scale,omitempty"`
+	ScreenQRCode         bool    `json:"screen_qr_code,omitempty"`
 	CheckinAccountLabel  string  `json:"checkin_account_label,omitempty"`
 	CheckinPasswordLabel string  `json:"checkin_password_label,omitempty"`
 	StartsAt             *string `json:"starts_at"`
@@ -187,6 +188,7 @@ func (h *Handler) activityFile(r *http.Request, g *model.Gathering) (activityFil
 			FireworksScale:       g.FireworksMultiplier(),
 			FireworksSparks:      g.FireworksSparkCount(),
 			FireworksSparkScale:  g.FireworksSparkMultiplier(),
+			ScreenQRCode:         g.ScreenQRCode,
 			CheckinAccountLabel:  g.CheckinAccountLabel,
 			CheckinPasswordLabel: g.CheckinPasswordLabel,
 			StartsAt:             activityTime(g.StartsAt),
@@ -491,6 +493,7 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 		FireworksScale:       fireworksScale,
 		FireworksSparks:      fireworksSparks,
 		FireworksSparkScale:  sparkScale,
+		ScreenQRCode:         gf.ScreenQRCode,
 		CheckinAccountLabel:  gf.CheckinAccountLabel,
 		CheckinPasswordLabel: gf.CheckinPasswordLabel,
 		StartsAt:             startsAt,

@@ -763,4 +763,4 @@
   </li>
   {{end}}
 </ul>
-{{end}}{{end}}
+{{end}}{{if .QRCode}}<div class="draw-qr" data-checkin-url="{{.CheckinURL}}"><img src="{{.QRCode}}" alt="簽到 QR 碼"><span class="draw-qr-hint">掃碼簽到</span></div>{{end}}{{end}}

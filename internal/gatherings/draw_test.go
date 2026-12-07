@@ -740,3 +740,137 @@ func TestDrawScreenUsesFireworksScale(t *testing.T) {
 		}
 	}
 }
+
+// 大屏簽到 QR 碼：主辦方開啟後，門口那張全場共用的簽到 QR 也會出現在
+// 投影幕角落，讓晚到的賓客對著大屏掃碼。它跟門口海報是同一條連結（同
+// 一把金鑰），而且屬於背景的一部分——活動不在抽獎中時仍留在幕上，因為
+// 賓客是進場時掃碼，不是抽獎時。
+func TestDrawScreenShowsCheckinQRCode(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", Status: model.GatheringNotStarted}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	// Switched off: no QR card, and no door key is minted behind the
+	// host's back just because the projector is open.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), `class="draw-qr"`) {
+		t.Error("draw screen shows a 大屏簽到 QR the host never switched on")
+	}
+	var keys int64
+	if err := db.Model(&model.CheckinKey{}).Count(&keys).Error; err != nil {
+		t.Fatalf("count check-in keys: %v", err)
+	}
+	if keys != 0 {
+		t.Errorf("check-in keys issued while the QR is off = %d, want 0", keys)
+	}
+
+	if err := db.Model(&g).Update("screen_qr_code", true).Error; err != nil {
+		t.Fatalf("switch the QR on: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`class="draw-qr"`, "data:image/png;base64,", "掃碼簽到"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("draw screen missing %q", want)
+		}
+	}
+	if n := strings.Count(body, "data:image/png;base64,"); n != 1 {
+		t.Errorf("draw screen carries %d QR images, want exactly 1", n)
+	}
+	// The QR encodes the gathering's own door link — the same key the
+	// printed poster page shows.
+	var key model.CheckinKey
+	if err := db.First(&key, "gathering_id = ?", g.ID).Error; err != nil {
+		t.Fatalf("load issued key: %v", err)
+	}
+	if len(key.Key) != checkinKeyLength {
+		t.Errorf("issued key = %q, want %d characters", key.Key, checkinKeyLength)
+	}
+	if want := `data-checkin-url="http://example.com/checkin/` + key.Key + `"`; !strings.Contains(body, want) {
+		t.Errorf("draw screen QR missing %q", want)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(qrcodesPath(g.ID), ownerReq))
+	if !strings.Contains(rec.Body.String(), "/checkin/"+key.Key) {
+		t.Error("the poster page rotated the key the 大屏 QR already carries")
+	}
+
+	// Switched off again: the corner empties with the next load.
+	if err := db.Model(&g).Update("screen_qr_code", false).Error; err != nil {
+		t.Fatalf("switch the QR off: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw screen status = %d, want 200", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), `class="draw-qr"`) {
+		t.Error("draw screen still shows the QR after the host switched it off")
+	}
+}
+
+// 大屏簽到 QR 碼 跟獎項狀態一樣走 SSE：投影幕開著時勾選或取消，數秒內
+// 幕上角落跟著出現或消失，不必重新載入。
+func TestDrawEventsPushScreenQRCodeToggle(t *testing.T) {
+	db := testDB(t)
+	srv := newDrawStreamServer(t, db, 20*time.Millisecond)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙", ScreenQRCode: true}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+screenPath(g.ID)+"/events", nil)
+	if err != nil {
+		t.Fatalf("build stream request: %v", err)
+	}
+	req.Header.Set("Cookie", ownerReq.Header.Get("Cookie"))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("open draw events: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("draw events status = %d, want 200", resp.StatusCode)
+	}
+	reader := bufio.NewReader(resp.Body)
+
+	shown := readDrawEvent(t, reader)
+	for _, want := range []string{`class="draw-qr"`, "data:image/png;base64,", "掃碼簽到"} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("first push missing %q: %q", want, shown)
+		}
+	}
+
+	if err := db.Model(&g).Update("screen_qr_code", false).Error; err != nil {
+		t.Fatalf("switch the QR off: %v", err)
+	}
+	hidden := readDrawEvent(t, reader)
+	if strings.Contains(hidden, `class="draw-qr"`) || strings.Contains(hidden, "data:image/png;base64,") {
+		t.Errorf("push after switching the QR off still carries it: %q", hidden)
+	}
+
+	if err := db.Model(&g).Update("screen_qr_code", true).Error; err != nil {
+		t.Fatalf("switch the QR back on: %v", err)
+	}
+	back := readDrawEvent(t, reader)
+	if !strings.Contains(back, `class="draw-qr"`) {
+		t.Errorf("push after switching the QR back on missing it: %q", back)
+	}
+}

@@ -733,3 +733,67 @@ func TestDeletedAccountSignedOut(t *testing.T) {
 		t.Error("expected the stale session cookie to be cleared on the response")
 	}
 }
+
+// 大屏簽到 QR 碼 是活動設定的一個勾選項：建立與編輯都寫入，編輯表單勾回
+// 目前的狀態，取消勾選就關掉。
+func TestScreenQRCodeSetting(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings", url.Values{"name": {"尾牙"}, "screen_qr_code": {"1"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want 303", rec.Code)
+	}
+	var g model.Gathering
+	if err := db.First(&g, "owner_id = ?", owner.ID).Error; err != nil {
+		t.Fatalf("load created gathering: %v", err)
+	}
+	if !g.ScreenQRCode {
+		t.Error("ScreenQRCode = false, want the ticked 大屏簽到 QR 碼 saved")
+	}
+
+	// A gathering created without the tick keeps the corner switched off.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings", url.Values{"name": {"不提 QR"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("bare create status = %d, want 303", rec.Code)
+	}
+	var bare model.Gathering
+	if err := db.First(&bare, "name = ?", "不提 QR").Error; err != nil {
+		t.Fatalf("load bare gathering: %v", err)
+	}
+	if bare.ScreenQRCode {
+		t.Error("ScreenQRCode = true, want it off unless the box is ticked")
+	}
+
+	// The edit form ticks the box back from the stored setting.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/edit", ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("edit form status = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `id="screen_qr_code" name="screen_qr_code" type="checkbox" value="1" checked`) {
+		t.Error("edit form did not tick 大屏簽到 QR 碼")
+	}
+
+	// Unticking it saves the switch off again.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), url.Values{"name": {"尾牙"}}, ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("update status = %d, want 303", rec.Code)
+	}
+	if err := db.First(&g, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	if g.ScreenQRCode {
+		t.Error("ScreenQRCode = true after unticking the box")
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/edit", ownerReq))
+	if strings.Contains(rec.Body.String(), `name="screen_qr_code" type="checkbox" value="1" checked`) {
+		t.Error("edit form still ticks the cleared 大屏簽到 QR 碼")
+	}
+}

@@ -22,13 +22,16 @@ package gatherings
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"math/big"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+	qrcode "github.com/skip2/go-qrcode"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -41,6 +44,11 @@ import (
 // the host's switches by itself; a couple of seconds keeps the stage in
 // step without hammering the database.
 const defaultScreenRefresh = 2 * time.Second
+
+// screenQRImageSize is the pixel size of the check-in QR drawn on the 大屏.
+// The corner card shows it a few hundred pixels wide, so 512 stays crisp on
+// a retina projector while keeping the pushed fragment small.
+const screenQRImageSize = 512
 
 // registerScreenRoutes mounts the screen (大屏) routes on mux. They nest
 // under /gatherings/{id} like the other host pages and reuse the {id}
@@ -67,7 +75,7 @@ func (h *Handler) screen(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	status, err := h.screenStatus(r.Context(), g.ID)
+	status, err := h.screenStatus(r.Context(), g.ID, externalBaseURL(r))
 	if err != nil {
 		h.serverError(w, r, acc)
 		return
@@ -78,6 +86,8 @@ func (h *Handler) screen(w http.ResponseWriter, r *http.Request) {
 		Nav:                 web.Nav{Hidden: true},
 		Prizes:              status.Prizes,
 		BackgroundURL:       status.BackgroundURL,
+		QRCode:              status.QRCode,
+		CheckinURL:          status.CheckinURL,
 		TextColor:           g.TextColor,
 		FireworksScale:      g.FireworksMultiplier(),
 		FireworksSparks:     g.FireworksSparkCount(),
@@ -105,6 +115,9 @@ func (h *Handler) screenEvents(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, r, acc)
 		return
 	}
+	// The 大屏簽到 QR the corner carries points at the door link of this
+	// request's origin, like the printed poster does.
+	base := externalBaseURL(r)
 
 	// The stream announces the guests who check in from here on: everyone
 	// already at the party is the door backlog and stays quiet, so opening
@@ -135,7 +148,7 @@ func (h *Handler) screenEvents(w http.ResponseWriter, r *http.Request) {
 	// and pushes the status block only when it changed. It reports false
 	// once the stream can no longer continue.
 	update := func() bool {
-		status, err := h.screenStatus(ctx, g.ID)
+		status, err := h.screenStatus(ctx, g.ID, base)
 		if err != nil {
 			return false
 		}
@@ -265,14 +278,17 @@ func (h *Handler) drawingPrizes(ctx context.Context, gatheringID uuid.UUID) ([]m
 // through. The draw goes on stage only while the
 // gathering itself is 抽獎中 and at least one tier is 正在抽獎: in every
 // other phase, or with no tier on stage, nothing is drawn and no name is
-// loaded — the fragment is just the backdrop.
-func (h *Handler) screenStatus(ctx context.Context, gatheringID uuid.UUID) (web.ScreenStatusView, error) {
+// loaded — the fragment is just the backdrop. The 大屏簽到 QR, when the host
+// switched it on, is part of the backdrop: guests scan it at the door in
+// every phase, not only while prizes are drawn.
+func (h *Handler) screenStatus(ctx context.Context, gatheringID uuid.UUID, base string) (web.ScreenStatusView, error) {
 	// The gathering's phase is re-read on every call — the stream asks
 	// again on each tick — so the host switching the gathering to 抽獎中
 	// puts the draw on the projector, and switching it away takes the
-	// draw off, without anyone reloading the unattended screen.
+	// draw off, without anyone reloading the unattended screen. The QR
+	// switch travels the same way.
 	var g model.Gathering
-	err := h.db.WithContext(ctx).Select("id", "status").
+	err := h.db.WithContext(ctx).Select("id", "status", "screen_qr_code").
 		Take(&g, "id = ?", gatheringID).Error
 	if err != nil {
 		return web.ScreenStatusView{}, err
@@ -284,6 +300,12 @@ func (h *Handler) screenStatus(ctx context.Context, gatheringID uuid.UUID) (web.
 		return web.ScreenStatusView{}, err
 	}
 	view := web.ScreenStatusView{BackgroundURL: background}
+	// The QR is drawn before the phase gate: it belongs to the backdrop,
+	// so switching the gathering out of 抽獎中 does not hide it.
+	view.QRCode, view.CheckinURL, err = h.screenQRCode(ctx, &g, base)
+	if err != nil {
+		return web.ScreenStatusView{}, err
+	}
 	if g.Status != model.GatheringDrawing {
 		return view, nil
 	}
@@ -297,6 +319,29 @@ func (h *Handler) screenStatus(ctx context.Context, gatheringID uuid.UUID) (web.
 	}
 	view.Prizes = staged
 	return view, nil
+}
+
+// screenQRCode builds the 大屏簽到 QR the screen shows in its corner when the
+// host switched it on: the same door link the printed poster carries, drawn
+// as an image data URI so it travels inside the pushed fragment. It returns
+// blanks when the switch is off, so the corner stays empty.
+func (h *Handler) screenQRCode(ctx context.Context, g *model.Gathering, base string) (template.URL, string, error) {
+	if !g.ScreenQRCode {
+		return "", "", nil
+	}
+	// Reuses the gathering's door key — issuing one when it has none yet —
+	// so the projector, the printed poster and the check-in page all send
+	// guests to the same link.
+	key, err := h.gatheringKey(ctx, g)
+	if err != nil {
+		return "", "", err
+	}
+	link := base + "/checkin/" + key
+	png, err := qrcode.Encode(link, qrcode.Medium, screenQRImageSize)
+	if err != nil {
+		return "", "", err
+	}
+	return template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png)), link, nil
 }
 
 // stagePrizes pairs each tier being drawn with the winner names already

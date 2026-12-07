@@ -230,6 +230,10 @@ type GatheringForm struct {
 	// a multiplier of the stock spark; blank keeps the default.
 	FireworksSparkScale string
 
+	// ScreenQRCode is the 大屏簽到 QR 碼 switch: when ticked the projected
+	// screen shows the gathering's check-in QR in its corner.
+	ScreenQRCode bool
+
 	// CheckinAccountLabel and CheckinPasswordLabel are the 簽到頁欄位標籤,
 	// empty when the check-in page keeps its default 簽到帳號 / 簽到密碼.
 	CheckinAccountLabel  string
@@ -569,6 +573,11 @@ type ScreenView struct {
 	// EventsURL is the Server-Sent Events stream that pushes the screen's
 	// live part when the host switches prize statuses or draws a winner.
 	EventsURL string
+
+	// QRCode is the 大屏簽到 QR 碼 as an image data URI, blank when the
+	// host has switched it off; CheckinURL is the door link it encodes.
+	QRCode     template.URL
+	CheckinURL string
 }
 
 // WinnerLabel is one drawn winner as the draw pages show them: the guest's
@@ -651,6 +660,13 @@ type ScreenStatusView struct {
 	// projected swaps in with the next push instead of waiting for a
 	// reload.
 	BackgroundURL string
+
+	// QRCode is the 大屏簽到 QR 碼 as an image data URI, blank when the
+	// host has switched it off; CheckinURL is the door link it encodes.
+	// They travel in the fragment so switching the QR on or off reaches
+	// the projected screen with the next push, without a reload.
+	QRCode     template.URL
+	CheckinURL string
 }
 
 // PrizeForm carries the raw form values as strings so invalid input can

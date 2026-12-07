@@ -52,6 +52,12 @@ type Gathering struct {
 	// the default.
 	FireworksSparkScale float64 `gorm:"not null;default:1" json:"fireworks_spark_scale"`
 
+	// ScreenQRCode says whether the projected 大屏 shows the gathering's
+	// check-in QR code in its corner, so late guests can scan it from the
+	// projector instead of walking to the door poster. The database
+	// defaults the column to false so rows that predate it stay off.
+	ScreenQRCode bool `gorm:"not null;default:false" json:"screen_qr_code"`
+
 	// CheckinAccountLabel and CheckinPasswordLabel are the host's wording
 	// for the check-in page's two credential fields, so an event can ask
 	// for "姓名" and "手機末四碼" instead of an account and a password.
