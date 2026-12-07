@@ -50,6 +50,10 @@
     var bubbleLife = 4200;
     var bubbleFade = 600;
     var bubbleMax = 4;
+    // randomShown records the random-pick nonces this page already played
+    // the prize reveal for, so a push that only refreshes the pool does
+    // not replay it. A new pick carries a new nonce and plays again.
+    var randomShown = {};
 
     // showBubble pops one arrival in and schedules its own fade-out. The
     // oldest bubble goes first when a crowd checks in at once, so the
@@ -656,6 +660,58 @@
       }
     }
 
+    // revealRandomPrize 演一次「隨機挑出的下一份獎項」：卡片上的獎項名稱
+    // 在還沒抽的獎項之間快轉，停下來之後才落在真正抽中的那一份。快轉
+    // 期間名稱固定佔一行，卡片不會隨候選名稱的長短上下跳；落定後把卡片
+    // 補間到最後的高度，與其他內容變大變小的過渡一致。
+    var randomRoll = 1200;
+    var randomFlash = 90;
+    function revealRandomPrize(card) {
+      var name = card.querySelector(".draw-prize-name");
+      var list = card.querySelector(".draw-random-names");
+      if (!name || !list || !list.children.length || !animated()) {
+        return;
+      }
+      var final = name.textContent;
+      var names = [];
+      for (var i = 0; i < list.children.length; i++) {
+        names.push(list.children[i].textContent);
+      }
+      var was = card.getBoundingClientRect().height;
+      card.classList.add("draw-random-roll");
+      var until = performance.now() + randomRoll;
+      // 從候選名單的第一個開始輪播，而不是先跳到第二個。
+      var step = -1;
+      var shown = 0;
+      // 逐幀快轉（與煙花同一種迴圈）：名稱每 randomFlash 毫秒換一個，
+      // 走完 randomRoll 才落定。抽出後卡片若已被換掉就安靜收工。
+      function frame(stamp) {
+        if (name.isConnected === false) {
+          return;
+        }
+        if (stamp < until) {
+          if (stamp - shown >= randomFlash) {
+            shown = stamp;
+            step++;
+            name.textContent = names[step % names.length];
+          }
+          window.requestAnimationFrame(frame);
+          return;
+        }
+        name.textContent = final;
+        card.classList.remove("draw-random-roll");
+        card.classList.add("draw-random-settle");
+        window.setTimeout(function () {
+          card.classList.remove("draw-random-settle");
+        }, 900);
+        var now = card.getBoundingClientRect().height;
+        if (animated() && Math.abs(now - was) > 1) {
+          stretch([{el: card, from: was, to: now, clip: true}], function () {});
+        }
+      }
+      window.requestAnimationFrame(frame);
+    }
+
     // swap 換上新片段後才標記進場：跑馬燈先依卡片的原始尺寸量好軌道，
     // 進場動畫只位移、不縮放，不影響量測。before 為換上前的獎項卡。
     // 換上後整個區塊與留在台上的卡片從舊高度補間到新高度，內容變大變小
@@ -697,6 +753,22 @@
           cards[c].classList.add("draw-enter");
           order++;
         }
+      }
+      // 隨機下一份挑上台的獎項：進場後把獎項名稱在還沒抽的獎項之間快轉，
+      // 最後停在抽中的那一份，讓台下看到這一份是隨機挑出來的。同一個
+      // nonce 只演一次；卡片已經有中獎者時（例如中途才開大屏）直接顯示，
+      // 不對著已經揭曉的名單再演一次挑獎。
+      var picks = status.querySelectorAll(".draw-prize[data-random-token]");
+      for (var k = 0; k < picks.length; k++) {
+        var token = picks[k].dataset.randomToken;
+        if (randomShown[token]) {
+          continue;
+        }
+        randomShown[token] = true;
+        if (picks[k].querySelector(".draw-winner")) {
+          continue;
+        }
+        revealRandomPrize(picks[k]);
       }
       // 補間期間整個區塊依版面置中上下移動，飛行的落點也位移同樣的量。
       var settled = 0;
@@ -829,9 +901,13 @@
 <h1 class="draw-heading">抽獎進行中</h1>
 <ul class="draw-prizes">
   {{range .Prizes}}
-  <li class="draw-prize" data-prize-id="{{.Prize.ID}}">
+  <li class="draw-prize" data-prize-id="{{.Prize.ID}}"{{with .Prize.RandomToken}} data-random-token="{{.}}"{{end}}>
     <span class="draw-prize-name">{{.Prize.Name}}</span>
     <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}}{{end}}</span>
+    {{if .RandomNames}}<!-- 隨機下一份挑中的獎項：進場前先把還沒抽的獎項名稱快轉一遍，
+         才停在真正抽中的這一份。 --><ul class="draw-random-names" hidden>
+      {{range .RandomNames}}<li>{{.}}</li>{{end}}
+    </ul>{{end}}
     {{if .Winners}}<p class="draw-winners">{{range .Winners}}<span class="draw-winner"><span class="draw-winner-name">{{.Name}}</span>{{with .Account}}<span class="draw-winner-account">{{.}}</span>{{end}}</span>{{end}}</p>{{end}}
     {{if and .Pool (lt (len .Winners) .Prize.Quantity)}}<span class="draw-roll" aria-hidden="true">{{index .Pool 0}}</span>{{end}}
     {{if .Pool}}<ul class="draw-guests" hidden>

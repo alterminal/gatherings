@@ -649,6 +649,23 @@
   @media (prefers-reduced-motion: reduce) {
     .draw-leave, .draw-enter { animation: none; }
   }
+  /* 隨機下一份挑中的獎項：進場時獎項名稱在還沒抽的獎項之間快轉，停下來
+     才落在真正抽中的那一份。快轉期間名稱只佔一行，卡片不會隨候選名稱
+     的長短上下跳；落定時名稱由模糊放大回來，讀起來像揭曉。 */
+  .draw-random-roll { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.28), 0 8px 30px rgba(0, 0, 0, 0.08); }
+  .draw-random-roll .draw-prize-name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: clip;
+  }
+  .draw-random-settle .draw-prize-name { animation: draw-random-settle 0.9s cubic-bezier(0.2, 1.4, 0.4, 1); }
+  @keyframes draw-random-settle {
+    from { opacity: 0.35; transform: scale(0.92); filter: blur(6px); }
+    to { opacity: 1; transform: none; filter: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .draw-random-settle .draw-prize-name { animation: none; }
+  }
   /* 已抽出的中獎者保持靜止顯示（片段每次換新都不重播動畫），
      剩餘名額繼續播放嘉賓跑馬燈。每位中獎者做成一枚「獎牌」錠：
      淡色底、實線描邊加一圈細外環與柔和投影，投影到牆上時
@@ -775,6 +792,25 @@
     color: var(--accent);
     font-size: 14px;
   }
+  /* 隨機下一份 sits above the tiers, always reachable: with nothing on
+     stage it is the way to start, with a tier on stage it is the way to
+     switch without leaving the phone page. */
+  .draw-ctl-next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 4px;
+  }
+  /* A thumb-sized target: the phone page is used one-handed on stage. */
+  .draw-ctl-next .btn-ghost {
+    flex-shrink: 0;
+    padding: 12px 18px;
+    font-size: 16px;
+    border-width: 2px;
+    border-radius: 12px;
+  }
+  .draw-ctl-next-hint { color: var(--muted); font-size: 13px; }
   .draw-ctl-prize {
     display: flex;
     flex-direction: column;

@@ -51,6 +51,16 @@ type Prize struct {
 	// can be corrected.
 	Status PrizeStatus `gorm:"size:32;not null;default:pending" json:"status"`
 
+	// RandomToken marks a tier the host put on stage with the 隨機下一份
+	// button (抽獎控制頁) rather than picking it by hand: the draw screen
+	// plays the random prize's reveal for the card carrying a token it has
+	// not shown yet. It is a nonce, not a flag, so the same tier can be
+	// drawn at random twice and each pick is a new reveal; a later manual
+	// status switch clears it, and a tier that already has winners never
+	// replays the reveal. The column defaults to blank, so tiers created
+	// before it existed simply never play it.
+	RandomToken string `gorm:"size:32;not null;default:''" json:"random_token"`
+
 	// DrawMethod is how the tier is drawn: PrizeDrawNormal (普通) or
 	// PrizeDrawGroup (群組). The database defaults rows to PrizeDrawNormal,
 	// so tiers created before the column existed keep drawing as they

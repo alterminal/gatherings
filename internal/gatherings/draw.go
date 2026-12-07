@@ -318,7 +318,48 @@ func (h *Handler) screenStatus(ctx context.Context, gatheringID uuid.UUID, base 
 		return web.ScreenStatusView{}, err
 	}
 	view.Prizes = staged
+	// The cards a random pick put on stage also carry the tiers still to
+	// be drawn: the names their entrance rolls through before settling.
+	if err := fillRandomNames(h.db.WithContext(ctx), gatheringID, staged); err != nil {
+		return web.ScreenStatusView{}, err
+	}
 	return view, nil
+}
+
+// fillRandomNames gives every staged card carrying a random-pick nonce the
+// names of the gathering's other tiers still to be drawn — the list the
+// screen rolls through before it settles on the prize the pick landed on.
+// The list is read in draw order, so the flash reads like the prize list.
+func fillRandomNames(db *gorm.DB, gatheringID uuid.UUID, staged []web.StagedPrize) error {
+	var picked bool
+	for _, card := range staged {
+		if card.Prize.RandomToken != "" {
+			picked = true
+			break
+		}
+	}
+	if !picked {
+		return nil
+	}
+	var prizes []model.Prize
+	err := db.Select("id", "name").
+		Where("gathering_id = ? AND status IN ?", gatheringID,
+			[]model.PrizeStatus{model.PrizePending, model.PrizeWaiting}).
+		Order("position ASC, created_at ASC, id ASC").
+		Find(&prizes).Error
+	if err != nil {
+		return err
+	}
+	names := make([]string, len(prizes))
+	for i, prize := range prizes {
+		names[i] = prize.Name
+	}
+	for i := range staged {
+		if staged[i].Prize.RandomToken != "" {
+			staged[i].RandomNames = names
+		}
+	}
+	return nil
 }
 
 // screenQRCode builds the 大屏簽到 QR the screen shows in its corner when the
@@ -508,6 +549,8 @@ func (d drawRefusal) Error() string {
 		return "找不到所選的群組，請重新選擇。"
 	case drawGroupUnset:
 		return "此獎項為群組抽獎，請先選擇群組再抽獎。"
+	case errNextNone:
+		return "沒有其他可抽的獎項了：獎項都抽完了，或剩下的獎項沒有可抽的賓客。"
 	}
 	return ""
 }

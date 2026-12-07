@@ -59,6 +59,7 @@ func (h *Handler) registerDrawControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/draw", h.drawControl)
 	mux.HandleFunc("GET /gatherings/{id}/draw/state", h.drawControlState)
 	mux.HandleFunc("GET /gatherings/{id}/draw/events", h.drawControlEvents)
+	mux.HandleFunc("POST /gatherings/{id}/draw/next", h.stageNextPrize)
 	mux.HandleFunc("POST /gatherings/{id}/prizes/{prizeID}/group", h.setPrizeGroup)
 }
 

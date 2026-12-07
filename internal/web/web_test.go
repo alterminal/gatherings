@@ -1217,6 +1217,133 @@ assert.equal(sameDone, 1);
 	}
 }
 
+// 隨機下一份上台的獎項：卡片帶著 nonce 與還沒抽的獎項名稱，進場後名稱
+// 在候選之間快轉，停下來才落在抽中的那一份；同一個 nonce 只演一次，
+// 已有中獎者或不是隨機挑的卡片不演。無 Node 時略過。
+func TestRenderScreenRandomReveal(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("未安裝 Node，略過隨機挑獎腳本行為測試")
+	}
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	r.Render(rec, http.StatusOK, "screen", ScreenView{Nav: Nav{Hidden: true}, Prizes: []StagedPrize{{
+		Prize:       model.Prize{Name: "二獎：耳機", Quantity: 1, Status: model.PrizeDrawing, RandomToken: "tok"},
+		Pool:        []string{"王小明"},
+		RandomNames: []string{"三獎：保溫杯", "頭獎：iPhone"},
+	}}})
+	const script = `
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const html = require("node:fs").readFileSync(0, "utf8");
+const source = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+  .map(match => match[1]).find(code => code.includes("function revealRandomPrize("));
+assert.ok(source, "渲染後缺少隨機挑獎腳本");
+// boot 以假節點與可控時鐘跑一次換上：逐幀迴圈留在陣列裡，由測試推進，
+// 不必真的等一秒多。
+function boot(options) {
+  const opts = options || {};
+  const token = opts.token === undefined ? "tok" : opts.token;
+  let clock = 0;
+  const frames = [], timeouts = [];
+  const classes = () => {
+    const set = new Set();
+    return {add: name => set.add(name), remove: name => set.delete(name),
+      contains: name => set.has(name)};
+  };
+  const name = {textContent: "二獎：耳機"};
+  const list = {children: [{textContent: "三獎：保溫杯"}, {textContent: "頭獎：iPhone"}]};
+  const card = {
+    dataset: token ? {prizeId: "p1", randomToken: token} : {prizeId: "p1"},
+    style: {}, classList: classes(),
+    animate: () => ({finished: null}),
+    getBoundingClientRect: () => ({height: 200, width: 360, left: 0, top: 0}),
+    querySelector: sel => sel === ".draw-prize-name" ? name
+      : sel === ".draw-random-names" ? list
+      : sel === ".draw-winner" ? (opts.winners ? {} : null)
+      : null,
+    querySelectorAll: () => []
+  };
+  const status = {style: {}, classList: classes(),
+    animate: () => ({finished: null}),
+    querySelectorAll: sel => {
+      if (sel === ".draw-prize[data-prize-id]") return [card];
+      if (sel === ".draw-prize[data-random-token]") return token ? [card] : [];
+      return [];
+    },
+    querySelector: () => null,
+    getBoundingClientRect: () => ({height: 300})};
+  Object.defineProperty(status, "innerHTML", {get: () => "", set: () => {}});
+  const document = {hidden: false,
+    getElementById: id => id === "screen-status" ? status : null,
+    querySelector: () => null,
+    addEventListener: () => {},
+    createElement: () => ({innerHTML: "", content: {querySelector: () => null, querySelectorAll: () => []}})};
+  const window = {innerWidth: 1200, innerHeight: 800,
+    matchMedia: () => ({matches: !!opts.reduced}),
+    getComputedStyle: () => ({transform: "none", fontSize: "16px"}),
+    addEventListener: () => {},
+    requestAnimationFrame: callback => { frames.push(callback); return frames.length; },
+    setTimeout: callback => { timeouts.push(callback); return timeouts.length; }};
+  const sandbox = {window, document, console, performance: {now: () => clock},
+    setTimeout: (callback) => { timeouts.push(callback); return timeouts.length; }};
+  vm.runInNewContext(source.replace("if (!window.EventSource) {",
+    "globalThis.effects = {swap}; if (!window.EventSource) {"), sandbox);
+  return {card, name, frames, timeouts, effects: sandbox.effects,
+    frame(now) {
+      clock = now;
+      const callback = frames.shift();
+      assert.ok(callback, "迴圈應該還在逐幀推進");
+      callback(now);
+    }};
+}
+// 隨機挑中的卡片：換上後開始快轉，時鐘走過 1.2 秒才落定在中獎的那一份。
+const page = boot();
+page.effects.swap("<p>x</p>", {}, false, () => {});
+assert.equal(page.frames.length, 1, "換上隨機挑中的卡片要開始快轉");
+assert.equal(page.card.classList.contains("draw-random-roll"), true, "快轉期間的名稱只佔一行");
+const seen = [];
+for (const now of [100, 200, 300, 400]) {
+  page.frame(now);
+  seen.push(page.name.textContent);
+}
+assert.deepEqual(seen, ["三獎：保溫杯", "頭獎：iPhone", "三獎：保溫杯", "頭獎：iPhone"],
+  "名稱在還沒抽的獎項之間輪播");
+assert.equal(page.name.textContent === "二獎：耳機", false, "落定前不顯示抽中的獎項");
+page.frame(1300);
+assert.equal(page.name.textContent, "二獎：耳機", "落定後停在抽中的獎項");
+assert.equal(page.card.classList.contains("draw-random-roll"), false, "落定後恢復正常排版");
+assert.equal(page.card.classList.contains("draw-random-settle"), true, "落定時放大回來");
+assert.equal(page.frames.length, 0, "落定後停止快轉");
+assert.equal(page.timeouts.length, 1, "落定動畫自己有計時器收尾");
+page.timeouts[0]();
+assert.equal(page.card.classList.contains("draw-random-settle"), false, "收尾後移除落定標記");
+// 同一個 nonce 的後續推送（例如候選賓客變動）不重播。
+page.effects.swap("<p>x</p>", {}, false, () => {});
+assert.equal(page.frames.length, 0, "同一個 nonce 不重播快轉");
+// 不是隨機挑的卡片與已經有中獎者的卡片都不演。
+const hand = boot({token: null});
+hand.effects.swap("<p>x</p>", {}, false, () => {});
+assert.equal(hand.frames.length, 0, "手動切換的卡片不演挑獎");
+const won = boot({winners: true});
+won.effects.swap("<p>x</p>", {}, false, () => {});
+assert.equal(won.frames.length, 0, "已有中獎者的卡片不重演挑獎");
+// 偏好減少動態時不演：卡片直接顯示抽中的獎項。
+const calm = boot({reduced: true});
+calm.effects.swap("<p>x</p>", {}, false, () => {});
+assert.equal(calm.frames.length, 0, "偏好減少動態時不快轉");
+assert.equal(calm.card.classList.contains("draw-random-roll"), false);
+`
+	cmd := exec.Command(node, "-e", script)
+	cmd.Stdin = strings.NewReader(rec.Body.String())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("隨機挑獎腳本測試失敗：%v\n%s", err, output)
+	}
+}
+
 // 執行控制頁腳本，驗證即時推送：重複的版本不重換內容、新版本才換上、
 // 壞掉的資料忽略、沒有版本的舊快取頁照樣接受第一份推送；無 Node 時略過。
 func TestRenderDrawControlStream(t *testing.T) {

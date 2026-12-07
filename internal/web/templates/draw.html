@@ -30,6 +30,13 @@
 <p class="draw-ctl-hint">活動目前為「{{.Gathering.Status.Label}}」，切換為「抽獎中」後大屏才會顯示抽獎。</p>
 {{end}}
 {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
+<!-- 隨機下一份：從還沒抽完的獎項隨機挑一份切換為「正在抽獎」，主辦方
+     不必離開手機頁到獎品管理手動切換；大屏會用挑獎動畫換上那一份。
+     沒有 JavaScript 時表單照舊提交，伺服器再重導回本頁。 -->
+<form method="post" action="/gatherings/{{.Gathering.ID}}/draw/next" data-next-form class="draw-ctl-next">
+  <button class="btn-ghost" type="submit">隨機下一份</button>
+  <span class="draw-ctl-next-hint">從還沒抽完的獎項隨機挑下一份上台</span>
+</form>
 {{if .Prizes}}
 {{range $prize := .Prizes}}
 <section class="draw-ctl-prize" data-prize-id="{{.Prize.ID}}">
@@ -96,7 +103,7 @@
 {{else}}
 <div class="empty">
   <p class="empty-title">目前沒有正在抽獎的獎項</p>
-  <p class="sub">請到獎品管理把獎項切換為「正在抽獎」，再回到這裡抽獎。</p>
+  <p class="sub">按上方「隨機下一份」隨機挑一份上台，或到獎品管理把獎項切換為「正在抽獎」。</p>
   <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/prizes">前往獎品管理</a>
 </div>
 {{end}}{{end}}
@@ -903,12 +910,21 @@
   // The forms are re-created with every swap, so the listeners sit on the
   // body container and catch their submits where they happen.
   body.addEventListener('submit', (event) => {
-    const form = event.target.closest('form[data-draw-form], form[data-group-form]');
+    const form = event.target.closest('form[data-draw-form], form[data-group-form], form[data-next-form]');
     if (!form) {
       return;
     }
     event.preventDefault();
-    if (form.matches('[data-group-form]')) {
+    if (form.matches('[data-next-form]')) {
+      // 隨機下一份 is a plain tap: the server picks the tier, so there is
+      // nothing to arm. Keep the button locked while the call is in flight.
+      if (busy) {
+        return;
+      }
+      form.querySelectorAll('button').forEach((button) => {
+        button.disabled = true;
+      });
+    } else if (form.matches('[data-group-form]')) {
       // A finished long press armed this form; a plain tap still reaches
       // submit and must be swallowed so it cannot switch the group.
       const armed = held === form;

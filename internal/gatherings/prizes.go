@@ -436,7 +436,11 @@ func (h *Handler) updatePrizeStatus(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
-			return tx.Model(prize).Update("status", status).Error
+			// A tier switched by hand is the host's own pick, not a random
+			// one: clearing the nonce keeps the screen from playing the
+			// 隨機下一份 reveal for it.
+			return tx.Model(prize).
+				Updates(map[string]any{"status": status, "random_token": ""}).Error
 		})
 		if err != nil {
 			h.serverError(w, r, acc)
@@ -469,7 +473,10 @@ func demoteDrawingPrizes(tx *gorm.DB, gatheringID, keep uuid.UUID) error {
 		if int(drawn) >= staged[i].Quantity {
 			next = model.PrizeDrawn
 		}
-		if err := tx.Model(&staged[i]).Update("status", next).Error; err != nil {
+		// The tier is off stage: any random-pick mark is stale, so it goes
+		// with the status.
+		if err := tx.Model(&staged[i]).
+			Updates(map[string]any{"status": next, "random_token": ""}).Error; err != nil {
 			return err
 		}
 	}

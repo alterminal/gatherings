@@ -604,6 +604,12 @@ type StagedPrize struct {
 
 	// GroupName is the tier's 限定群組, blank when anyone may win it.
 	GroupName string
+
+	// RandomNames holds the names of the gathering's other tiers still to
+	// be drawn: the prize names the screen rolls through when a tier put
+	// on stage by 隨機下一份 makes its entrance. It is filled only for the
+	// screen and only for a tier carrying a Prize.RandomToken.
+	RandomNames []string
 }
 
 // DrawControlView is the data for one gathering's draw control page
