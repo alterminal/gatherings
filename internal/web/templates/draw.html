@@ -146,10 +146,10 @@
   let slide = null; // the drag under way: { form, thumb, track, max, startX, dx }
   let released = null; // the draw form a finished slide asked to submit
 
-  // The draw plays out the way it does on the big screen: the card's roll of
-  // candidate names spins up and blurs, then stops on the winner's name for
-  // a moment before the refreshed body — winners, count and button — takes
-  // its place. Both pages read the same markup and animations.
+  // 抽獎過程與大屏相同：候選姓名先加速模糊，停下後在同一個位置揭曉
+  // 中獎者姓名，停留片刻才換上伺服器重算的內容（名單、計數、按鈕）。
+  // 兩頁共用同一組標記與動畫；換上新內容時名字以替身飛進下方的中獎
+  // 名單，落在對應的獎牌上。
   const marqueeSpeed = 100;
   const spinUp = 2200;
   const spinHold = 600;
@@ -469,6 +469,126 @@
     return wins;
   }
 
+  // 揭曉後的名字要落進下方名單：換上新內容前先量好名字的位置、字級與
+  // 該卡原有的獎牌數，換上後才認得出哪幾枚是這次新落下的。
+  const handoff = 700;
+  function flightsOf() {
+    const flights = [];
+    if (!animated()) {
+      return flights;
+    }
+    const cards = body.querySelectorAll('.draw-ctl-prize[data-prize-id]');
+    for (let i = 0; i < cards.length; i++) {
+      const items = cards[i].querySelectorAll('.draw-roll-reveal .draw-roll-winner-item');
+      for (let j = 0; j < items.length; j++) {
+        const rect = items[j].getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+          continue;
+        }
+        flights.push({
+          prizeId: cards[i].dataset.prizeId,
+          item: items[j],
+          name: items[j].querySelector('.draw-roll-winner-name'),
+          rect: rect,
+          fontSize: window.getComputedStyle(items[j]).fontSize,
+          prior: cards[i].querySelectorAll('.draw-ctl-winner').length
+        });
+      }
+    }
+    return flights;
+  }
+
+  // landFlights sends each revealed name to its medal in the winner list:
+  // the medals the fresh body adds are the targets, matched by name. A name
+  // with no target — the card left the stage, the quota filled — is
+  // skipped; done runs once every name has landed, so busy holds pushes.
+  function landFlights(flights, done) {
+    const pairs = [];
+    const claimed = [];
+    for (let i = 0; i < flights.length; i++) {
+      const flight = flights[i];
+      if (!flight.name) {
+        continue;
+      }
+      const card = body.querySelector('.draw-ctl-prize[data-prize-id="' + flight.prizeId + '"]');
+      if (!card) {
+        continue;
+      }
+      const chips = card.querySelectorAll('.draw-ctl-winner');
+      for (let j = flight.prior; j < chips.length; j++) {
+        if (claimed.indexOf(chips[j]) >= 0) {
+          continue;
+        }
+        const label = chips[j].querySelector('.draw-ctl-winner-name');
+        if (label && label.textContent === flight.name.textContent) {
+          claimed.push(chips[j]);
+          pairs.push({ flight: flight, chip: chips[j] });
+          break;
+        }
+      }
+    }
+    if (pairs.length === 0) {
+      done();
+      return;
+    }
+    let remaining = pairs.length;
+    const landed = () => {
+      remaining--;
+      if (remaining === 0) {
+        done();
+      }
+    };
+    for (let i = 0; i < pairs.length; i++) {
+      flyWinner(pairs[i].flight, pairs[i].chip, landed);
+    }
+  }
+
+  // flyWinner floats a copy of the name from the roll to its medal, shrinking
+  // and fading as it goes; the medal underneath stays hidden until it lands
+  // and pops in. The copy lives outside the swapped body, so the fresh body
+  // cannot wipe it mid-flight.
+  function flyWinner(flight, chip, done) {
+    const target = chip.getBoundingClientRect();
+    const root = document.body;
+    const flyer = flight.item.cloneNode(true);
+    if (!root || target.width <= 0 || target.height <= 0 || typeof flyer.animate !== 'function') {
+      done();
+      return;
+    }
+    flyer.className = flight.item.className + ' draw-winner-fly';
+    flyer.setAttribute('aria-hidden', 'true');
+    flyer.style.fontSize = flight.fontSize;
+    flyer.style.left = flight.rect.left + 'px';
+    flyer.style.top = flight.rect.top + 'px';
+    const dx = target.left + target.width / 2 - (flight.rect.left + flight.rect.width / 2);
+    const dy = target.top + target.height / 2 - (flight.rect.top + flight.rect.height / 2);
+    const scale = Math.max(0.4, Math.min(1, target.height / flight.rect.height));
+    chip.classList.add('draw-winner-pending');
+    root.appendChild(flyer);
+    let landed = false;
+    const land = () => {
+      if (landed) {
+        return;
+      }
+      landed = true;
+      if (flyer.parentNode) {
+        flyer.parentNode.removeChild(flyer);
+      }
+      chip.classList.remove('draw-winner-pending');
+      chip.classList.add('draw-winner-land');
+      done();
+    };
+    const animation = flyer.animate([
+      { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+      { transform: 'translate(' + dx + 'px, ' + dy + 'px) scale(' + scale + ')', opacity: 0.2 }
+    ], { duration: handoff, easing: 'cubic-bezier(0.5, 0, 0.2, 1)', fill: 'forwards' });
+    if (animation && animation.finished && animation.finished.then) {
+      animation.finished.then(land, land);
+    } else {
+      setTimeout(land, handoff);
+    }
+  }
+
   // tryApply takes a body the stream pushed: it drops one the page already
   // shows, and waits while a draw is being revealed or a finger is on a
   // control — pulling the markup away mid-gesture would lose the press.
@@ -498,13 +618,10 @@
   }
 
   // apply runs the reveal for every fresh winner, then swaps in the new
-  // body and rebuilds its rolls. busy stays on until the swap so a second
-  // tap or a refresh cannot race the animation.
+  // body and rebuilds its rolls. busy stays on until the names have landed
+  // in the winner list, so a second tap or a refresh cannot race them.
   function apply(html, version, done) {
-    const swap = () => {
-      body.innerHTML = html;
-      applied = version || '';
-      startRolls();
+    const settle = () => {
       busy = false;
       // A body the stream pushed mid-draw is the fresher one: the page
       // takes it now that nothing is being revealed or held.
@@ -512,6 +629,13 @@
       if (done) {
         done();
       }
+    };
+    const swap = () => {
+      const flights = flightsOf();
+      body.innerHTML = html;
+      applied = version || '';
+      startRolls();
+      landFlights(flights, settle);
     };
     const wins = newWinners(html);
     if (wins.length === 0) {

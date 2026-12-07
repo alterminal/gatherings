@@ -26,9 +26,10 @@
   // 姓名隨 SSE 片段更新：新簽到者加入，中獎者移除，再建立循環軌道。
   //
   // 片段帶來新的中獎者時先不替換：該獎項的跑馬燈由目前位置接手加速，
-  // 衝到最高速後停下，原地換成中獎者的名字，停留片刻再換上新片段，
-  // 名字才落進下方的得獎名單。動畫期間到達的片段只保留最新一份，
-  // 動畫結束後再比對處理，連續抽出的每一位都會輪到自己的揭曉。
+  // 衝到最高速後停下，原地換成中獎者的名字，停留片刻再換上新片段。
+  // 換上時名字以替身從原地飛進下方的得獎名單，落在對應的獎牌上。
+  // 動畫期間到達的片段只保留最新一份，動畫結束後再比對處理，連續抽出的
+  // 每一位都會輪到自己的揭曉。
   //
   // 主持人切換正在抽獎的獎項時有過場：下台的獎項卡先模糊縮小退場，
   // 台上全空時標題也一併退場；新片段換上後，新上台的卡片依序由下浮入。
@@ -406,6 +407,124 @@
       }
     }
 
+    // 揭曉後名字落到得獎名單的過渡：換上新片段前先量好揭曉名字的位置、
+    // 字級與該卡原有的獎牌數，換上後才認得出哪幾枚獎牌是這次新落下的。
+    var handoff = 700;
+    function flightsOf() {
+      var flights = [];
+      if (!animated()) {
+        return flights;
+      }
+      var cards = status.querySelectorAll(".draw-prize[data-prize-id]");
+      for (var i = 0; i < cards.length; i++) {
+        var items = cards[i].querySelectorAll(".draw-roll-reveal .draw-roll-winner-item");
+        for (var j = 0; j < items.length; j++) {
+          var rect = items[j].getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) {
+            continue;
+          }
+          flights.push({
+            prizeId: cards[i].dataset.prizeId,
+            item: items[j],
+            name: items[j].querySelector(".draw-roll-winner-name"),
+            rect: rect,
+            fontSize: window.getComputedStyle(items[j]).fontSize,
+            prior: cards[i].querySelectorAll(".draw-winner").length
+          });
+        }
+      }
+      return flights;
+    }
+
+    // landFlights 換上新片段後把揭曉的名字送進得獎名單：新片段比原本多出
+    // 的獎牌就是落點，依姓名配對。沒有對應的獎牌（卡片下台、名額已滿）
+    // 就略過；全部落定後才呼叫 done，動畫期間照舊攔住新的片段。
+    function landFlights(flights, done) {
+      var pairs = [];
+      var claimed = [];
+      for (var i = 0; i < flights.length; i++) {
+        var flight = flights[i];
+        if (!flight.name) {
+          continue;
+        }
+        var card = status.querySelector('.draw-prize[data-prize-id="' + flight.prizeId + '"]');
+        if (!card) {
+          continue;
+        }
+        var chips = card.querySelectorAll(".draw-winner");
+        for (var j = flight.prior; j < chips.length; j++) {
+          if (claimed.indexOf(chips[j]) >= 0) {
+            continue;
+          }
+          var label = chips[j].querySelector(".draw-winner-name");
+          if (label && label.textContent === flight.name.textContent) {
+            claimed.push(chips[j]);
+            pairs.push({ flight: flight, chip: chips[j] });
+            break;
+          }
+        }
+      }
+      if (pairs.length === 0) {
+        done();
+        return;
+      }
+      var remaining = pairs.length;
+      function landed() {
+        remaining--;
+        if (remaining === 0) {
+          done();
+        }
+      }
+      for (var k = 0; k < pairs.length; k++) {
+        flyWinner(pairs[k].flight, pairs[k].chip, landed);
+      }
+    }
+
+    // flyWinner 讓名字的替身從揭曉的位置飛到獎牌中心，邊飛邊縮小淡出；
+    // 落點的獎牌先藏起來，飛抵後才彈出。替身掛在片段之外，換上新片段
+    // 時不會被拆掉，也不影響版面。
+    function flyWinner(flight, chip, done) {
+      var target = chip.getBoundingClientRect();
+      var root = fireworkRoot || document.body;
+      var flyer = flight.item.cloneNode(true);
+      if (!root || target.width <= 0 || target.height <= 0 || typeof flyer.animate !== "function") {
+        done();
+        return;
+      }
+      flyer.className = flight.item.className + " draw-winner-fly";
+      flyer.setAttribute("aria-hidden", "true");
+      flyer.style.fontSize = flight.fontSize;
+      flyer.style.left = flight.rect.left + "px";
+      flyer.style.top = flight.rect.top + "px";
+      var dx = target.left + target.width / 2 - (flight.rect.left + flight.rect.width / 2);
+      var dy = target.top + target.height / 2 - (flight.rect.top + flight.rect.height / 2);
+      var scale = Math.max(0.4, Math.min(1, target.height / flight.rect.height));
+      chip.classList.add("draw-winner-pending");
+      root.appendChild(flyer);
+      var landed = false;
+      function land() {
+        if (landed) {
+          return;
+        }
+        landed = true;
+        if (flyer.parentNode) {
+          flyer.parentNode.removeChild(flyer);
+        }
+        chip.classList.remove("draw-winner-pending");
+        chip.classList.add("draw-winner-land");
+        done();
+      }
+      var animation = flyer.animate([
+        { transform: "translate(0, 0) scale(1)", opacity: 1 },
+        { transform: "translate(" + dx + "px, " + dy + "px) scale(" + scale + ")", opacity: 0.2 }
+      ], { duration: handoff, easing: "cubic-bezier(0.5, 0, 0.2, 1)", fill: "forwards" });
+      if (animation && animation.finished && animation.finished.then) {
+        animation.finished.then(land, land);
+      } else {
+        setTimeout(land, handoff);
+      }
+    }
+
     // prizeCards 以 data-prize-id 索引區塊內的獎項卡，供前後片段比對
     // 哪些獎項下台、哪些新上台；留在台上的獎項不重演過場。
     function prizeCards(root) {
@@ -423,27 +542,29 @@
 
     // swap 換上新片段後才標記進場：跑馬燈先依卡片的原始尺寸量好軌道，
     // 進場動畫只位移、不縮放，不影響量測。before 為換上前的獎項卡。
-    function swap(html, before) {
+    // 揭曉中的名字換上後飛進得獎名單，全部落定才呼叫 done。
+    function swap(html, before, done) {
+      var flights = flightsOf();
       status.innerHTML = html;
       startRolls();
-      if (!animated()) {
-        return;
-      }
-      var fresh = Object.keys(before).length === 0;
-      var heading = status.querySelector(".draw-heading");
-      if (fresh && heading) {
-        heading.classList.add("draw-enter");
-      }
-      var cards = status.querySelectorAll(".draw-prize[data-prize-id]");
-      var order = 0;
-      for (var i = 0; i < cards.length; i++) {
-        if (before[cards[i].dataset.prizeId]) {
-          continue;
+      if (animated()) {
+        var fresh = Object.keys(before).length === 0;
+        var heading = status.querySelector(".draw-heading");
+        if (fresh && heading) {
+          heading.classList.add("draw-enter");
         }
-        cards[i].style.animationDelay = (fresh ? order + 1 : order) * prizeStagger + "ms";
-        cards[i].classList.add("draw-enter");
-        order++;
+        var cards = status.querySelectorAll(".draw-prize[data-prize-id]");
+        var order = 0;
+        for (var i = 0; i < cards.length; i++) {
+          if (before[cards[i].dataset.prizeId]) {
+            continue;
+          }
+          cards[i].style.animationDelay = (fresh ? order + 1 : order) * prizeStagger + "ms";
+          cards[i].classList.add("draw-enter");
+          order++;
+        }
       }
+      landFlights(flights, done);
     }
 
     // transition 處理獎項切換：有獎項要下台時先讓它們退場，台上全空時
@@ -460,8 +581,7 @@
         }
       }
       if (leaving.length === 0 || !animated()) {
-        swap(html, before);
-        done();
+        swap(html, before, done);
         return;
       }
       for (var i = 0; i < leaving.length; i++) {
@@ -472,8 +592,7 @@
         heading.classList.add("draw-leave");
       }
       setTimeout(function () {
-        swap(html, before);
-        done();
+        swap(html, before, done);
       }, prizeLeave);
     }
 

@@ -530,6 +530,32 @@
   @media (prefers-reduced-motion: reduce) {
     .draw-roll-winner { animation: none; }
   }
+  /* 揭曉後名字落進得獎名單的過渡：名字的替身固定在片段之外，從跑馬燈的
+     位置飛到對應的獎牌上並淡出；落點的獎牌先藏起來，飛抵後才彈出。
+     替身只是視覺複本，不影響版面，也不攔截操作。 */
+  .draw-winner-fly {
+    position: fixed;
+    z-index: 3;
+    margin: 0;
+    color: var(--draw-text, var(--accent));
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+    pointer-events: none;
+    will-change: transform, opacity;
+    text-shadow: 0 0 12px rgba(255, 255, 255, 0.9), 0 0 28px currentColor;
+  }
+  .draw-winner-pending { visibility: hidden; }
+  .draw-winner-land { animation: draw-winner-land 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+  /* 落地只位移與透明度，不縮放：獎項卡上的量測不受影響。 */
+  @keyframes draw-winner-land {
+    from { opacity: 0; transform: translateY(-0.45em); }
+    to { opacity: 1; transform: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .draw-winner-land { animation: none; }
+  }
   /* 揭曉時的煙花覆蓋全螢幕，不影響卡片尺寸，也不攔截操作。 */
   .draw-fireworks {
     position: fixed;

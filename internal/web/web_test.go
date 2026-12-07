@@ -444,6 +444,12 @@ func TestRenderNav(t *testing.T) {
 				`data-fireworks-scale="1"`,
 				`data-fireworks-sparks="48"`,
 				`data-fireworks-spark-scale="1"></canvas>`,
+				// 換上新片段後名字飛進下方的中獎名單，落定才解除鎖定。
+				`function flightsOf()`,
+				`function landFlights(flights, done)`,
+				`chip.classList.add('draw-winner-pending')`,
+				`chip.classList.add('draw-winner-land')`,
+				`flyer.className = flight.item.className + ' draw-winner-fly'`,
 			},
 			notWant: []string{`<aside class="sidebar">`, `<header class="nav">`, `class="side-link`},
 		},
@@ -685,6 +691,13 @@ func TestRenderScreenMarquee(t *testing.T) {
 				`classList.add("draw-enter")`,
 				`@keyframes draw-leave`,
 				`@keyframes draw-enter`,
+				// 揭曉的名字換上新片段後飛進得獎名單，落定才處理下一份。
+				`function flightsOf()`,
+				`function landFlights(flights, done)`,
+				`chip.classList.add("draw-winner-pending")`,
+				`chip.classList.add("draw-winner-land")`,
+				`flyer.className = flight.item.className + " draw-winner-fly"`,
+				`@keyframes draw-winner-land`,
 			} {
 				if !strings.Contains(body, want) {
 					t.Errorf("跑馬燈頁面缺少 %q", want)
@@ -724,15 +737,21 @@ function boot(reduced = false, supported = true) {
   const ctx = {clearRect() {}, setTransform() {}, beginPath() {}, moveTo() {},
     lineTo() {}, stroke() {}, arc() {}, fill() { fills++; }};
   const canvas = {hidden: true, getContext: () => supported ? ctx : null};
-  const status = {querySelectorAll: () => []};
-  const document = {hidden: false,
+  const status = {querySelectorAll: () => [], querySelector: () => null};
+  const document = {hidden: false, body: node(),
     getElementById: name => name === "screen-status" ? status : name === "screen-fireworks" ? canvas : null,
+    querySelector: () => null,
     addEventListener: (name, callback) => { events[name] = callback; },
     createElement: () => node(),
     createTextNode: text => node(text)};
   function node(text) {
-    const el = {className: "", textContent: text || "", children: [],
-      appendChild(child) { this.children.push(child); return child; }};
+    const el = {className: "", textContent: text || "", children: [], parentNode: null,
+      appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+      removeChild(child) {
+        const i = this.children.indexOf(child);
+        if (i >= 0) this.children.splice(i, 1);
+        child.parentNode = null;
+      }};
     return el;
   }
   // textOf renders a revealed node's text the way the browser reads it:
@@ -749,11 +768,12 @@ function boot(reduced = false, supported = true) {
     cancelAnimationFrame: key => raf.delete(key)};
   const sandbox = {window, document, setTimeout: (callback, delay) => timers.push({callback, delay})};
   vm.runInNewContext(source.replace('if (!window.EventSource) {',
-    'globalThis.effects = {showFireworks, celebrate, count: () => sparks.length}; if (!window.EventSource) {'), sandbox);
+    'globalThis.effects = {showFireworks, celebrate, landFlights, count: () => sparks.length}; if (!window.EventSource) {'), sandbox);
   const roll = {classList: {remove() {}, add() {}}, querySelector: () => null,
     getBoundingClientRect: () => ({left: 100, top: 200, width: 500, height: 60}),
     appendChild(winner) { this.winner = winner; }};
-  return {canvas, raf, events, document, roll, timers, effects: sandbox.effects, textOf,
+  return {canvas, raf, events, document, status, body: document.body, roll, timers,
+    effects: sandbox.effects, textOf,
     fills: () => fills,
     tick(time) {
       now = time;
@@ -820,6 +840,48 @@ for (const fallback of [boot(true), boot(false, false)]) {
   assert.equal(fallback.canvas.hidden, true);
   assert.equal(fallback.raf.size, 0);
 }
+// 揭曉的名字在換上新片段後飛進得獎名單：落點獎牌先藏起來，替身從名稱
+// 原本的位置飛到獎牌上，落地才彈出獎牌並放行下一份片段。
+const flying = boot();
+const classes = () => {
+  const set = new Set();
+  return {add: name => set.add(name), remove: name => set.delete(name),
+    contains: name => set.has(name)};
+};
+const medal = {classList: classes(),
+  getBoundingClientRect: () => ({left: 300, top: 620, width: 140, height: 72}),
+  querySelector: () => ({textContent: "王小明"})};
+flying.status.querySelector = () => ({querySelectorAll: () => [medal]});
+const flights = [];
+const flyer = {className: "", style: {},
+  setAttribute() {},
+  animate(keyframes, options) { flights.push({keyframes, options}); }};
+const flight = {
+  prizeId: "p1",
+  item: {className: "draw-roll-winner-item", cloneNode: () => flyer,
+    getBoundingClientRect: () => ({left: 500, top: 240, width: 220, height: 96})},
+  name: {textContent: "王小明"},
+  rect: {left: 500, top: 240, width: 220, height: 96},
+  fontSize: "48px",
+  prior: 0
+};
+let settled = 0;
+flying.effects.landFlights([flight], () => { settled++; });
+assert.equal(medal.classList.contains("draw-winner-pending"), true, "落點獎牌先藏起來");
+assert.equal(flying.body.children[0], flyer, "替身掛在片段之外");
+assert.equal(flyer.className, "draw-roll-winner-item draw-winner-fly");
+assert.equal(flyer.style.left, "500px");
+assert.equal(flyer.style.top, "240px");
+assert.equal(flyer.style.fontSize, "48px");
+assert.equal(flights.length, 1, "替身以一段動畫飛向獎牌");
+assert.equal(flights[0].keyframes[0].opacity, 1);
+assert.equal(flights[0].keyframes[1].transform, "translate(-240px, 368px) scale(0.75)");
+assert.equal(settled, 0, "飛行結束前不放行下一份片段");
+flying.timers[0].callback();
+assert.equal(settled, 1, "落地後才處理下一份片段");
+assert.equal(medal.classList.contains("draw-winner-pending"), false);
+assert.equal(medal.classList.contains("draw-winner-land"), true, "落地後獎牌再彈出");
+assert.equal(flying.body.children.length, 0, "落地後移除替身");
 `
 	cmd := exec.Command(node, "-e", script)
 	cmd.Stdin = strings.NewReader(rec.Body.String())
@@ -866,7 +928,7 @@ function boot(version) {
     set innerHTML(value) { markup = value; writes.push(value); },
   };
   const refresh = { disabled: false, addEventListener() {} };
-  const canvas = { hidden: true, getContext: () => null };
+  const canvas = { hidden: true, dataset: {}, getContext: () => null };
   const document = {
     hidden: false,
     getElementById: name => name === "draw-ctl-body" ? body : name === "draw-ctl-fireworks" ? canvas : null,
