@@ -620,6 +620,20 @@
     font-weight: 700;
     letter-spacing: 0.08em;
   }
+  /* 開關簽到 QR 的過場：出現時由下浮入，收起時淡出縮小；腳本先等
+     收起動畫走完才換上沒有 QR 的片段。 */
+  .draw-qr-in { animation: draw-qr-in 0.45s cubic-bezier(0.2, 1.2, 0.4, 1) both; }
+  .draw-qr-out { animation: draw-qr-out 0.3s ease-in both; }
+  @keyframes draw-qr-in {
+    from { opacity: 0; transform: translateY(28px) scale(0.92); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes draw-qr-out {
+    to { opacity: 0; transform: translateY(14px) scale(0.94); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .draw-qr-in, .draw-qr-out { animation: none; }
+  }
   /* 切換獎項的過場：下台的卡片模糊縮小淡出，新上台的卡片由下浮入。
      進場只用位移與透明度，不縮放，以免干擾跑馬燈量測軌道寬度。 */
   .draw-leave { animation: draw-leave 0.6s cubic-bezier(0.5, 0, 0.75, 0) forwards; }

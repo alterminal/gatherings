@@ -722,6 +722,11 @@ func TestRenderScreenMarquee(t *testing.T) {
 				`chip.classList.add("draw-winner-land")`,
 				`flyer.className = flight.item.className + " draw-winner-fly"`,
 				`@keyframes draw-winner-land`,
+				// 簽到 QR 開關有過場：出現浮入、收起先退場再換片段。
+				`qr.classList.add("draw-qr-in")`,
+				`leavingQR.classList.add("draw-qr-out")`,
+				`@keyframes draw-qr-in`,
+				`@keyframes draw-qr-out`,
 			} {
 				if !strings.Contains(body, want) {
 					t.Errorf("跑馬燈頁面缺少 %q", want)
@@ -761,13 +766,22 @@ function boot(reduced = false, supported = true) {
   const ctx = {clearRect() {}, setTransform() {}, beginPath() {}, moveTo() {},
     lineTo() {}, stroke() {}, arc() {}, fill() { fills++; }};
   const canvas = {hidden: true, getContext: () => supported ? ctx : null};
-  const status = {querySelectorAll: () => [], querySelector: () => null};
+  const status = {querySelectorAll: () => [], querySelector: () => null,
+    getBoundingClientRect: () => ({width: 0, height: 0})};
   const document = {hidden: false, body: node(),
     getElementById: name => name === "screen-status" ? status : name === "screen-fireworks" ? canvas : null,
     querySelector: () => null,
     addEventListener: (name, callback) => { events[name] = callback; },
-    createElement: () => node(),
+    createElement: tag => tag === "template" ? template() : node(),
     createTextNode: text => node(text)};
+  // template 節點只需要讓換片段前的比對找得到 QR 卡：片段字串裡有沒有
+  // class="draw-qr" 就是有沒有。
+  function template() {
+    const el = {innerHTML: "", content: {
+      querySelector: sel => sel === ".draw-qr" && el.innerHTML.includes('class="draw-qr"') ? {} : null,
+      querySelectorAll: () => []}};
+    return el;
+  }
   function node(text) {
     const el = {className: "", textContent: text || "", children: [], parentNode: null,
       appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
@@ -792,7 +806,7 @@ function boot(reduced = false, supported = true) {
     cancelAnimationFrame: key => raf.delete(key)};
   const sandbox = {window, document, setTimeout: (callback, delay) => timers.push({callback, delay})};
   vm.runInNewContext(source.replace('if (!window.EventSource) {',
-    'globalThis.effects = {showFireworks, celebrate, landFlights, count: () => sparks.length}; if (!window.EventSource) {'), sandbox);
+    'globalThis.effects = {showFireworks, celebrate, landFlights, apply, count: () => sparks.length}; if (!window.EventSource) {'), sandbox);
   const roll = {classList: {remove() {}, add() {}}, querySelector: () => null,
     getBoundingClientRect: () => ({left: 100, top: 200, width: 500, height: 60}),
     appendChild(winner) { this.winner = winner; }};
@@ -913,6 +927,30 @@ flying.effects.landFlights([flight], 24, () => { settled++; });
 assert.equal(flights[0].keyframes[1].transform, "translate(-240px, 392px) scale(0.75)",
   "舞台補間移動時落點一起修正");
 flying.timers[0].callback();
+// 簽到 QR 的開關有過場：出現時加上 draw-qr-in 浮入；收起時先加上
+// draw-qr-out，等退場動畫走完才換上沒有 QR 的片段，不會瞬間冒出或消失。
+const qrToggle = boot();
+qrToggle.status.innerHTML = "";
+let qrIn = 0, qrOut = 0;
+const qrCard = {classList: {add: name => {
+  if (name === "draw-qr-in") qrIn++;
+  else if (name === "draw-qr-out") qrOut++;
+}, remove() {}}};
+qrToggle.status.querySelector = sel =>
+  sel === ".draw-qr" && qrToggle.status.innerHTML.includes('class="draw-qr"') ? qrCard : null;
+const withQR = '<div class="draw-qr" data-checkin-url="https://example.com/checkin/ABC"><img src="data:image/png;base64,AAAA"></div>';
+const withoutQR = '<div class="draw-bg"></div>';
+qrToggle.effects.apply(withQR);
+assert.equal(qrToggle.status.innerHTML, withQR);
+assert.equal(qrIn, 1, "QR 出現時浮入");
+assert.equal(qrOut, 0);
+const mark = qrToggle.timers.length;
+qrToggle.effects.apply(withoutQR);
+assert.equal(qrOut, 1, "QR 收起時先播退場動畫");
+assert.equal(qrToggle.status.innerHTML, withQR, "退場動畫走完前不換上片段");
+assert.equal(qrToggle.timers[mark].delay, 300, "退場動畫 300ms");
+qrToggle.timers[mark].callback();
+assert.equal(qrToggle.status.innerHTML, withoutQR, "退場後才換上沒有 QR 的片段");
 `
 	cmd := exec.Command(node, "-e", script)
 	cmd.Stdin = strings.NewReader(rec.Body.String())
@@ -989,7 +1027,7 @@ function boot(reduced = false, grown = true) {
 }
 const page = boot();
 let done = 0;
-page.effects.swap("<p>x</p>", {}, () => { done++; });
+page.effects.swap("<p>x</p>", {}, false, () => { done++; });
 assert.equal(page.status.style.height, "200px", "換上後先把區塊固定在舊高度");
 assert.equal(page.card.style.height, "100px", "留在台上的卡片也從舊高度開始");
 assert.equal(page.animations.length, 2, "區塊與卡片各補間一次");
@@ -1008,13 +1046,13 @@ assert.equal(page.status.style.height, "", "補間結束後高度回到 auto");
 assert.equal(page.card.style.height, "", "卡片高度也回到 auto");
 const calm = boot(true);
 let calmDone = 0;
-calm.effects.swap("<p>x</p>", {}, () => { calmDone++; });
+calm.effects.swap("<p>x</p>", {}, false, () => { calmDone++; });
 assert.equal(calm.animations.length, 0, "偏好減少動態時不演補間");
 assert.equal(calmDone, 1);
 assert.ok(!calm.status.style.height, "不演補間就不會留下固定高度");
 const same = boot(false, false);
 let sameDone = 0;
-same.effects.swap("<p>x</p>", {}, () => { sameDone++; });
+same.effects.swap("<p>x</p>", {}, false, () => { sameDone++; });
 assert.equal(same.animations.length, 0, "尺寸沒變就不補間");
 assert.equal(sameDone, 1);
 `

@@ -611,11 +611,17 @@
     // 換上後整個區塊與留在台上的卡片從舊高度補間到新高度，內容變大變小
     // 都有過渡。揭曉中的名字飛進得獎名單與高度補間同時進行，兩邊都落定
     // 才呼叫 done。
-    function swap(html, before, done) {
+    function swap(html, before, hadQR, done) {
       var flights = flightsOf();
       var was = stageSize();
       status.innerHTML = html;
       startRolls();
+      // 簽到 QR 是這次換上才出現的：浮入，而不是憑空冒出。原本就在的
+      // QR 不重播，片段每次換新都動一次會讓人以為畫面在閃。
+      var qr = status.querySelector(".draw-qr");
+      if (qr && !hadQR) {
+        qr.classList.add("draw-qr-in");
+      }
       var now = stageSize();
       var spans = [{el: status, from: was.height, to: now.height}];
       var cards = status.querySelectorAll(".draw-prize[data-prize-id]");
@@ -655,8 +661,12 @@
 
     // transition 處理獎項切換：有獎項要下台時先讓它們退場，台上全空時
     // 標題一併退場，退場結束才換上新片段；done 在新片段換上後呼叫。
+    // 大屏簽到 QR 的開關也有過場：收起時先淡出縮小，等動畫走完才換上
+    // 沒有 QR 的片段，不會一瞬間消失。
+    var qrLeave = 300;
     function transition(html, done) {
       var before = prizeCards(status);
+      var hadQR = !!status.querySelector(".draw-qr");
       var next = document.createElement("template");
       next.innerHTML = html;
       var after = prizeCards(next.content);
@@ -666,20 +676,36 @@
           leaving.push(before[id]);
         }
       }
-      if (leaving.length === 0 || !animated()) {
-        swap(html, before, done);
+      var leavingQR = null;
+      if (hadQR && !next.content.querySelector(".draw-qr") && animated()) {
+        leavingQR = status.querySelector(".draw-qr");
+      }
+      if (!animated() || (leaving.length === 0 && !leavingQR)) {
+        swap(html, before, hadQR, done);
         return;
       }
       for (var i = 0; i < leaving.length; i++) {
         leaving[i].classList.add("draw-leave");
       }
+      if (leavingQR) {
+        leavingQR.classList.add("draw-qr-out");
+      }
       var heading = status.querySelector(".draw-heading");
       if (heading && Object.keys(after).length === 0) {
         heading.classList.add("draw-leave");
       }
+      // 各自只等自己演的那段動畫：獎項退場 600ms、QR 收起 300ms，
+      // 兩者同時發生時取較長的。
+      var leaveDelay = 0;
+      if (leaving.length > 0) {
+        leaveDelay = prizeLeave;
+      }
+      if (leavingQR) {
+        leaveDelay = Math.max(leaveDelay, qrLeave);
+      }
       setTimeout(function () {
-        swap(html, before, done);
-      }, prizeLeave);
+        swap(html, before, hadQR, done);
+      }, leaveDelay);
     }
 
     // settle 結束一段動畫，接著處理動畫期間到達的最新片段。
