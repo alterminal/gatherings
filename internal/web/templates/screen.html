@@ -336,11 +336,14 @@
       function reveal() {
         roll.classList.remove("draw-roll-spin");
         roll.classList.add("draw-roll-reveal");
+        var was = roll.getBoundingClientRect().height;
         var winner = document.createElement("span");
         winner.className = "draw-roll-winner";
         fillWinner(winner, names);
         roll.appendChild(winner);
         showFireworks(roll);
+        // 揭曉的名字比跑馬燈高，跑馬燈與卡片跟著長高；補間而不是跳一下。
+        stretch([{el: roll, from: was, to: roll.getBoundingClientRect().height}], function () {});
         setTimeout(done, revealHold);
       }
       var track = roll.querySelector(".draw-roll-track");
@@ -439,7 +442,8 @@
     // landFlights 換上新片段後把揭曉的名字送進得獎名單：新片段比原本多出
     // 的獎牌就是落點，依姓名配對。沒有對應的獎牌（卡片下台、名額已滿）
     // 就略過；全部落定後才呼叫 done，動畫期間照舊攔住新的片段。
-    function landFlights(flights, done) {
+    // drift 是舞台高度的補間會讓整塊上下移動的距離，落點要跟著修正。
+    function landFlights(flights, drift, done) {
       var pairs = [];
       var claimed = [];
       for (var i = 0; i < flights.length; i++) {
@@ -476,14 +480,14 @@
         }
       }
       for (var k = 0; k < pairs.length; k++) {
-        flyWinner(pairs[k].flight, pairs[k].chip, landed);
+        flyWinner(pairs[k].flight, pairs[k].chip, drift, landed);
       }
     }
 
     // flyWinner 讓名字的替身從揭曉的位置飛到獎牌中心，邊飛邊縮小淡出；
     // 落點的獎牌先藏起來，飛抵後才彈出。替身掛在片段之外，換上新片段
     // 時不會被拆掉，也不影響版面。
-    function flyWinner(flight, chip, done) {
+    function flyWinner(flight, chip, drift, done) {
       var target = chip.getBoundingClientRect();
       var root = fireworkRoot || document.body;
       var flyer = flight.item.cloneNode(true);
@@ -497,7 +501,7 @@
       flyer.style.left = flight.rect.left + "px";
       flyer.style.top = flight.rect.top + "px";
       var dx = target.left + target.width / 2 - (flight.rect.left + flight.rect.width / 2);
-      var dy = target.top + target.height / 2 - (flight.rect.top + flight.rect.height / 2);
+      var dy = target.top + target.height / 2 - (flight.rect.top + flight.rect.height / 2) + drift;
       var scale = Math.max(0.4, Math.min(1, target.height / flight.rect.height));
       chip.classList.add("draw-winner-pending");
       root.appendChild(flyer);
@@ -540,31 +544,113 @@
       return !reduceMotion && !document.hidden;
     }
 
+    // stageSize 量出舞台目前的高度：整個區塊與每一張獎項卡。內容換上後
+    // 從舊高度補間到新高度，區塊就隨內容抻長或收縮，而不是一瞬間跳大跳小。
+    function stageSize() {
+      var size = {height: status.getBoundingClientRect().height, cards: {}};
+      var list = status.querySelectorAll(".draw-prize[data-prize-id]");
+      for (var i = 0; i < list.length; i++) {
+        size.cards[list[i].dataset.prizeId] = list[i].getBoundingClientRect().height;
+      }
+      return size;
+    }
+
+    // 抻展時間：內容變多變少時，區塊與卡片花這段時間長到（縮到）新高度。
+    var stretchTime = 620;
+
+    // stretch 先把元素固定在舊高度，再補間到新高度，結束後放回 auto，
+    // 之後內容再變不會被舊高度綁住。沒有尺寸變化或偏好減少動態時，
+    // 不演動畫，直接呼叫 done。
+    function stretch(spans, done) {
+      var running = [];
+      if (animated()) {
+        for (var i = 0; i < spans.length; i++) {
+          var el = spans[i].el;
+          if (!el || typeof el.animate !== "function" || Math.abs(spans[i].to - spans[i].from) < 2) {
+            continue;
+          }
+          el.style.height = spans[i].from + "px";
+          if (spans[i].clip) {
+            // 卡片長高時先把多出來的名牌收在卡片裡，邊界隨高度一起張開，
+            // 名牌不會先露在卡片外面。
+            el.classList.add("draw-stretch");
+          }
+          running.push({el: el, animation: el.animate(
+            [{height: spans[i].from + "px"}, {height: spans[i].to + "px"}],
+            {duration: stretchTime, easing: "cubic-bezier(0.4, 0, 0.2, 1)"}
+          )});
+        }
+      }
+      if (running.length === 0) {
+        done();
+        return;
+      }
+      var remaining = running.length;
+      function settled() {
+        if (--remaining > 0) {
+          return;
+        }
+        for (var k = 0; k < running.length; k++) {
+          running[k].el.style.height = "";
+          running[k].el.classList.remove("draw-stretch");
+        }
+        done();
+      }
+      for (var j = 0; j < running.length; j++) {
+        var finished = running[j].animation && running[j].animation.finished;
+        if (finished && finished.then) {
+          finished.then(settled, settled);
+        } else {
+          window.setTimeout(settled, stretchTime);
+        }
+      }
+    }
+
     // swap 換上新片段後才標記進場：跑馬燈先依卡片的原始尺寸量好軌道，
     // 進場動畫只位移、不縮放，不影響量測。before 為換上前的獎項卡。
-    // 揭曉中的名字換上後飛進得獎名單，全部落定才呼叫 done。
+    // 換上後整個區塊與留在台上的卡片從舊高度補間到新高度，內容變大變小
+    // 都有過渡。揭曉中的名字飛進得獎名單與高度補間同時進行，兩邊都落定
+    // 才呼叫 done。
     function swap(html, before, done) {
       var flights = flightsOf();
+      var was = stageSize();
       status.innerHTML = html;
       startRolls();
+      var now = stageSize();
+      var spans = [{el: status, from: was.height, to: now.height}];
+      var cards = status.querySelectorAll(".draw-prize[data-prize-id]");
+      for (var i = 0; i < cards.length; i++) {
+        var kept = was.cards[cards[i].dataset.prizeId];
+        if (kept !== undefined) {
+          spans.push({el: cards[i], from: kept, to: now.cards[cards[i].dataset.prizeId], clip: true});
+        }
+      }
       if (animated()) {
         var fresh = Object.keys(before).length === 0;
         var heading = status.querySelector(".draw-heading");
         if (fresh && heading) {
           heading.classList.add("draw-enter");
         }
-        var cards = status.querySelectorAll(".draw-prize[data-prize-id]");
         var order = 0;
-        for (var i = 0; i < cards.length; i++) {
-          if (before[cards[i].dataset.prizeId]) {
+        for (var c = 0; c < cards.length; c++) {
+          if (before[cards[c].dataset.prizeId]) {
             continue;
           }
-          cards[i].style.animationDelay = (fresh ? order + 1 : order) * prizeStagger + "ms";
-          cards[i].classList.add("draw-enter");
+          cards[c].style.animationDelay = (fresh ? order + 1 : order) * prizeStagger + "ms";
+          cards[c].classList.add("draw-enter");
           order++;
         }
       }
-      landFlights(flights, done);
+      // 補間期間整個區塊依版面置中上下移動，飛行的落點也位移同樣的量。
+      var settled = 0;
+      function part() {
+        settled++;
+        if (settled === 2) {
+          done();
+        }
+      }
+      stretch(spans, part);
+      landFlights(flights, (was.height - now.height) / 2, part);
     }
 
     // transition 處理獎項切換：有獎項要下台時先讓它們退場，台上全空時

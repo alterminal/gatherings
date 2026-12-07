@@ -695,7 +695,12 @@ func TestRenderScreenMarquee(t *testing.T) {
 				`@keyframes draw-enter`,
 				// 揭曉的名字換上新片段後飛進得獎名單，落定才處理下一份。
 				`function flightsOf()`,
-				`function landFlights(flights, done)`,
+				`function landFlights(flights, drift, done)`,
+				// 內容變大變小時舞台與卡片以高度補間抻展，而不是瞬間跳尺寸。
+				`function stageSize()`,
+				`function stretch(spans, done)`,
+				`stretch(spans, part)`,
+				`var stretchTime = 620`,
 				`chip.classList.add("draw-winner-pending")`,
 				`chip.classList.add("draw-winner-land")`,
 				`flyer.className = flight.item.className + " draw-winner-fly"`,
@@ -868,7 +873,7 @@ const flight = {
   prior: 0
 };
 let settled = 0;
-flying.effects.landFlights([flight], () => { settled++; });
+flying.effects.landFlights([flight], 0, () => { settled++; });
 assert.equal(medal.classList.contains("draw-winner-pending"), true, "落點獎牌先藏起來");
 assert.equal(flying.body.children[0], flyer, "替身掛在片段之外");
 assert.equal(flyer.className, "draw-roll-winner-item draw-winner-fly");
@@ -884,11 +889,122 @@ assert.equal(settled, 1, "落地後才處理下一份片段");
 assert.equal(medal.classList.contains("draw-winner-pending"), false);
 assert.equal(medal.classList.contains("draw-winner-land"), true, "落地後獎牌再彈出");
 assert.equal(flying.body.children.length, 0, "落地後移除替身");
+// 舞台高度補間會讓整塊上下移動，落點要一起修正，否則飛到舊位置。
+flights.length = 0;
+flying.timers.length = 0;
+flying.effects.landFlights([flight], 24, () => { settled++; });
+assert.equal(flights[0].keyframes[1].transform, "translate(-240px, 392px) scale(0.75)",
+  "舞台補間移動時落點一起修正");
+flying.timers[0].callback();
 `
 	cmd := exec.Command(node, "-e", script)
 	cmd.Stdin = strings.NewReader(rec.Body.String())
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("煙花腳本測試失敗：%v\n%s", err, output)
+	}
+}
+
+// 內容換上時舞台與卡片以高度補間抻展，而不是瞬間跳到新尺寸；
+// 沒有尺寸變化或偏好減少動態時直接換上，不演動畫。
+func TestRenderScreenStretch(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("未安裝 Node，略過抻展腳本行為測試")
+	}
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	r.Render(rec, http.StatusOK, "screen", ScreenView{Nav: Nav{Hidden: true}, Prizes: []StagedPrize{{
+		Prize: model.Prize{Name: "頭獎", Quantity: 1, Status: model.PrizeDrawing},
+		Pool:  []string{"王小明"},
+	}}})
+	const script = `
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const html = require("node:fs").readFileSync(0, "utf8");
+const source = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+  .map(match => match[1]).find(code => code.includes("function stretch("));
+assert.ok(source, "渲染後缺少抻展腳本");
+// boot 以可控的版面高度模擬換上片段前後：innerHTML 一換，量到的高度就變。
+function boot(reduced = false, grown = true) {
+  const animations = [];
+  const classes = () => {
+    const set = new Set();
+    return {add: name => set.add(name), remove: name => set.delete(name),
+      contains: name => set.has(name)};
+  };
+  const before = {height: 200, cards: {p1: 100}};
+  const after = grown ? {height: 500, cards: {p1: 300}} : {height: 200, cards: {p1: 100}};
+  let live = before;
+  function animate(keyframes, options) {
+    // 補間的 finished 以同步 thenable 代替 Promise：斷言不必等 microtask。
+    const record = {keyframes, options};
+    record.finished = {then(resolve) { record.resolve = resolve; }};
+    animations.push(record);
+    return record;
+  }
+  const card = {dataset: {prizeId: "p1"}, style: {}, classList: classes(), animate,
+    getBoundingClientRect: () => ({height: live.cards.p1, width: 360, left: 0, top: 0}),
+    querySelector: () => null,
+    querySelectorAll: () => []};
+  const status = {style: {}, classList: classes(), animate,
+    querySelectorAll: selector => selector === ".draw-prize[data-prize-id]" ? [card] : [],
+    querySelector: () => null,
+    getBoundingClientRect: () => ({height: live.height})};
+  Object.defineProperty(status, "innerHTML", {
+    get: () => "",
+    set: () => { live = after; }
+  });
+  const document = {hidden: false,
+    getElementById: name => name === "screen-status" ? status : null,
+    querySelector: () => null,
+    addEventListener: () => {}};
+  const window = {innerWidth: 1200, innerHeight: 800,
+    matchMedia: () => ({matches: reduced}),
+    addEventListener: () => {},
+    setTimeout: (callback, delay) => setTimeout(callback, delay)};
+  const sandbox = {window, document, setTimeout: () => 0, console};
+  vm.runInNewContext(source.replace("if (!window.EventSource) {",
+    "globalThis.effects = {swap, stretch, stageSize}; if (!window.EventSource) {"), sandbox);
+  return {status, card, animations, effects: sandbox.effects};
+}
+const page = boot();
+let done = 0;
+page.effects.swap("<p>x</p>", {}, () => { done++; });
+assert.equal(page.status.style.height, "200px", "換上後先把區塊固定在舊高度");
+assert.equal(page.card.style.height, "100px", "留在台上的卡片也從舊高度開始");
+assert.equal(page.animations.length, 2, "區塊與卡片各補間一次");
+// 沙箱裡的物件有自己的原型，比對鍵框用序列化後的內容。
+assert.equal(JSON.stringify(page.animations[0].keyframes),
+  JSON.stringify([{height: "200px"}, {height: "500px"}]), "區塊長到新內容需要的高度");
+assert.equal(JSON.stringify(page.animations[1].keyframes),
+  JSON.stringify([{height: "100px"}, {height: "300px"}]), "卡片同樣抻展");
+assert.equal(page.animations[0].options.duration, 620);
+assert.equal(done, 0, "補間結束前不放行下一份片段");
+page.animations[0].resolve();
+assert.equal(done, 0, "還有一張卡片在補間");
+page.animations[1].resolve();
+assert.equal(done, 1, "全部補間結束才放行下一份片段");
+assert.equal(page.status.style.height, "", "補間結束後高度回到 auto");
+assert.equal(page.card.style.height, "", "卡片高度也回到 auto");
+const calm = boot(true);
+let calmDone = 0;
+calm.effects.swap("<p>x</p>", {}, () => { calmDone++; });
+assert.equal(calm.animations.length, 0, "偏好減少動態時不演補間");
+assert.equal(calmDone, 1);
+assert.ok(!calm.status.style.height, "不演補間就不會留下固定高度");
+const same = boot(false, false);
+let sameDone = 0;
+same.effects.swap("<p>x</p>", {}, () => { sameDone++; });
+assert.equal(same.animations.length, 0, "尺寸沒變就不補間");
+assert.equal(sameDone, 1);
+`
+	cmd := exec.Command(node, "-e", script)
+	cmd.Stdin = strings.NewReader(rec.Body.String())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("抻展腳本測試失敗：%v\n%s", err, output)
 	}
 }
 

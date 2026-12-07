@@ -474,6 +474,8 @@
     line-height: 1.2;
     overflow-wrap: anywhere;
   }
+  /* 內容變多變少時卡片以高度補間抻展；補間期間把多出來的內容收在卡片裡。 */
+  .draw-stretch { overflow: hidden; }
   .draw-prize-quota {
     color: var(--muted);
     font-size: clamp(18px, 2vw, 30px);
