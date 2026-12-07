@@ -557,35 +557,64 @@
   @media (prefers-reduced-motion: reduce) {
     .draw-leave, .draw-enter { animation: none; }
   }
-  /* 已抽出的中獎者保持靜止顯示，剩餘名額繼續播放嘉賓跑馬燈。 */
+  /* 已抽出的中獎者保持靜止顯示（片段每次換新都不重播動畫），
+     剩餘名額繼續播放嘉賓跑馬燈。每位中獎者做成一枚「獎牌」錠：
+     淡色底、實線描邊加一圈細外環與柔和投影，投影到牆上時
+     即使站在最後一排也能一眼看出名單有幾位。 */
   .draw-winners {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: center;
-    gap: clamp(8px, 1.5vw, 18px);
+    gap: clamp(16px, 2vw, 28px);
     margin: 0;
   }
   .draw-winner {
+    position: relative;
     display: inline-block;
-    padding: 0.05em 0.55em;
-    border: 3px solid var(--draw-text, var(--accent));
+    isolation: isolate;
+    padding: 0.14em 0.85em 0.2em;
+    border: 3px solid currentColor;
     border-radius: 999px;
     color: var(--draw-text, var(--accent));
     font-size: clamp(22px, 3vw, 44px);
     font-weight: 700;
-    line-height: 1.4;
+    line-height: 1.32;
+    letter-spacing: 0.04em;
     overflow-wrap: anywhere;
     text-align: center;
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+  }
+  /* 底色以 currentColor 疊一層淡彩，活動自訂文字色時也一併跟著換色。 */
+  .draw-winner::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: currentColor;
+    opacity: 0.1;
+  }
+  /* 外圈細環把每枚獎牌拉開距離，也讓人數在遠處就能數出來。 */
+  .draw-winner::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    z-index: -1;
+    border: 2px solid currentColor;
+    border-radius: inherit;
+    opacity: 0.22;
   }
   /* 姓名下方的小字帳號：同名賓客靠它分辨，字級刻意比姓名小很多。 */
   .draw-winner-name { display: block; }
   .draw-winner-account {
     display: block;
-    font-size: 0.36em;
+    margin-top: 0.02em;
+    font-size: 0.34em;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    line-height: 1.25;
-    opacity: 0.85;
+    letter-spacing: 0.08em;
+    line-height: 1.2;
+    opacity: 0.7;
   }
   /* The check-in bubbles: one per arrival, stacked in the screen's corner
      so they stay clear of the prize cards. Each pops in, holds long enough
