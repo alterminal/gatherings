@@ -86,7 +86,45 @@
     // 每個獎項各帶自己的候選名單：限定群組的獎項只輪播該群組的嘉賓。
     // 跑馬燈平時的速度（px/s），中獎動畫也由這個速度起步加速。
     var marqueeSpeed = 100;
-    function startRolls() {
+
+    // trackPhase 讀出跑馬燈此刻走到哪裡：軌道已平移的距離與一圈名單的
+    // 寬度。加速與揭曉期間動畫由腳本接手（animation: none），沒有位置
+    // 可接續；還沒開始播的軌道也一樣回報 null。
+    function trackPhase(track) {
+      if (!track || !track.firstChild || track.style.animation === "none") {
+        return null;
+      }
+      var lap = track.firstChild.getBoundingClientRect().width;
+      if (!(lap > 0)) {
+        return null;
+      }
+      var transform = window.getComputedStyle(track).transform;
+      var offset = 0;
+      if (transform && transform !== "none" && window.DOMMatrixReadOnly) {
+        offset = -new DOMMatrixReadOnly(transform).m41;
+      }
+      if (!(offset > 0)) {
+        return null;
+      }
+      return {offset: offset % lap, lap: lap};
+    }
+
+    // rollPhases 在換上片段前記下每張獎項卡跑馬燈的位置，以獎項 id 索引。
+    // 片段一換，舊軌道就隨節點消失，所以位置得先量好交給 startRolls。
+    function rollPhases() {
+      var phases = {};
+      var cards = status.querySelectorAll(".draw-prize[data-prize-id]");
+      for (var i = 0; i < cards.length; i++) {
+        var phase = trackPhase(cards[i].querySelector(".draw-roll-track"));
+        if (phase) {
+          phases[cards[i].dataset.prizeId] = phase;
+        }
+      }
+      return phases;
+    }
+
+    function startRolls(phases) {
+      phases = phases || {};
       var rolls = status.querySelectorAll(".draw-roll");
       for (var j = 0; j < rolls.length; j++) {
         var roll = rolls[j];
@@ -94,6 +132,11 @@
         if (!pool || pool.children.length === 0) {
           continue;
         }
+        // 換上片段後的軌道沿用先量好的位置；同一批節點原地重量的情況
+        // （視窗尺寸改變）就從目前的軌道讀。
+        var card = roll.parentNode;
+        var prizeId = card && card.dataset ? card.dataset.prizeId : "";
+        var phase = phases[prizeId] || trackPhase(roll.querySelector(".draw-roll-track"));
         var track = document.createElement("span");
         track.className = "draw-roll-track";
         var group = document.createElement("span");
@@ -123,7 +166,14 @@
         track.appendChild(group.cloneNode(true));
         // 固定約每秒 100px，避免名單越長、移動速度越快。
         var distance = group.getBoundingClientRect().width;
-        track.style.setProperty("--draw-marquee-duration", Math.max(distance / marqueeSpeed, 1) + "s");
+        var duration = Math.max(distance / marqueeSpeed, 1);
+        track.style.setProperty("--draw-marquee-duration", duration + "s");
+        // 負的延遲讓動畫直接從同一個位移開始：名單換了（切換群組）
+        // 或只是別處更新了片段，跑馬燈都接著走，不會跳回起點閃一下。
+        if (phase && distance > 0) {
+          var offset = phase.offset % distance;
+          track.style.animationDelay = (-(offset / distance) * duration) + "s";
+        }
       }
     }
     startRolls();
@@ -281,7 +331,7 @@
     window.addEventListener("resize", function () {
       stopFireworks();
       if (!busy) {
-        startRolls();
+        startRolls(rollPhases());
       }
     });
 
@@ -613,9 +663,10 @@
     // 才呼叫 done。
     function swap(html, before, hadQR, done) {
       var flights = flightsOf();
+      var phases = rollPhases();
       var was = stageSize();
       status.innerHTML = html;
-      startRolls();
+      startRolls(phases);
       // 簽到 QR 是這次換上才出現的：浮入，而不是憑空冒出。原本就在的
       // QR 不重播，片段每次換新都動一次會讓人以為畫面在閃。
       var qr = status.querySelector(".draw-qr");

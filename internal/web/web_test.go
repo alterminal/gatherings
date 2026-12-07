@@ -448,6 +448,10 @@ func TestRenderNav(t *testing.T) {
 				`class="draw-guests" hidden`,
 				// 抽出後先演大屏的中獎動畫，再換上 API 回傳的片段。
 				`startRolls()`,
+				// 換上新片段時跑馬燈接續原本的位置，切換群組不閃一下。
+				`function rollPhases()`,
+				`const phases = rollPhases();`,
+				`track.style.animationDelay`,
 				`newWinners(html)`,
 				`apply(data.html, data.version, done)`,
 				// 連上即時更新的串流，換上新內容前先比對版本，
@@ -685,7 +689,11 @@ func TestRenderScreenMarquee(t *testing.T) {
 				`--draw-marquee-duration`,
 				`linear infinite`, `translateX(-50%)`,
 				`prefers-reduced-motion: reduce`,
-				"status.innerHTML = html;\n      startRolls();",
+				"status.innerHTML = html;\n      startRolls(phases);",
+				// 換片段前先量好跑馬燈位置，換上新名單後接著播，不跳回起點。
+				"function rollPhases()",
+				"var phases = rollPhases();",
+				"track.style.animationDelay",
 				`window.addEventListener("resize", function () {`,
 				// 新中獎者先演出加速動畫，再原地揭曉名字。
 				`data-prize-id="`,
@@ -958,6 +966,152 @@ assert.equal(qrToggle.status.innerHTML, withoutQR, "退場後才換上沒有 QR 
 		t.Fatalf("煙花腳本測試失敗：%v\n%s", err, output)
 	}
 }
+
+// 換上片段時跑馬燈接續原本的位置：切換群組換了名單，跑馬燈不會跳回
+// 起點閃一下。大屏與抽獎控制頁共用同一套標記，兩邊的腳本各驗一次。
+func TestMarqueeKeepsItsPhase(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("未安裝 Node，略過跑馬燈接續位置的行為測試")
+	}
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		page string
+		view any
+		swap string
+	}{
+		{
+			name: "大屏",
+			page: "screen",
+			view: ScreenView{Nav: Nav{Hidden: true}},
+			swap: "status.innerHTML = html;",
+		},
+		{
+			name: "抽獎控制頁",
+			page: "draw",
+			view: DrawControlView{
+				Nav:       Nav{Hidden: true},
+				Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing},
+				Prizes: []StagedPrize{{
+					Prize: model.Prize{ID: tid, Name: "三獎：保溫杯", Quantity: 3, Status: model.PrizeDrawing},
+					Pool:  []string{"王小明"},
+				}},
+				PoolSize: 1,
+				Version:  "abc123",
+			},
+			swap: "body.innerHTML = html;",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			r.Render(rec, http.StatusOK, tc.page, tc.view)
+			body := rec.Body.String()
+			// 位置要在片段換上之前量好，換上後同一個位移接著播。
+			phases := strings.Index(body, "phases = rollPhases();")
+			swap := strings.Index(body, tc.swap)
+			if phases < 0 || swap < 0 || phases > swap {
+				t.Fatalf("rollPhases 應在換上片段前呼叫（phases=%d, swap=%d）", phases, swap)
+			}
+			if !strings.Contains(body, "track.style.animationDelay") {
+				t.Errorf("腳本沒有把量到的位置套回新軌道")
+			}
+			cmd := exec.Command(node, "-e", marqueePhaseScript)
+			cmd.Stdin = strings.NewReader(body)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("跑馬燈接續位置測試失敗：%v\n%s", err, output)
+			}
+		})
+	}
+}
+
+// marqueePhaseScript drives the page's own rollPhases/startRolls in a stub DOM:
+// a track that has travelled 250px over a 400px lap must hand its phase to the
+// rebuilt track as a negative animation delay, so the names change without the
+// marquee snapping back to its start.
+const marqueePhaseScript = `
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const html = require('node:fs').readFileSync(0, 'utf8');
+const source = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+  .map((match) => match[1]).find((code) => code.includes('function rollPhases('));
+assert.ok(source, '渲染後缺少 rollPhases 腳本');
+function node(props) {
+  const el = Object.assign({
+    className: '', textContent: '', children: [], parentNode: null, clientWidth: 0, dataset: {},
+    querySelector: () => null, querySelectorAll: () => [],
+    getBoundingClientRect: () => ({width: 200, height: 40, left: 0, top: 0}),
+    appendChild(child) { el.children.push(child); child.parentNode = el; return child; },
+    removeChild(child) { const i = el.children.indexOf(child); if (i >= 0) el.children.splice(i, 1); },
+    classList: {add() {}, remove() {}, contains: () => false}, addEventListener() {},
+    getAttribute: () => null, cloneNode() { const copy = node({className: el.className, textContent: el.textContent}); copy.children = el.children.slice(); return copy; },
+  }, props || {});
+  if (!el.style) el.style = {setProperty(name, value) { el.style[name] = value; }};
+  return el;
+}
+function boot() {
+  const oldTrack = node();
+  oldTrack.firstChild = node();
+  oldTrack.firstChild.getBoundingClientRect = () => ({width: 400});
+  const pool = node();
+  pool.children = [node({textContent: '王小明'}), node({textContent: '李小美'})];
+  const roll = node();
+  const card = node({dataset: {prizeId: 'p1'}});
+  roll.parentNode = card;
+  card.querySelector = (sel) => sel === '.draw-guests' ? pool : sel === '.draw-roll-track' ? oldTrack : null;
+  let rolls = false;
+  const root = node();
+  root.querySelectorAll = (sel) => sel.indexOf('[data-prize-id]') >= 0 ? [card]
+    : sel === '.draw-roll' && rolls ? [roll] : [];
+  const fireworks = node({hidden: true, getContext: () => null});
+  const document = {
+    hidden: false, body: node(),
+    getElementById: (id) => id === 'screen-status' || id === 'draw-ctl-body' ? root
+      : id === 'screen-fireworks' || id === 'draw-ctl-fireworks' ? fireworks : null,
+    querySelector: () => node(),
+    createElement: () => node(), createTextNode: (text) => node({textContent: text}),
+    addEventListener() {},
+  };
+  const window = {
+    innerWidth: 1200, innerHeight: 800, devicePixelRatio: 2,
+    performance: {now: () => 0}, matchMedia: () => ({matches: false}),
+    getComputedStyle: (el) => ({transform: el === oldTrack ? 'matrix(1, 0, 0, 1, -250, 0)' : 'none'}),
+    addEventListener() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+  };
+  class DOMMatrixReadOnly {
+    constructor(value) {
+      const match = /matrix\(([^)]*)\)/.exec(value || '');
+      const parts = match ? match[1].split(',').map(Number) : [];
+      this.m41 = parts[4] || 0;
+    }
+  }
+  window.DOMMatrixReadOnly = DOMMatrixReadOnly;
+  const sandbox = {window, document, DOMMatrixReadOnly, setTimeout: () => 0, clearTimeout() {}};
+  vm.runInNewContext(source.replace(/if \(!?window\.EventSource[^{]*\{/,
+    (line) => 'globalThis.effects = {rollPhases, startRolls, trackPhase};\n' + line), sandbox);
+  return {root, roll, oldTrack, effects: sandbox.effects, showRolls() { rolls = true; }};
+}
+const page = boot();
+page.showRolls();
+const phases = JSON.parse(JSON.stringify(page.effects.rollPhases()));
+assert.deepEqual(phases, {p1: {offset: 250, lap: 400}}, '換片段前先量好跑馬燈的位置');
+page.effects.startRolls(phases);
+const track = page.roll.children[0];
+assert.equal(track.className, 'draw-roll-track');
+assert.equal(track.style['--draw-marquee-duration'], '2s');
+assert.equal(track.style.animationDelay, '-0.5s', '新名單從同一個位移接著播，不跳回起點');
+const fresh = boot();
+fresh.showRolls();
+fresh.effects.startRolls();
+assert.equal(fresh.roll.children[0].style.animationDelay, undefined, '首次鋪軌道仍從頭播');
+const spun = boot();
+spun.oldTrack.style.animation = 'none';
+assert.equal(spun.effects.trackPhase(spun.oldTrack), null, '加速中的軌道沒有可接續的位置');
+`
 
 // 內容換上時舞台與卡片以高度補間抻展，而不是瞬間跳到新尺寸；
 // 沒有尺寸變化或偏好減少動態時直接換上，不演動畫。

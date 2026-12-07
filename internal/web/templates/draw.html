@@ -161,10 +161,50 @@
     return !reduceMotion && !document.hidden;
   }
 
+  // trackPhase reads where a marquee has got to: the distance its track has
+  // travelled and the width of one lap. While the spin or the reveal drives
+  // the track by script (animation: none) there is no phase to carry over.
+  function trackPhase(track) {
+    if (!track || !track.firstChild || track.style.animation === 'none') {
+      return null;
+    }
+    const lap = track.firstChild.getBoundingClientRect().width;
+    if (!(lap > 0)) {
+      return null;
+    }
+    const transform = window.getComputedStyle(track).transform;
+    let offset = 0;
+    if (transform && transform !== 'none' && window.DOMMatrixReadOnly) {
+      offset = -new DOMMatrixReadOnly(transform).m41;
+    }
+    if (!(offset > 0)) {
+      return null;
+    }
+    return { offset: offset % lap, lap: lap };
+  }
+
+  // rollPhases records every card's marquee position, keyed by prize id, right
+  // before the body is replaced. The fragment takes the old tracks with it, so
+  // the position has to be measured first and handed to startRolls.
+  function rollPhases() {
+    const phases = {};
+    const cards = body.querySelectorAll('.draw-ctl-prize[data-prize-id]');
+    for (let i = 0; i < cards.length; i++) {
+      const phase = trackPhase(cards[i].querySelector('.draw-roll-track'));
+      if (phase) {
+        phases[cards[i].dataset.prizeId] = phase;
+      }
+    }
+    return phases;
+  }
+
   // startRolls lays every card's candidate names out as a looping track. The
   // body is re-created with every swap, so the rolls are built again; the
-  // old nodes' CSS animations go with them.
-  function startRolls() {
+  // old nodes' CSS animations go with them. The phase measured before the
+  // swap is picked up again, so a group switch changes the names without
+  // snapping the marquee back to its start.
+  function startRolls(phases) {
+    phases = phases || {};
     const rolls = body.querySelectorAll('.draw-roll');
     for (let j = 0; j < rolls.length; j++) {
       const roll = rolls[j];
@@ -172,6 +212,9 @@
       if (!pool || pool.children.length === 0) {
         continue;
       }
+      const card = roll.parentNode;
+      const prizeId = card && card.dataset ? card.dataset.prizeId : '';
+      const phase = phases[prizeId] || trackPhase(roll.querySelector('.draw-roll-track'));
       const track = document.createElement('span');
       track.className = 'draw-roll-track';
       const group = document.createElement('span');
@@ -202,7 +245,15 @@
       // the loop seamlessly.
       track.appendChild(group.cloneNode(true));
       const distance = group.getBoundingClientRect().width;
-      track.style.setProperty('--draw-marquee-duration', Math.max(distance / marqueeSpeed, 1) + 's');
+      const duration = Math.max(distance / marqueeSpeed, 1);
+      track.style.setProperty('--draw-marquee-duration', duration + 's');
+      // A negative delay starts the animation part-way through, at the same
+      // offset the old track had: changing the tier's group swaps the names
+      // but the marquee keeps flowing instead of flashing back to the start.
+      if (phase && distance > 0) {
+        const offset = phase.offset % distance;
+        track.style.animationDelay = (-(offset / distance) * duration) + 's';
+      }
     }
   }
 
@@ -632,9 +683,10 @@
     };
     const swap = () => {
       const flights = flightsOf();
+      const phases = rollPhases();
       body.innerHTML = html;
       applied = version || '';
-      startRolls();
+      startRolls(phases);
       landFlights(flights, settle);
     };
     const wins = newWinners(html);
