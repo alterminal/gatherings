@@ -17,6 +17,12 @@ import (
 
 const groupNameUniqueIndex = "uq_gathering_guest_groups_gathering_id_name"
 
+// guestGroupOrder is the display order every page shares for a gathering's
+// groups: the host's chosen order, then oldest first among rows sharing a
+// position — every row written before Position existed carries 0, so such
+// rows keep the creation order they were listed in before.
+const guestGroupOrder = "position ASC, created_at ASC, id ASC"
+
 func (h *Handler) registerGuestGroupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/groups", h.listGuestGroups)
 	mux.HandleFunc("GET /gatherings/{id}/groups/new", h.newGuestGroupForm)
@@ -24,6 +30,7 @@ func (h *Handler) registerGuestGroupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/groups/{groupID}/edit", h.editGuestGroupForm)
 	mux.HandleFunc("POST /gatherings/{id}/groups/{groupID}", h.updateGuestGroup)
 	mux.HandleFunc("POST /gatherings/{id}/groups/{groupID}/delete", h.deleteGuestGroup)
+	mux.HandleFunc("POST /gatherings/{id}/groups/{groupID}/move", h.moveGuestGroup)
 	mux.HandleFunc("GET /gatherings/{id}/groups/{groupID}/members", h.guestGroupMembers)
 	mux.HandleFunc("POST /gatherings/{id}/groups/{groupID}/members", h.saveGuestGroupMembers)
 }
@@ -39,7 +46,7 @@ func (h *Handler) listGuestGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	var groups []model.GuestGroup
 	if err := h.db.WithContext(r.Context()).Where("gathering_id = ?", g.ID).
-		Order("created_at ASC, id ASC").Find(&groups).Error; err != nil {
+		Order(guestGroupOrder).Find(&groups).Error; err != nil {
 		h.serverError(w, r, acc)
 		return
 	}
@@ -64,8 +71,13 @@ func (h *Handler) listGuestGroups(w http.ResponseWriter, r *http.Request) {
 		byGroup[count.GroupID] = count.Count
 	}
 	view := web.GuestGroupsView{Nav: h.navGathering(acc, g, "groups"), Gathering: *g}
-	for _, group := range groups {
-		view.Groups = append(view.Groups, web.GuestGroupSummary{Group: group, MemberCount: byGroup[group.ID]})
+	for i, group := range groups {
+		view.Groups = append(view.Groups, web.GuestGroupSummary{
+			Group:       group,
+			MemberCount: byGroup[group.ID],
+			CanMoveUp:   i > 0,
+			CanMoveDown: i < len(groups)-1,
+		})
 	}
 	h.render.Render(w, http.StatusOK, "groups", view)
 }
@@ -97,6 +109,17 @@ func (h *Handler) createGuestGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	group := model.GuestGroup{GatheringID: g.ID, Name: name}
+	// A new group joins the end of the host's order: MAX(position)+1, which
+	// also puts it after legacy rows that all carry 0.
+	var maxPos int
+	if err := h.db.WithContext(r.Context()).Model(&model.GuestGroup{}).
+		Where("gathering_id = ?", g.ID).
+		Select("COALESCE(MAX(position), 0)").
+		Scan(&maxPos).Error; err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	group.Position = maxPos + 1
 	if err := h.db.WithContext(r.Context()).Create(&group).Error; err != nil {
 		h.guestGroupWriteError(w, r, acc, g, nil, name, err)
 		return
@@ -174,6 +197,87 @@ func (h *Handler) deleteGuestGroup(w http.ResponseWriter, r *http.Request) {
 			Where("gathering_id = ? AND group_id = ?", g.ID, group.ID).
 			Update("group_id", nil).Error
 	})
+	if err != nil {
+		h.serverError(w, r, acc)
+		return
+	}
+	http.Redirect(w, r, guestGroupsPath(g.ID), http.StatusSeeOther)
+}
+
+// moveGuestGroup moves one group one step up or down the host's order and
+// renumbers the whole list. The move form posts direction=up|down from the
+// group list's arrow buttons; a move past either end changes nothing.
+func (h *Handler) moveGuestGroup(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	group, ok := h.ownedGuestGroup(w, r, acc, g)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	offset := 0
+	switch r.PostForm.Get("direction") {
+	case "up":
+		offset = -1
+	case "down":
+		offset = 1
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	err := h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+		// Lock the whole list before renumbering: two hosts moving groups at
+		// once would otherwise read the same order and write conflicting
+		// positions. SQLite has no FOR UPDATE; its transaction takes the
+		// write lock up front instead.
+		var groups []model.GuestGroup
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("gathering_id = ?", g.ID).
+			Order(guestGroupOrder).Find(&groups).Error; err != nil {
+			return err
+		}
+		index := -1
+		for i := range groups {
+			if groups[i].ID == group.ID {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return gorm.ErrRecordNotFound
+		}
+		neighbour := index + offset
+		if neighbour < 0 || neighbour >= len(groups) {
+			return nil
+		}
+		groups[index], groups[neighbour] = groups[neighbour], groups[index]
+		// The full renumber is what makes legacy rows (all position 0)
+		// movable and leaves no ties behind, whichever pair was swapped.
+		for i := range groups {
+			if groups[i].Position == i+1 {
+				continue
+			}
+			if err := tx.Model(&model.GuestGroup{}).
+				Where("id = ?", groups[i].ID).
+				Update("position", i+1).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		h.serverError(w, r, acc)
 		return

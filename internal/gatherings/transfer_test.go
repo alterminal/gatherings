@@ -414,6 +414,15 @@ func TestImportActivityRejectsBadFiles(t *testing.T) {
 			want: "查無群組「不存在的群組」",
 		},
 		{
+			name: "negative group position",
+			file: func(t *testing.T) activityFile {
+				f := base(t)
+				f.GuestGroups[0].Position = -1
+				return f
+			},
+			want: "第 1 個群組：順序不可為負數",
+		},
+		{
 			name: "gift without amount or description",
 			file: func(t *testing.T) activityFile {
 				f := base(t)
@@ -547,4 +556,126 @@ func TestActivityRoundTrip(t *testing.T) {
 	if members != 1 {
 		t.Errorf("memberships = %d, want 1", members)
 	}
+}
+
+// TestActivityGroupOrderRoundTrip proves the groups keep the host's order
+// through export and import: the file carries the position (not the
+// database's creation order), and a file written before groups had a
+// position is numbered by the order its groups appear in.
+func TestActivityGroupOrderRoundTrip(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	acc, req := signIn(t, db, "owner@example.com")
+	original := model.Gathering{OwnerID: acc.ID, Name: "婚宴"}
+	if err := db.Create(&original).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	// 建立順序與顯示順序不同，才驗得出排的是 position 而不是 created_at。
+	for _, spec := range []struct {
+		name     string
+		position int
+	}{{"甲組", 2}, {"乙組", 3}, {"丙組", 1}} {
+		group := model.GuestGroup{GatheringID: original.ID, Name: spec.name, Position: spec.position}
+		if err := db.Create(&group).Error; err != nil {
+			t.Fatalf("create group %q: %v", spec.name, err)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings/"+original.ID.String()+"/export", req))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export status = %d", rec.Code)
+	}
+	data := rec.Body.Bytes()
+
+	var file activityFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatalf("decode export: %v", err)
+	}
+	want := []struct {
+		name     string
+		position int
+	}{{"丙組", 1}, {"甲組", 2}, {"乙組", 3}}
+	if len(file.GuestGroups) != len(want) {
+		t.Fatalf("exported groups = %+v", file.GuestGroups)
+	}
+	for i, w := range want {
+		if file.GuestGroups[i].Name != w.name || file.GuestGroups[i].Position != w.position {
+			t.Fatalf("匯出第 %d 個群組 = %+v，預期 %s/%d", i+1, file.GuestGroups[i], w.name, w.position)
+		}
+	}
+
+	// importGroups uploads payload and returns the groups of the gathering
+	// it just created, in display order.
+	importGroups := func(label string, payload []byte) []model.GuestGroup {
+		t.Helper()
+		var before []model.Gathering
+		if err := db.Where("owner_id = ?", acc.ID).Find(&before).Error; err != nil {
+			t.Fatalf("%s: list gatherings: %v", label, err)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, upload(t, "/gatherings/import", "activity.json", payload, req))
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("%s 匯入狀態 = %d: %s", label, rec.Code, rec.Body.String())
+		}
+		seen := make(map[uuid.UUID]bool, len(before))
+		for _, g := range before {
+			seen[g.ID] = true
+		}
+		var all []model.Gathering
+		if err := db.Where("owner_id = ?", acc.ID).Find(&all).Error; err != nil {
+			t.Fatalf("%s: list gatherings after import: %v", label, err)
+		}
+		var imported uuid.UUID
+		for _, g := range all {
+			if !seen[g.ID] {
+				imported = g.ID
+			}
+		}
+		if imported == uuid.Nil {
+			t.Fatalf("%s 匯入後找不到新活動", label)
+		}
+		var groups []model.GuestGroup
+		if err := db.Where("gathering_id = ?", imported).
+			Order("position ASC, created_at ASC, id ASC").Find(&groups).Error; err != nil {
+			t.Fatalf("%s: list imported groups: %v", label, err)
+		}
+		return groups
+	}
+
+	check := func(t *testing.T, label string, groups []model.GuestGroup) {
+		t.Helper()
+		if len(groups) != len(want) {
+			t.Fatalf("%s 群組數 = %d，預期 %d", label, len(groups), len(want))
+		}
+		for i, w := range want {
+			if groups[i].Name != w.name || groups[i].Position != w.position {
+				t.Errorf("%s 第 %d 個群組 = %s/%d，預期 %s/%d",
+					label, i+1, groups[i].Name, groups[i].Position, w.name, w.position)
+			}
+		}
+	}
+
+	t.Run("new file", func(t *testing.T) {
+		check(t, "新版檔案", importGroups("新版檔案", data))
+	})
+
+	t.Run("file from before positions", func(t *testing.T) {
+		var legacy map[string]any
+		if err := json.Unmarshal(data, &legacy); err != nil {
+			t.Fatalf("decode legacy file: %v", err)
+		}
+		rows, ok := legacy["guest_groups"].([]any)
+		if !ok || len(rows) != len(want) {
+			t.Fatalf("legacy guest_groups = %v", legacy["guest_groups"])
+		}
+		for _, raw := range rows {
+			delete(raw.(map[string]any), "position")
+		}
+		stripped, err := json.Marshal(legacy)
+		if err != nil {
+			t.Fatalf("marshal legacy file: %v", err)
+		}
+		check(t, "舊版檔案", importGroups("舊版檔案", stripped))
+	})
 }

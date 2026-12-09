@@ -19,7 +19,7 @@ type GuestGroup struct {
 	// gathering deletes its groups with it. Its composite unique index
 	// with Name doubles as the lookup index for listing a gathering's
 	// groups.
-	GatheringID uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:uq_gathering_guest_groups_gathering_id_name,priority:1" json:"gathering_id"`
+	GatheringID uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:uq_gathering_guest_groups_gathering_id_name,priority:1;index:idx_gathering_guest_groups_gathering_id_position,priority:1" json:"gathering_id"`
 	Gathering   Gathering `gorm:"constraint:OnDelete:CASCADE" json:"-"`
 
 	// Name is the group's label, e.g. "新郎親友". Unlike a guest's name it
@@ -27,6 +27,16 @@ type GuestGroup struct {
 	// not be told apart on the guest list. The same name may be reused
 	// across gatherings.
 	Name string `gorm:"size:255;not null;uniqueIndex:uq_gathering_guest_groups_gathering_id_name,priority:2" json:"name"`
+
+	// Position orders the groups within their gathering — 新郎親友 before
+	// 公司同事 wherever the app lists groups: the group page, the draw
+	// page's group buttons, the prize form's 限定群組 select and the
+	// export. A new group is appended after the current last one. It is
+	// not unique, so reordering shifts rows through shared values; every
+	// listing sorts on (position, created_at, id) to keep ties
+	// deterministic, which also keeps rows written before the column
+	// existed (all 0) in their old creation order.
+	Position int `gorm:"not null;default:0;index:idx_gathering_guest_groups_gathering_id_position,priority:2" json:"position"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

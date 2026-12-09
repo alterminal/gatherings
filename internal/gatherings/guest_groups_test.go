@@ -87,6 +87,7 @@ func TestGuestGroupsAccessControl(t *testing.T) {
 	routes := []struct{ method, path string }{
 		{"GET", base}, {"GET", base + "/new"}, {"POST", base},
 		{"GET", item + "/edit"}, {"POST", item}, {"POST", item + "/delete"},
+		{"POST", item + "/move"},
 		{"GET", item + "/members"}, {"POST", item + "/members"},
 	}
 	for _, route := range routes {
@@ -113,11 +114,11 @@ func TestGuestGroupsAccessControl(t *testing.T) {
 	}
 	// 同一位主辦方的其他活動也不能透過錯誤的活動路徑管理這個群組。
 	for _, badID := range []string{"bad-id", uuid.NewString(), f.group.ID.String()} {
-		for _, suffix := range []string{"/edit", "/members", "", "/delete"} {
+		for _, suffix := range []string{"/edit", "/members", "", "/delete", "/move"} {
 			path := guestGroupsPath(f.other.ID) + "/" + badID + suffix
 			req := get(path, f.ownerReq)
-			if suffix == "" || suffix == "/delete" {
-				req = post(t, path, url.Values{"name": {"不應修改"}}, f.ownerReq)
+			if suffix == "" || suffix == "/delete" || suffix == "/move" {
+				req = post(t, path, url.Values{"name": {"不應修改"}, "direction": {"up"}}, f.ownerReq)
 			}
 			rec := httptest.NewRecorder()
 			f.srv.ServeHTTP(rec, req)
@@ -409,4 +410,155 @@ func TestGuestGroupsEmptyStates(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "還沒有任何賓客") || strings.Contains(rec.Body.String(), `name="guest_ids"`) {
 		t.Error("成員空列表未正確渲染")
 	}
+}
+
+// TestGuestGroupOrderAndMove covers the host's ordering: rows written
+// before groups carried a position keep their creation order, the arrows
+// swap neighbours and renumber the whole list, the ends are no-ops, and a
+// new group joins the end.
+func TestGuestGroupOrderAndMove(t *testing.T) {
+	f := guestGroupsSetup(t)
+	// 兩筆舊資料都沒有順序（0），先前的建立時間決定它們的先後。
+	if err := f.db.Model(&model.GuestGroup{}).Where("id = ?", f.peers.ID).
+		UpdateColumn("created_at", time.Now().Add(-30*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	third := model.GuestGroup{GatheringID: f.g.ID, Name: "大學同學",
+		CreatedAt: time.Now().Add(-10 * time.Minute)}
+	if err := f.db.Create(&third).Error; err != nil {
+		t.Fatal(err)
+	}
+	base := guestGroupsPath(f.g.ID)
+
+	order := func(t *testing.T) ([]string, []int) {
+		t.Helper()
+		var groups []model.GuestGroup
+		if err := f.db.Where("gathering_id = ?", f.g.ID).
+			Order("position ASC, created_at ASC, id ASC").Find(&groups).Error; err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, len(groups))
+		positions := make([]int, len(groups))
+		for i, group := range groups {
+			names[i], positions[i] = group.Name, group.Position
+		}
+		return names, positions
+	}
+	list := func(t *testing.T) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		f.srv.ServeHTTP(rec, get(base, f.ownerReq))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("群組列表狀態 = %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	move := func(groupID uuid.UUID, direction string) int {
+		rec := httptest.NewRecorder()
+		f.srv.ServeHTTP(rec, post(t, guestGroupPath(f.g.ID, groupID)+"/move",
+			url.Values{"direction": {direction}}, f.ownerReq))
+		return rec.Code
+	}
+	// listed 斷言目前順序，清單頁也照同一順序列出。
+	listed := func(t *testing.T, want ...string) {
+		t.Helper()
+		names, _ := order(t)
+		if got := strings.Join(names, ","); got != strings.Join(want, ",") {
+			t.Fatalf("順序 = %s，預期 %s", got, strings.Join(want, ","))
+		}
+		body := list(t)
+		at := -1
+		for _, name := range want {
+			next := strings.Index(body, name)
+			if next <= at {
+				t.Fatalf("清單頁未照 %v 排序（%s 位置 %d）", want, name, next)
+			}
+			at = next
+		}
+	}
+	// moved 另外斷言整串已重新編號成 1..n。
+	moved := func(t *testing.T, want ...string) {
+		t.Helper()
+		listed(t, want...)
+		_, positions := order(t)
+		for i, position := range positions {
+			if position != i+1 {
+				t.Errorf("第 %d 個群組的順序 = %d，預期重新編號為 %d", i+1, position, i+1)
+			}
+		}
+	}
+
+	listed(t, "新郎親友", "公司同事", "大學同學")
+	body := list(t)
+	for _, want := range []string{
+		`aria-label="「新郎親友」上移" disabled`,
+		`aria-label="「大學同學」下移" disabled`,
+		`name="direction" value="up"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("列表缺少 %q", want)
+		}
+	}
+	for _, unwanted := range []string{
+		`aria-label="「新郎親友」下移" disabled`,
+		`aria-label="「公司同事」上移" disabled`,
+		`aria-label="「公司同事」下移" disabled`,
+		`aria-label="「大學同學」上移" disabled`,
+	} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("列表不應有 %q", unwanted)
+		}
+	}
+
+	if code := move(f.peers.ID, "up"); code != http.StatusSeeOther {
+		t.Fatalf("上移狀態 = %d", code)
+	}
+	moved(t, "公司同事", "新郎親友", "大學同學")
+	// 兩端再推一次不會動，順序也不會被重排成別的樣子。
+	if code := move(f.peers.ID, "up"); code != http.StatusSeeOther {
+		t.Fatalf("頂端上移狀態 = %d", code)
+	}
+	moved(t, "公司同事", "新郎親友", "大學同學")
+	if code := move(third.ID, "down"); code != http.StatusSeeOther {
+		t.Fatalf("底端下移狀態 = %d", code)
+	}
+	moved(t, "公司同事", "新郎親友", "大學同學")
+
+	if code := move(f.peers.ID, "down"); code != http.StatusSeeOther {
+		t.Fatalf("下移狀態 = %d", code)
+	}
+	moved(t, "新郎親友", "公司同事", "大學同學")
+	if code := move(third.ID, "up"); code != http.StatusSeeOther {
+		t.Fatalf("上移狀態 = %d", code)
+	}
+	moved(t, "新郎親友", "大學同學", "公司同事")
+
+	// 不認得的方向、別場活動的群組都不能改動順序。
+	if code := move(f.group.ID, "sideways"); code != http.StatusNotFound {
+		t.Errorf("無效方向狀態 = %d，預期 404", code)
+	}
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, guestGroupPath(f.g.ID, f.group.ID)+"/move", url.Values{}, f.ownerReq))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("缺少方向狀態 = %d，預期 404", rec.Code)
+	}
+	outsider := model.GuestGroup{GatheringID: f.other.ID, Name: "別場群組"}
+	if err := f.db.Create(&outsider).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := move(outsider.ID, "up"); code != http.StatusNotFound {
+		t.Errorf("別場群組上移狀態 = %d，預期 404", code)
+	}
+	if code := move(uuid.New(), "up"); code != http.StatusNotFound {
+		t.Errorf("不存在的群組狀態 = %d，預期 404", code)
+	}
+	moved(t, "新郎親友", "大學同學", "公司同事")
+
+	// 新群組接在最後。
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, base, url.Values{"name": {"新群組"}}, f.ownerReq))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("新增群組狀態 = %d", rec.Code)
+	}
+	moved(t, "新郎親友", "大學同學", "公司同事", "新群組")
 }

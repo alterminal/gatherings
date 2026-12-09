@@ -80,9 +80,12 @@ type activityTable struct {
 	Position int    `json:"position"`
 }
 
-// activityGroup 是一個賓客群組；賓客以名稱加入。
+// activityGroup 是一個賓客群組；賓客以名稱加入。Position 是主辦方排定的
+// 顯示順序，舊版檔案沒有這個欄位（讀作 0），匯入時依群組在檔案中的排列
+// 順序編號，導出再導入也不會亂序。
 type activityGroup struct {
-	Name string `json:"name"`
+	Name     string `json:"name"`
+	Position int    `json:"position,omitempty"`
 }
 
 // activityGuest 是一位賓客。帳號與密碼照原樣匯出（主辦方需要發放），
@@ -148,7 +151,7 @@ func (h *Handler) activityFile(r *http.Request, g *model.Gathering) (activityFil
 	}
 	var groups []model.GuestGroup
 	if err := db.Where("gathering_id = ?", g.ID).
-		Order("created_at ASC").
+		Order(guestGroupOrder).
 		Find(&groups).Error; err != nil {
 		return activityFile{}, err
 	}
@@ -205,7 +208,7 @@ func (h *Handler) activityFile(r *http.Request, g *model.Gathering) (activityFil
 	}
 	groupNames := make(map[uuid.UUID]string, len(groups))
 	for i, group := range groups {
-		file.GuestGroups[i] = activityGroup{Name: group.Name}
+		file.GuestGroups[i] = activityGroup{Name: group.Name, Position: group.Position}
 		groupNames[group.ID] = group.Name
 	}
 	guestGroups := make(map[uuid.UUID][]string, len(guests))
@@ -536,6 +539,9 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 		case utf8.RuneCountInString(group.Name) > maxNameRunes:
 			add("第 %d 個群組：名稱不得超過 255 字。", row)
 			continue
+		case group.Position < 0:
+			add("第 %d 個群組：順序不可為負數。", row)
+			continue
 		}
 		if _, dup := groupIDs[group.Name]; dup {
 			add("第 %d 個群組：名稱「%s」重複。", row, group.Name)
@@ -543,7 +549,13 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 		}
 		groupID := uuid.New()
 		groupIDs[group.Name] = groupID
-		plan.groups = append(plan.groups, model.GuestGroup{ID: groupID, Name: group.Name})
+		// A file written before groups carried an order numbers them by
+		// their place in the file, which is the order it was exported in.
+		position := group.Position
+		if position == 0 {
+			position = row
+		}
+		plan.groups = append(plan.groups, model.GuestGroup{ID: groupID, Name: group.Name, Position: position})
 	}
 
 	guestIDOf := make(map[string]uuid.UUID, len(file.Guests))

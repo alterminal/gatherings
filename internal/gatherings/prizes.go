@@ -639,7 +639,7 @@ func formFromPrize(prize *model.Prize) web.PrizeForm {
 func (h *Handler) renderPrizeForm(w http.ResponseWriter, r *http.Request, status int, acc *model.Account, g *model.Gathering, view web.PrizeFormView) {
 	err := h.db.WithContext(r.Context()).
 		Where("gathering_id = ?", g.ID).
-		Order("created_at ASC, id ASC").
+		Order(guestGroupOrder).
 		Find(&view.Groups).Error
 	if err != nil {
 		h.serverError(w, r, acc)

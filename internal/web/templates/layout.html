@@ -1012,6 +1012,8 @@
   .list-row { display: flex; align-items: center; gap: 12px; }
   .list-row .gathering-item { flex: 1; min-width: 0; }
   .list-row form { margin: 0; }
+  .list-row .btn-ghost[disabled] { opacity: 0.45; cursor: default; }
+  .list-row .btn-ghost[disabled]:hover { background: transparent; }
   .row-actions { display: flex; align-items: center; gap: 8px; }
   /* A tier's winner names under its row on the prize list, in draw order,
      each with a cancel control for a re-draw (重抽). */

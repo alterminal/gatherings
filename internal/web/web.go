@@ -363,9 +363,15 @@ type GuestGroupsView struct {
 	Groups    []GuestGroupSummary
 }
 
+// GuestGroupSummary is one row of the group list. CanMoveUp and
+// CanMoveDown say whether the row's 上移/下移 buttons apply: the first and
+// last group of the host's order sit at an end and have nothing to swap
+// with.
 type GuestGroupSummary struct {
 	Group       model.GuestGroup
 	MemberCount int64
+	CanMoveUp   bool
+	CanMoveDown bool
 }
 
 // GuestGroupFormView 用於新增及編輯群組名稱。
@@ -627,9 +633,9 @@ type DrawControlView struct {
 	// host has not put any tier on stage.
 	Prizes []StagedPrize
 
-	// Groups are the gathering's guest groups, in creation order, shown
-	// as buttons on a 群組 tier: a tap sets the tier's group. Left empty
-	// while no 群組 tier is on stage.
+	// Groups are the gathering's guest groups in the host's order (see
+	// GuestGroup.Position), shown as buttons on a 群組 tier: a tap sets
+	// the tier's group. Left empty while no 群組 tier is on stage.
 	Groups []model.GuestGroup
 
 	// PoolSize is how many guests a draw may still pick: checked in and
@@ -701,7 +707,7 @@ type PrizeFormView struct {
 	DrawMethods []model.PrizeDrawMethod
 
 	// Groups fill the 限定群組 select after its blank 所有人 option: the
-	// gathering's guest groups, in creation order.
+	// gathering's guest groups in the host's order.
 	Groups []model.GuestGroup
 
 	// Action is where the form posts to: /gatherings/{gid}/prizes or

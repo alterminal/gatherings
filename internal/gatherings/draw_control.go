@@ -221,7 +221,7 @@ func (h *Handler) drawControlView(ctx context.Context, g *model.Gathering, refus
 		}
 		err := h.db.WithContext(ctx).
 			Where("gathering_id = ?", g.ID).
-			Order("created_at ASC, id ASC").
+			Order(guestGroupOrder).
 			Find(&groups).Error
 		if err != nil {
 			return web.DrawControlView{}, err

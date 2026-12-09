@@ -8,7 +8,7 @@
     </div>
     <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/groups/new">+ 新增群組</a>
   </div>
-  <p class="sub">依親友、同事等分類賓客；同一位賓客可以加入多個群組。</p>
+  <p class="sub">依親友、同事等分類賓客；同一位賓客可以加入多個群組。用 ↑ ↓ 調整群組在這裡、抽獎頁與匯出檔中的順序。</p>
   {{if .Groups}}
   <ul class="gathering-list">
     {{range .Groups}}
@@ -18,6 +18,16 @@
           <span class="gathering-name">{{.Group.Name}}</span>
           <span class="gathering-meta">{{.MemberCount}} 位成員</span>
         </a>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/groups/{{.Group.ID}}/move">
+          <input type="hidden" name="direction" value="up">
+          <button class="btn-ghost compact" type="submit" title="上移"
+                  aria-label="「{{.Group.Name}}」上移"{{if not .CanMoveUp}} disabled{{end}}>↑</button>
+        </form>
+        <form method="post" action="/gatherings/{{$.Gathering.ID}}/groups/{{.Group.ID}}/move">
+          <input type="hidden" name="direction" value="down">
+          <button class="btn-ghost compact" type="submit" title="下移"
+                  aria-label="「{{.Group.Name}}」下移"{{if not .CanMoveDown}} disabled{{end}}>↓</button>
+        </form>
         <a class="btn-ghost compact" href="/gatherings/{{$.Gathering.ID}}/groups/{{.Group.ID}}/members">管理成員</a>
         <form method="post" action="/gatherings/{{$.Gathering.ID}}/groups/{{.Group.ID}}/delete">
           <button class="btn-danger compact" type="submit"

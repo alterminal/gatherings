@@ -418,13 +418,20 @@ func (h *Handler) resolveImportTables(ctx context.Context, g *model.Gathering, r
 }
 
 // resolveImportGroups 只匹配同場活動的群組；不存在的名稱預先分配 ID，
-// 回傳待新增群組，由呼叫端與賓客一併交易寫入。
+// 回傳待新增群組，由呼叫端與賓客一併交易寫入。新群組接在現有順序之後。
 func (h *Handler) resolveImportGroups(ctx context.Context, g *model.Gathering, rows []importRow) (ids map[string]uuid.UUID, newGroups []model.GuestGroup, err error) {
 	var groups []model.GuestGroup
 	if err := h.db.WithContext(ctx).
 		Where("gathering_id = ?", g.ID).
 		Select("id", "name").
 		Find(&groups).Error; err != nil {
+		return nil, nil, err
+	}
+	var maxPos int
+	if err := h.db.WithContext(ctx).Model(&model.GuestGroup{}).
+		Where("gathering_id = ?", g.ID).
+		Select("COALESCE(MAX(position), 0)").
+		Scan(&maxPos).Error; err != nil {
 		return nil, nil, err
 	}
 	ids = make(map[string]uuid.UUID, len(groups))
@@ -436,7 +443,8 @@ func (h *Handler) resolveImportGroups(ctx context.Context, g *model.Gathering, r
 			if _, ok := ids[name]; ok {
 				continue
 			}
-			group := model.GuestGroup{ID: uuid.New(), GatheringID: g.ID, Name: name}
+			group := model.GuestGroup{ID: uuid.New(), GatheringID: g.ID, Name: name,
+				Position: maxPos + len(newGroups) + 1}
 			ids[name] = group.ID
 			newGroups = append(newGroups, group)
 		}
