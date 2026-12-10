@@ -44,7 +44,9 @@
   <h2 class="draw-ctl-name">{{.Prize.Name}}</h2>
   {{if eq .Prize.DrawMethod "group"}}
   <!-- 群組抽獎：以按鈕列出活動的所有群組，長按才會設定此獎項的群組，
-       單手拿手機的誤觸不會換組；選好群組前抽獎按鈕保持停用。 -->
+       單手拿手機的誤觸不會換組；選好群組前抽獎按鈕保持停用。
+       選好的群組只算這一輪：抽出一位後就清空，下一輪要重新長按選擇，
+       按鈕也恢復成「請先選擇群組」。 -->
   <span class="draw-ctl-quota">群組抽獎{{if not .Prize.GroupID}} · 尚未選擇群組{{end}}</span>
   {{if $.Groups}}
   <!-- 提示只在 JavaScript 接手長按時出現；沒有 JavaScript 時按鈕照舊點一下就提交。 -->
@@ -67,7 +69,7 @@
   <a class="btn inline" href="/gatherings/{{$.Gathering.ID}}/groups">前往群組管理</a>
   {{end}}
   {{end}}
-  <span class="draw-ctl-quota">已抽 {{len .Winners}} / {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}} · 可抽 {{len $prize.Pool}} 位{{end}}</span>
+  <span class="draw-ctl-quota">已抽 {{len .Winners}} / {{.Prize.Quantity}} 名{{with .GroupName}} · {{.}} · 可抽 {{len $prize.Pool}} 位{{end}}</span>
   {{if .Winners}}
   <ol class="draw-ctl-winners">
     {{range .Winners}}<li class="draw-ctl-winner"><span class="draw-ctl-winner-name">{{.Name}}</span>{{with .Account}}<span class="draw-ctl-winner-account">{{.}}</span>{{end}}</li>{{end}}
@@ -138,9 +140,9 @@
 
   // A group button switches the tier's group, so a stray tap — easy with
   // the phone held in one hand — would pick the wrong group. The pick
-  // only happens after a deliberate press: the bar along the button's
-  // bottom edge fills while the finger rests, and a tap, a cancelled
-  // press or a finger that wanders off clears it again.
+  // only happens after a deliberate press: the whole button fills from
+  // the left while the finger rests, and a tap, a cancelled press or a
+  // finger that wanders off clears it again.
   const HOLD_MS = 700;
   const HOLD_SLOP = 12;
   let hold = null; // the press under way: { button, form, x, y, frame }

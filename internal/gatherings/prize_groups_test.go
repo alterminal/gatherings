@@ -198,6 +198,65 @@ func TestDrawControlGroupPoolEmpty(t *testing.T) {
 	}
 }
 
+// A 群組 tier's group is picked round by round: drawing a winner clears
+// it, so the next draw is refused until a group is picked again. A 普通
+// tier's 限定群組 is a standing restriction and stays put.
+func TestDrawWinnerClearsGroupAfterDraw(t *testing.T) {
+	f := prizeGroupsSetup(t)
+	friends := model.GuestGroup{GatheringID: f.g.ID, Name: "大學同學"}
+	if err := f.db.Create(&friends).Error; err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	if err := f.db.Create(&model.GuestGroupMember{GroupID: friends.ID, GuestID: f.lee.ID}).Error; err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+
+	// A 普通 tier's group comes from the prize form: a draw leaves it
+	// alone. 王小明 is the only member, so the pick is deterministic.
+	plain := f.createPrize(t, model.Prize{Name: "親友獎", Quantity: 2, Position: 1,
+		Status: model.PrizeDrawing, GroupID: &f.group.ID})
+	f.srv.ServeHTTP(httptest.NewRecorder(), post(t, drawActionPath(f.g.ID.String(), plain.ID.String()), url.Values{}, f.ownerReq))
+	if got := f.winnerNames(t, plain.ID); len(got) != 1 || got[0] != "王小明" {
+		t.Fatalf("普通 tier winners = %v, want [王小明]", got)
+	}
+	if got := f.storedGroupID(t, plain.ID); got == nil || *got != f.group.ID {
+		t.Errorf("普通 tier GroupID after a draw = %v, want %v", got, f.group.ID)
+	}
+
+	// The 群組 tier starts out without a group, so the draw is refused
+	// until one is picked.
+	prize := f.createPrize(t, model.Prize{Name: "每桌一位", Quantity: 2, Position: 2,
+		Status: model.PrizeDrawing, DrawMethod: model.PrizeDrawGroup})
+	rec := httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, drawActionPath(f.g.ID.String(), prize.ID.String()), url.Values{}, f.ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(f.g.ID)+"?draw="+string(drawGroupUnset) {
+		t.Fatalf("draw without a group = %d %q, want 303 ?draw=group-unset", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// The pick goes through and is spent: the refreshed body asks for a
+	// group again.
+	f.srv.ServeHTTP(httptest.NewRecorder(), post(t, prizeGroupPath(f.g.ID, prize.ID), url.Values{"group_id": {friends.ID.String()}}, f.ownerReq))
+	html := callPageAPI(t, f.srv, post(t, drawActionPath(f.g.ID.String(), prize.ID.String()),
+		url.Values{"back": {drawBackControl}}, f.ownerReq))
+	for _, want := range []string{"李小美", "尚未選擇群組", "請先選擇群組"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("body after the draw missing %q", want)
+		}
+	}
+	if strings.Contains(html, "限 大學同學") {
+		t.Error("body after the draw still carries the spent group")
+	}
+	if got := f.storedGroupID(t, prize.ID); got != nil {
+		t.Fatalf("GroupID after a draw = %v, want nil", got)
+	}
+
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, post(t, drawActionPath(f.g.ID.String(), prize.ID.String()), url.Values{}, f.ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(f.g.ID)+"?draw="+string(drawGroupUnset) {
+		t.Fatalf("second draw without a group = %d %q, want 303 ?draw=group-unset", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
 func TestPrizeFormGroup(t *testing.T) {
 	f := prizeGroupsSetup(t)
 

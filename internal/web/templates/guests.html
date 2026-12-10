@@ -33,10 +33,22 @@
   <span class="gen-status" role="status"></span>
 </form>
 {{if .Guests}}
+<!-- 批量簽到：勾選的賓客一次標記簽到。勾選框以 form 屬性歸到這張表單，
+     因為每一列都有自己的簽到／刪除表單，不能再嵌套一層；已簽到的賓客
+     勾了也不變動原本的簽到時間。 -->
+<form class="batch-bar" id="guests-batch" method="post" action="/gatherings/{{.Gathering.ID}}/guests/checkin" data-guests-batch>
+  <label class="batch-select-all">
+    <input type="checkbox" data-select-all> 全選
+  </label>
+  <button class="btn inline compact" type="submit">勾選者簽到</button>
+  <span class="batch-status" role="status" data-batch-status></span>
+</form>
 <ul class="gathering-list">
   {{range .Guests}}
   <li>
     <div class="list-row">
+      <input type="checkbox" name="guest_id" value="{{.ID}}" form="guests-batch"
+             aria-label="選擇 {{.Name}}" data-guest-checkbox>
       <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/guests/{{.ID}}/edit">
         <span class="gathering-name">{{.Name}}</span>
         <span class="gathering-meta">座位人數 {{.PersonCount}} 人 · 帳號 <span class="code">{{.Account}}</span> · 密碼 <span class="code">{{.Password}}</span>{{with checkinTime .CheckinAt}} · <span class="checkin">已簽到 {{.}}</span>{{else}} · 未簽到{{end}}</span>
@@ -95,8 +107,8 @@
     }
   }
 
-  function showStatus(className, text) {
-    const status = body.querySelector('.gen-status');
+  function showStatus(className, text, selector) {
+    const status = body.querySelector(selector || '.gen-status');
     if (!status) {
       return;
     }
@@ -196,7 +208,7 @@
   // The forms are re-created with every swap, so the listeners sit on the
   // body container and catch their submits where they happen.
   body.addEventListener('submit', (event) => {
-    const form = event.target.closest('form[data-guests-form], form[data-random-guests]');
+    const form = event.target.closest('form[data-guests-form], form[data-random-guests], form[data-guests-batch]');
     if (!form) {
       return;
     }
@@ -207,6 +219,16 @@
     if (form.matches('[data-random-guests]')) {
       generate(form);
       return;
+    }
+    if (form.matches('[data-guests-batch]')) {
+      const checked = body.querySelectorAll('input[data-guest-checkbox]:checked');
+      if (!checked.length) {
+        showStatus('batch-status error', '請先勾選要簽到的賓客。', '[data-batch-status]');
+        return;
+      }
+      if (!window.confirm(`確定要為勾選的 ${checked.length} 位賓客簽到嗎？`)) {
+        return;
+      }
     }
     if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
       return;
@@ -220,6 +242,26 @@
       headers: { Accept: 'application/json' },
       body: new URLSearchParams(new FormData(form)),
     });
+  });
+
+  // 全選：勾選或取消所有賓客，勾選其中幾位時全選框顯示半選狀態。
+  body.addEventListener('change', (event) => {
+    const boxes = body.querySelectorAll('input[data-guest-checkbox]');
+    const selectAll = event.target.closest('[data-select-all]');
+    if (selectAll) {
+      boxes.forEach((box) => {
+        box.checked = selectAll.checked;
+      });
+      return;
+    }
+    if (event.target.matches('input[data-guest-checkbox]')) {
+      const all = body.querySelector('[data-select-all]');
+      if (all) {
+        const checked = body.querySelectorAll('input[data-guest-checkbox]:checked').length;
+        all.checked = checked === boxes.length;
+        all.indeterminate = checked > 0 && checked < boxes.length;
+      }
+    }
   });
 
   // 重新整理 pulls the same body from the state API, so a check-in made on

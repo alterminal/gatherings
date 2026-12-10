@@ -42,7 +42,7 @@
     <div class="list-row prize-row">
       <a class="gathering-item" href="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/edit">
         <span class="gathering-name">{{.Name}}</span>
-        <span class="gathering-meta">{{.Quantity}} 名{{if index $.Winners .ID}} · 已抽 {{len (index $.Winners .ID)}}/{{.Quantity}}{{end}} · 順序 {{.Position}} · {{.DrawMethod.Label}}抽獎{{with index $.PrizeGroups .ID}} · 限 {{.}}{{end}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
+        <span class="gathering-meta">{{.Quantity}} 名{{if index $.Winners .ID}} · 已抽 {{len (index $.Winners .ID)}}/{{.Quantity}}{{end}} · 順序 {{.Position}} · {{.DrawMethod.Label}}抽獎{{with index $.PrizeGroups .ID}} · {{.}}{{end}} · <span class="status-badge {{.Status}}">{{.Status.Label}}</span></span>
       </a>
       <div class="status-actions" role="group" aria-label="切換「{{.Name}}」的抽獎狀態">
         <form method="post" action="/gatherings/{{$.Gathering.ID}}/prizes/{{.ID}}/status" data-prizes-form>

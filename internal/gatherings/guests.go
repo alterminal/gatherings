@@ -70,6 +70,9 @@ func (h *Handler) registerGuestRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}/delete", h.deleteGuest)
 	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}/checkin", h.checkinGuest)
 	mux.HandleFunc("POST /gatherings/{id}/guests/{guestID}/uncheckin", h.uncheckinGuest)
+	// The literal "checkin" segment outranks the {guestID} wildcard of the
+	// update route, so the batch action takes precedence for it.
+	mux.HandleFunc("POST /gatherings/{id}/guests/checkin", h.checkinGuests)
 }
 
 // listGuests renders the gathering's guests in entry order, accounts and
@@ -357,6 +360,39 @@ func (h *Handler) checkinGuest(w http.ResponseWriter, r *http.Request) {
 	h.guestsResult(w, r, acc, g)
 }
 
+// checkinGuests marks every guest the list's batch form ticked as
+// checked in, stamped with the same current time. Guests already checked
+// in keep their original time — the first arrival is the fact worth
+// recording — and IDs that do not name a guest of this gathering match
+// nothing, so a forged form checks in nobody it does not own. An empty
+// selection is a no-op that still answers with the refreshed list.
+func (h *Handler) checkinGuests(w http.ResponseWriter, r *http.Request) {
+	acc := h.requireAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g, ok := h.ownedGathering(w, r, acc)
+	if !ok {
+		return
+	}
+	ids, ok := h.guestIDs(w, r, acc)
+	if !ok {
+		return
+	}
+	if len(ids) > 0 {
+		now := time.Now()
+		err := h.db.WithContext(r.Context()).
+			Model(&model.Guest{}).
+			Where("gathering_id = ? AND id IN ? AND checkin_at IS NULL", g.ID, ids).
+			Update("checkin_at", now).Error
+		if err != nil {
+			h.serverError(w, r, acc)
+			return
+		}
+	}
+	h.guestsResult(w, r, acc, g)
+}
+
 // uncheckinGuest clears one of the gathering's guests' check-in time,
 // returning them to the unchecked list.
 func (h *Handler) uncheckinGuest(w http.ResponseWriter, r *http.Request) {
@@ -380,6 +416,24 @@ func (h *Handler) uncheckinGuest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.guestsResult(w, r, acc, g)
+}
+
+// guestIDs collects the guest IDs a batch form submitted under the
+// repeated guest_id field. Values that are not UUIDs are skipped so one
+// malformed field cannot abort the batch; ok false means the error page
+// is already rendered.
+func (h *Handler) guestIDs(w http.ResponseWriter, r *http.Request, acc *model.Account) ([]uuid.UUID, bool) {
+	if err := r.ParseForm(); err != nil {
+		h.serverError(w, r, acc)
+		return nil, false
+	}
+	var ids []uuid.UUID
+	for _, raw := range r.PostForm["guest_id"] {
+		if id, err := uuid.Parse(strings.TrimSpace(raw)); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids, true
 }
 
 // ownedGuest loads the guest addressed by the route, provided it belongs

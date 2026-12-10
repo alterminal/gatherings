@@ -7,7 +7,9 @@ package gatherings
 // 抽出一位 button. The button posts to the same draw action as the prize
 // list, which sends the host back here instead of to the list. A 群組 tier
 // also shows the gathering's guest groups as buttons; a tap sets the tier's
-// group, and its 抽出一位 button stays disabled until one is picked.
+// group, and its 抽出一位 button stays disabled until one is picked. The
+// pick covers one draw only: drawing a winner clears it again, so the next
+// round starts with no group and the host picks whom it goes to.
 //
 // The page drives those actions over the API rather than by submitting
 // forms: a control request sent with Accept: application/json is answered

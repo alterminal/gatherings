@@ -600,6 +600,12 @@ func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
 // happens in one transaction with the tier locked, so two rapid clicks
 // cannot hand out more winners than the tier's quota. A refusal comes back
 // as a drawRefusal error.
+//
+// A 群組 tier's group covers one round only: it is cleared together with
+// the winner record, so the next draw of the tier starts with no group
+// picked and the host chooses whom it goes to again. A 普通 tier's
+// 限定群組 is a standing restriction set on the prize form, so it stays
+// put.
 func (h *Handler) drawOne(ctx context.Context, g *model.Gathering, prize *model.Prize) error {
 	return h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Re-read and lock the tier inside the transaction so the quota
@@ -649,7 +655,17 @@ func (h *Handler) drawOne(ctx context.Context, g *model.Gathering, prize *model.
 			GuestName:    guest.Name,
 			GuestAccount: guest.Account,
 		}
-		return tx.Create(&winner).Error
+		if err := tx.Create(&winner).Error; err != nil {
+			return err
+		}
+		// The 群組 tier's group is spent with the draw it was picked for:
+		// clearing it makes the next round start with no group, so the
+		// host has to pick whom the next winner comes from.
+		if locked.DrawMethod != model.PrizeDrawGroup {
+			return nil
+		}
+		return tx.Model(&model.Prize{}).Where("id = ?", locked.ID).
+			Update("group_id", nil).Error
 	})
 }
 

@@ -633,6 +633,108 @@ func TestGuestActionsAPI(t *testing.T) {
 	}
 }
 
+// TestBatchCheckinGuest covers the list's batch action: the ticked
+// guests are checked in with one time, an already checked-in guest keeps
+// the time they arrived, an unticked guest stays unchecked, and IDs of
+// another gathering's guests are ignored. The plain post redirects back
+// to the list; the API variant answers with the refreshed body.
+func TestBatchCheckinGuest(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	other := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
+	for _, x := range []*model.Gathering{&g, &other} {
+		if err := db.Create(x).Error; err != nil {
+			t.Fatalf("create gathering %s: %v", x.Name, err)
+		}
+	}
+	arrived := time.Date(2024, 6, 15, 18, 30, 0, 0, time.Local)
+	wang := model.Guest{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived}
+	lee := model.Guest{GatheringID: g.ID, Name: "李小美", Account: "LEE02", Password: "BBBBBB"}
+	chen := model.Guest{GatheringID: g.ID, Name: "陳大同", Account: "CHEN03", Password: "CCCCCC"}
+	foreign := model.Guest{GatheringID: other.ID, Name: "別場的賓客", Account: "OTHER01", Password: "DDDDDD"}
+	for _, x := range []*model.Guest{&wang, &lee, &chen, &foreign} {
+		if err := db.Create(x).Error; err != nil {
+			t.Fatalf("create guest %q: %v", x.Name, err)
+		}
+	}
+	base := guestsBase(g.ID)
+
+	// The list offers the batch controls and one checkbox per guest.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(base, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200", rec.Code)
+	}
+	for _, want := range []string{
+		base + "/checkin\" data-guests-batch",
+		`id="guests-batch"`,
+		`name="guest_id" value="` + lee.ID.String() + `" form="guests-batch"`,
+		"全選", "勾選者簽到",
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("guest list missing %q", want)
+		}
+	}
+
+	// One batch checks in the ticked guests; the unticked one and the
+	// other gathering's guest stay untouched.
+	before := time.Now()
+	rec = httptest.NewRecorder()
+	form := url.Values{"guest_id": {wang.ID.String(), lee.ID.String(), foreign.ID.String()}}
+	srv.ServeHTTP(rec, post(t, base+"/checkin", form, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != base {
+		t.Fatalf("batch check-in status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), base)
+	}
+
+	states := map[string]struct {
+		guest *model.Guest
+		want  *time.Time
+	}{
+		"already checked in": {&wang, &arrived},
+		"newly checked in":   {&lee, nil},
+	}
+	for name, tc := range states {
+		var got model.Guest
+		if err := db.First(&got, tc.guest.ID).Error; err != nil {
+			t.Fatalf("%s: reload guest: %v", name, err)
+		}
+		if tc.want != nil {
+			if got.CheckinAt == nil || !got.CheckinAt.Equal(*tc.want) {
+				t.Errorf("%s: CheckinAt = %v, want kept %v", name, got.CheckinAt, tc.want)
+			}
+			continue
+		}
+		if got.CheckinAt == nil || got.CheckinAt.Before(before) {
+			t.Errorf("%s: CheckinAt = %v, want a stamp at or after %v", name, got.CheckinAt, before)
+		}
+	}
+	for _, untouched := range []*model.Guest{&chen, &foreign} {
+		var got model.Guest
+		if err := db.First(&got, untouched.ID).Error; err != nil {
+			t.Fatalf("reload untouched guest: %v", err)
+		}
+		if got.CheckinAt != nil {
+			t.Errorf("guest %q was checked in without being ticked", got.Name)
+		}
+	}
+
+	// The API variant answers with the refreshed list; the new count is
+	// already in it. An empty selection is a harmless no-op.
+	if err := db.Model(&model.Guest{}).Where("id = ?", lee.ID).Update("checkin_at", nil).Error; err != nil {
+		t.Fatalf("undo check-in: %v", err)
+	}
+	html := callPageAPI(t, srv, post(t, base+"/checkin", url.Values{"guest_id": {lee.ID.String()}}, ownerReq))
+	if !strings.Contains(html, "已簽到 2") {
+		t.Error("refreshed list after batch check-in missing the new count")
+	}
+	if html := callPageAPI(t, srv, post(t, base+"/checkin", url.Values{}, ownerReq)); !strings.Contains(html, "已簽到 2") {
+		t.Error("empty batch selection must leave the list unchanged")
+	}
+}
+
 func TestGuestOwnershipEnforced(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -666,6 +768,7 @@ func TestGuestOwnershipEnforced(t *testing.T) {
 		post(t, base+"/"+guest.ID.String()+"/delete", url.Values{}, intruderReq),
 		post(t, base+"/"+guest.ID.String()+"/checkin", url.Values{}, intruderReq),
 		post(t, base+"/"+guest.ID.String()+"/uncheckin", url.Values{}, intruderReq),
+		post(t, base+"/checkin", url.Values{"guest_id": {guest.ID.String()}}, intruderReq),
 		get(guestsBase(uuid.New())+"/new", intruderReq),
 	}
 	for i, r := range requests {

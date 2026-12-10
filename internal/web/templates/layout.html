@@ -943,20 +943,28 @@
     -webkit-user-select: none;
     user-select: none;
   }
-  /* Choosing a group takes a deliberate long press, so the button fills
-     a bar along its bottom edge while the finger rests (--hold is driven
-     by the page script) and a plain tap leaves it empty. */
+  /* Choosing a group takes a deliberate long press, so the whole button
+     fills from the left while the finger rests (--hold is driven by the
+     page script) and a plain tap leaves it empty. The fill is a tint so
+     the group's name stays legible underneath, and the button's own
+     overflow and radius clip it to the rounded shape. */
   .btn-ghost.draw-ctl-group::after {
     content: "";
     position: absolute;
-    left: 0;
+    top: 0;
     bottom: 0;
+    left: 0;
     width: var(--hold, 0%);
-    height: 4px;
-    background: var(--accent);
+    background: rgba(79, 70, 229, 0.25);
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
     pointer-events: none;
   }
-  .btn-ghost.draw-ctl-group.active::after { background: #fff; }
+  /* The chosen group is filled in accent, so its fill reads as a lighter
+     tint of the same colour. */
+  .btn-ghost.draw-ctl-group.active::after {
+    background: rgba(255, 255, 255, 0.3);
+    background: color-mix(in srgb, #fff 30%, transparent);
+  }
   .btn-ghost.draw-ctl-group.holding { border-color: var(--accent); }
   /* The long-press hint is only shown once the page script drives the
      hold; without JavaScript a tap still posts the form directly. */
@@ -1212,6 +1220,37 @@
   .gen-status { color: var(--muted); font-size: 13px; }
   .gen-status.ok { color: var(--ok-text); font-weight: 600; }
   .gen-status.error { color: var(--danger-text); font-weight: 600; }
+
+  /* The guest list's batch bar (全選 + 勾選者簽到) sits right above the
+     names so the checkboxes it drives are next to it. */
+  .batch-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 4px 0 8px;
+    padding: 10px 12px;
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+  }
+  .batch-select-all {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .batch-select-all input[type="checkbox"],
+  .list-row input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent);
+  }
+  .batch-status { color: var(--muted); font-size: 13px; }
+  .batch-status.ok { color: var(--ok-text); font-weight: 600; }
+  .batch-status.error { color: var(--danger-text); font-weight: 600; }
 
   /* The gathering image page: each purpose (封面／簽到頁背景／大屏背景)
      is a section of thumbnail tiles, the uploading form above them. */

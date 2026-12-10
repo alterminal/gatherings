@@ -903,7 +903,7 @@
   {{range .Prizes}}
   <li class="draw-prize" data-prize-id="{{.Prize.ID}}"{{with .Prize.RandomToken}} data-random-token="{{.}}"{{end}}>
     <span class="draw-prize-name">{{.Prize.Name}}</span>
-    <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}}{{end}}</span>
+    <span class="draw-prize-quota">名額 {{.Prize.Quantity}} 名{{with .GroupName}} · {{.}}{{end}}</span>
     {{if .RandomNames}}<!-- 隨機下一份挑中的獎項：進場前先把還沒抽的獎項名稱快轉一遍，
          才停在真正抽中的這一份。 --><ul class="draw-random-names" hidden>
       {{range .RandomNames}}<li>{{.}}</li>{{end}}
