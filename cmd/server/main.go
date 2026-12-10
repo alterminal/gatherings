@@ -26,6 +26,7 @@ import (
 	"gatherings/internal/config"
 	"gatherings/internal/database"
 	"gatherings/internal/gatherings"
+	"gatherings/internal/health"
 	"gatherings/internal/model"
 	"gatherings/internal/session"
 	"gatherings/internal/web"
@@ -82,6 +83,10 @@ func run() error {
 	sessions := session.New(cfg.JWTSecret)
 	auth.NewHandler(provider, db, sessions, render).Register(mux)
 	gatherings.NewHandler(db, sessions, render).Register(mux)
+	// Kubernetes probes: /healthz is liveness (the process is up) and
+	// /readyz is readiness (the database answers a ping). They must be
+	// registered on this mux so they bypass the sign-in gate.
+	health.NewHandler(db).Register(mux)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),

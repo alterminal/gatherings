@@ -24,6 +24,7 @@
 | 禮物登記 | ✅ 已完成 | 禮金簿：逐筆登記禮金（整數金額）或實物禮物（描述），至少填一項；送禮人可連結賓客名單（可不連，禮到人未到），依登記順序排列並統計禮金合計；刪除賓客僅解連不刪帳 |
 | 抽獎 | ✅ 已完成 | 獎品管理：每場活動可建立獎項（名稱、名額 1–9999、抽獎順序），依順序排列並統計總名額，可下載 Excel 範本批量匯入（單次上限 1000 個，順序留空依序排最後，任一列有誤整批不匯入並列出列號）；每個獎項帶抽獎狀態（等待／等待抽獎／正在抽獎／已抽完）於列表手動切換；中獎抽出：獎項列表的「抽出一位」以該活動已簽到且向未中獎的賓客為池（一人最多中獎一次，由資料庫唯一鍵保證）後端隨機抽一位寫入中獎紀錄，名額抽滿或池空時拒抽並提示；中獎名單依抽出順序顯示於獎品管理（各獎項已抽 n/m、可逐一取消重抽）、抽獎控制頁與抽獎大屏（中獎者實時上屏，名額未滿持續滾動、抽滿定格），各處都在中獎者姓名下方以小字標示其帳號，供同名賓客辨識；抽獎大屏：投影用全螢幕頁面，無導航欄與控制按鈕，只顯示正在抽獎的獎項（其餘時間畫面僅留背景圖，不顯示活動名稱），開啟「大屏簽到 QR 碼」後右下角另顯示全場共用的門口簽到 QR（與 QRCode 頁同一條連結，任何階段都在，讓晚到的賓客對著投影幕掃碼），以 SSE 即時跟隨獎項狀態與中獎結果自動更新，簽到 QR 開關也隨推送換上（顯示時由下浮入、隱藏時先淡出縮小再消失，不會瞬間冒出或消失）；抽獎控制頁供主辦方以手機操作（滑動抽出一位、長按切換群組、按「隨機下一份」從還沒抽完且仍有可抽賓客的獎項中隨機挑一份上台，一樣切換為「正在抽獎」並讓原在台上的獎項下台），同樣以 SSE 即時更新；大屏對這樣挑出的獎項演挑獎動畫：卡片進場時獎項名稱先在還沒抽的獎項之間快轉，停下來才落在抽中的那一份，手動切換的獎項則照一般進場，不演這段 |
 | 活動匯出／匯入 | ✅ 已完成 | 活動設定頁可將整場活動下載為 JSON（活動設定、桌次、群組、賓客含簽到帳密與座位、禮金紀錄）；「我的活動」頁可上傳該檔，以單一交易建立成一場新活動，任一項資料有誤整批不匯入並列出位置與原因；簽到狀態、獎項與中獎結果不含在內 |
+| 健康檢查 | ✅ 已完成 | `/healthz`（liveness，不碰資料庫）與 `/readyz`（readiness，ping 資料庫）供 Kubernetes 探針使用；部署設定（含 startup／liveness／readiness 探針、零中斷滾動更新）維護在 `deploy/k8s/gatherings.yaml` |
 
 ## 技術棧
 
@@ -84,6 +85,17 @@ docker run --rm -p 3000:3000 --env-file .env \
   gatherings
 ```
 
+### Kubernetes 部署
+
+[`deploy/k8s/gatherings.yaml`](deploy/k8s/gatherings.yaml) 是線上的單一來源：namespace、Deployment、Service 與 Ingress（`gatherings.alterminal.com`，cert-manager 簽憑證、Traefik 轉 HTTPS）。機密不放 repo，全部來自同 namespace 的 secret `gatherings-env`（`DATABASE_URL`、`JWT_SECRET`、`OIDC_*`、`PORT`）。
+
+```bash
+kubectl apply -f deploy/k8s/gatherings.yaml
+kubectl -n gatherings rollout status deploy/gatherings
+```
+
+三個探針各司其職，不要合併成一個：`startupProbe` 打 `/healthz`，啟動期（資料庫遷移、seed、OIDC discovery）最多有 60 秒，通過前 `livenessProbe` 不生效，慢啟動不會被當成死掉而反覆重啟；`livenessProbe` 也打 `/healthz`，只看行程是否還活著（資料庫掛掉時重啟沒有幫助）；`readinessProbe` 打 `/readyz`，資料庫 ping 不通就把 pod 移出 Service endpoints，但保留行程等資料庫回來。部署策略是 `maxSurge: 1`、`maxUnavailable: 0`：先起新 pod、等 readiness 通過才停舊的，部署期間不中斷服務。
+
 ## 環境變數
 
 設定來源優先序：工作目錄的 `.env` 檔案 > 程序環境變數；兩者皆未提供時才使用程式內建預設（目前僅 `PORT=3000`）。Docker image 不含 `.env`（已列入 `.dockerignore`），容器內設定一律由 compose／`--env-file` 注入。
@@ -133,6 +145,8 @@ docker run --rm -p 3000:3000 --env-file .env \
 | `GET/POST /checkin/{key}` | 賓客自助簽到頁（無需登入）：以簽到金錦顯示對應活動的資訊，輸入該活動賓客的簽到帳號與密碼完成簽到；憲證決定簽到誰（金錦只定位活動），重複簽到保留原時間，未知金錦回 404；僅活動已開始或抽獎中時可簽到（未開始或已結束回 422 並提示，已簽到者仍顯示原砒到卡）；簽到成功後設置賓客 JWT cookie，之後再開啟同連結直接顯示簽到卡（跨活動或賓客已刪的權杖退回帳號密碼表單） |
 | `POST /checkin/{key}/logout` | 清除賓客 JWT cookie 並轉回簽到頁（共享手機輪流簽到用；未知金錦回 404） |
 | `GET /gatherings/{id}/qrcodes` | 簽到 QRCode 頁（非本人或不存在回 404）：全場共用一張的門口簽到 QR（活動名稱、簽到連結 QR Code 與網址），列印後張貼於入口讓所有賓客掃同一張；缺少的金鑰於開啟時自動補發，既有金鑰沿用不重發；QR 內網址依當前瀏覽器網址產生 |
+| `GET /healthz` | liveness 探針（無需登入）：行程能回應即回 200 `ok`，刻意不檢查資料庫，資料庫短暫異常不會被誤判為需要重啟 |
+| `GET /readyz` | readiness 探針（無需登入）：資料庫 ping 得通回 200 `ok`，否則回 503 `database unavailable`（不含連線字串等細節）；失敗時 pod 暫停收流量，行程留著等資料庫恢復 |
 | `GET /login` | 登入頁，支援 `?error=` 顯示失敗訊息；頁面另提供本機帳號密碼登入入口 |
 | `GET /local-login` | 本機帳號密碼登入頁（無網路時的替代方案），已登入者轉回 `/` |
 | `POST /local-login` | 以 `email`（帳號）與 `password` 登入：比對有設定密碼雜湊的帳號；成功簽發登入 JWT 並轉回 `/`，失敗一律回 401 與「帳號或密碼不正確。」且不簽發 cookie |

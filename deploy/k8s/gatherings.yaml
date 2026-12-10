@@ -1,0 +1,147 @@
+# gatherings 的 Kubernetes 物件：namespace、Deployment、Service、Ingress。
+# 線上以 `kubectl apply -f deploy/k8s/gatherings.yaml` 套用；機密
+# （DATABASE_URL、JWT_SECRET、OIDC_*、PORT）在 secret gatherings-env 裡，
+# 不進 repo。映像由 Gitea Actions 在每次 push main 時建置成 :main。
+#
+# probes 三個各管一件事，不要合併：
+#   startupProbe   /healthz  啟動期（AutoMigrate、seed、OIDC discovery）可以慢，
+#                            通過前 liveness 不生效，避免啟動被當成死掉。
+#   livenessProbe  /healthz  只看行程是否還活著；刻意不碰資料庫，資料庫掛掉時
+#                            重啟容器沒有幫助，只會讓恢復更慢。
+#   readinessProbe /readyz   資料庫 ping 得通才收流量；失敗時只把 pod 移出
+#                            Service endpoints，行程留著等資料庫回來。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gatherings
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gatherings
+  namespace: gatherings
+  labels:
+    app: gatherings
+spec:
+  replicas: 1
+  revisionHistoryLimit: 10
+  # 先起新 pod、等 readiness 通過才停舊的：探針在這裡才有意義，
+  # maxUnavailable: 0 讓部署期間網站不中斷。
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: gatherings
+  template:
+    metadata:
+      labels:
+        app: gatherings
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      imagePullSecrets:
+        - name: gitea-registry
+      containers:
+        - name: gatherings
+          image: gitea.alterminal.com/alterminal/gatherings:main
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          envFrom:
+            - secretRef:
+                name: gatherings-env
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              # 超過就是記憶體洩漏，重啟比讓節點 OOM 掉整台好。
+              memory: 256Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 30 # 最多 60 秒啟動
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 2
+            successThreshold: 1
+          volumeMounts:
+            # readOnlyRootFilesystem 下唯一可寫的地方；上傳暫存與 SQLite
+            # （非正式環境）都靠它。
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gatherings
+  namespace: gatherings
+  labels:
+    app: gatherings
+spec:
+  type: ClusterIP
+  selector:
+    app: gatherings
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gatherings
+  namespace: gatherings
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.middlewares: gatherings-redirect-https@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - gatherings.alterminal.com
+      secretName: gatherings-tls
+  rules:
+    - host: gatherings.alterminal.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gatherings
+                port:
+                  number: 3000
