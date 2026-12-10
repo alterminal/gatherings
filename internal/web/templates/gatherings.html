@@ -19,8 +19,9 @@
         <span class="gathering-main">
           <span class="gathering-name">{{.Name}}</span>
           <span class="gathering-meta">
+            {{$tz := .TimeZone}}
             {{if or .StartsAt .EndsAt}}
-              {{with .StartsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}～{{with .EndsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}
+              {{with .StartsAt}}{{zoneTime . $tz}}{{else}}（未定）{{end}}～{{with .EndsAt}}{{zoneTime . $tz}}{{else}}（未定）{{end}}{{with $tz}}（{{.}}）{{end}}
             {{else}}時間未定{{end}}
           </span>
           {{with .Description}}<span class="gathering-desc">{{.}}</span>{{end}}

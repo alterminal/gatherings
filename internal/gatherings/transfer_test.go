@@ -52,6 +52,7 @@ func seededActivity(t *testing.T, db *gorm.DB, ownerID uuid.UUID) *model.Gatheri
 		OwnerID:              ownerID,
 		Name:                 "尾牙晚宴",
 		Description:          &desc,
+		TimeZone:             "Asia/Taipei",
 		TextColor:            "#123456",
 		FireworksScale:       1.4,
 		FireworksSparks:      96,
@@ -120,7 +121,8 @@ func TestExportActivity(t *testing.T) {
 	if file.Gathering.Name != "尾牙晚宴" || file.Gathering.TextColor != "#123456" ||
 		file.Gathering.FireworksScale != 1.4 || file.Gathering.FireworksSparks != 96 ||
 		file.Gathering.FireworksSparkScale != 1.5 || !file.Gathering.ScreenQRCode ||
-		file.Gathering.CheckinAccountLabel != "姓名" || file.Gathering.CheckinPasswordLabel != "手機末四碼" {
+		file.Gathering.CheckinAccountLabel != "姓名" || file.Gathering.CheckinPasswordLabel != "手機末四碼" ||
+		file.Gathering.TimeZone != "Asia/Taipei" {
 		t.Errorf("gathering settings = %+v", file.Gathering)
 	}
 	if file.Gathering.Description == nil || *file.Gathering.Description != "年終尾牙" {
@@ -188,6 +190,7 @@ func importBody(t *testing.T) []byte {
 		Gathering: activityGathering{
 			Name:                 "春酒宴",
 			Description:          &desc,
+			TimeZone:             "Asia/Taipei",
 			TextColor:            "#abcdef",
 			FireworksScale:       0.8,
 			FireworksSparks:      120,
@@ -243,6 +246,9 @@ func TestImportActivity(t *testing.T) {
 	}
 	if g.Name != "春酒宴" || g.TextColor != "#abcdef" || g.FireworksScale != 0.8 || g.FireworksSparks != 120 || g.FireworksSparkScale != 2.5 || !g.ScreenQRCode {
 		t.Errorf("settings = %+v", g)
+	}
+	if g.TimeZone != "Asia/Taipei" {
+		t.Errorf("TimeZone = %q, want the file's Asia/Taipei", g.TimeZone)
 	}
 	if g.Status != model.GatheringNotStarted {
 		t.Errorf("status = %q, want not_started", g.Status)
@@ -385,6 +391,15 @@ func TestImportActivityRejectsBadFiles(t *testing.T) {
 				return f
 			},
 			want: "結束時間必須晚於開始時間",
+		},
+		{
+			name: "unknown time zone",
+			file: func(t *testing.T) activityFile {
+				f := base(t)
+				f.Gathering.TimeZone = "Mars/Olympus"
+				return f
+			},
+			want: "時區代碼不正確",
 		},
 		{
 			name: "duplicate account",

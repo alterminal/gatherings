@@ -76,7 +76,7 @@
       {{range .RecentCheckins}}
       <li>
         <span class="feed-name">{{.Name}}</span>
-        <span class="feed-time">{{checkinTime .CheckinAt}}</span>
+        <span class="feed-time">{{checkinTimeIn .CheckinAt $.Gathering.TimeZone}}</span>
       </li>
       {{end}}
     </ul>

@@ -78,6 +78,13 @@ type Gathering struct {
 	StartsAt *time.Time `json:"starts_at,omitempty"`
 	EndsAt   *time.Time `json:"ends_at,omitempty"`
 
+	// TimeZone is the IANA zone the host scheduled the gathering in, e.g.
+	// "Asia/Taipei" or "Europe/London": the form's datetime-local values
+	// are read in it and the schedule is shown in it. The empty string —
+	// every row stored before the column existed — keeps the server's
+	// local zone.
+	TimeZone string `gorm:"size:64" json:"time_zone,omitempty"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -195,6 +202,26 @@ func (g Gathering) FireworksMultiplier() float64 {
 		return MaxFireworksScale
 	}
 	return g.FireworksScale
+}
+
+// LocationOf resolves an IANA zone name for the gatherings' schedules. An
+// empty or unrecognized name falls back to the server's local zone, so a
+// row stored before TimeZone existed still renders its times.
+func LocationOf(zone string) *time.Location {
+	if zone == "" {
+		return time.Local
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return time.Local
+	}
+	return loc
+}
+
+// Location returns the zone the gathering's schedule is kept in, falling
+// back to the server's local zone when none was chosen.
+func (g Gathering) Location() *time.Location {
+	return LocationOf(g.TimeZone)
 }
 
 // CheckinAccountFieldLabel returns the text the check-in page shows above

@@ -194,6 +194,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		OwnerID:              acc.ID,
 		Name:                 f.Name,
 		Description:          descPtr(f.Description),
+		TimeZone:             f.TimeZone,
 		TextColor:            f.TextColor,
 		FireworksScale:       f.fireworksScale,
 		FireworksSparks:      f.fireworksSparks,
@@ -243,6 +244,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	g.Name = f.Name
 	g.Description = descPtr(f.Description)
+	g.TimeZone = f.TimeZone
 	g.TextColor = f.TextColor
 	g.FireworksScale = f.fireworksScale
 	g.FireworksSparks = f.fireworksSparks
@@ -345,6 +347,7 @@ func parseForm(r *http.Request) (form, string) {
 	f.CheckinPasswordLabel = strings.TrimSpace(r.FormValue("checkin_password_label"))
 	f.StartsAt = strings.TrimSpace(r.FormValue("starts_at"))
 	f.EndsAt = strings.TrimSpace(r.FormValue("ends_at"))
+	f.TimeZone = strings.TrimSpace(r.FormValue("time_zone"))
 	// The 中獎煙花大小 stays raw until validation so a bad value can be
 	// echoed back into the form; blank means the default size.
 	f.FireworksScale = strings.TrimSpace(r.FormValue("fireworks_scale"))
@@ -406,15 +409,29 @@ func parseForm(r *http.Request) (form, string) {
 		f.fireworksSparkScale = sparkScale
 	}
 
+	// The schedule's values are wall-clock times in the gathering's own
+	// timezone, which defaults to the server's local zone when unset.
+	loc := time.Local
+	if f.TimeZone != "" {
+		zone, err := time.LoadLocation(f.TimeZone)
+		if err != nil {
+			return f, "時區代碼不正確，請使用 IANA 時區名稱，例如 Asia/Taipei。"
+		}
+		// Store the zone's canonical name so the export and the edit form
+		// read back what the schedule was interpreted in.
+		f.TimeZone = zone.String()
+		loc = zone
+	}
+
 	var err error
 	if f.StartsAt != "" {
-		f.startsAt, err = parseDatetimeLocal(f.StartsAt)
+		f.startsAt, err = parseDatetimeLocal(f.StartsAt, loc)
 		if err != nil {
 			return f, "開始時間格式不正確。"
 		}
 	}
 	if f.EndsAt != "" {
-		f.endsAt, err = parseDatetimeLocal(f.EndsAt)
+		f.endsAt, err = parseDatetimeLocal(f.EndsAt, loc)
 		if err != nil {
 			return f, "結束時間格式不正確。"
 		}
@@ -426,10 +443,11 @@ func parseForm(r *http.Request) (form, string) {
 }
 
 // parseDatetimeLocal accepts the browser's datetime-local value with or
-// without seconds and interprets it in the server's local timezone.
-func parseDatetimeLocal(s string) (*time.Time, error) {
+// without seconds and interprets it in the given timezone, the server's
+// local zone for a gathering that never chose one.
+func parseDatetimeLocal(s string, loc *time.Location) (*time.Time, error) {
 	for _, layout := range []string{web.DatetimeLocalLayout, web.DatetimeLocalLayout + ":05"} {
-		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
 			return &t, nil
 		}
 	}
@@ -469,6 +487,7 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 	return web.GatheringForm{
 		Name:                 g.Name,
 		Description:          desc,
+		TimeZone:             g.TimeZone,
 		TextColor:            g.TextColor,
 		FireworksScale:       strconv.FormatFloat(g.FireworksMultiplier(), 'f', -1, 64),
 		FireworksSparks:      strconv.Itoa(g.FireworksSparkCount()),
@@ -476,8 +495,8 @@ func formFromGathering(g *model.Gathering) web.GatheringForm {
 		ScreenQRCode:         g.ScreenQRCode,
 		CheckinAccountLabel:  g.CheckinAccountLabel,
 		CheckinPasswordLabel: g.CheckinPasswordLabel,
-		StartsAt:             web.FormatDatetimeLocal(g.StartsAt),
-		EndsAt:               web.FormatDatetimeLocal(g.EndsAt),
+		StartsAt:             web.FormatDatetimeLocalIn(g.StartsAt, g.TimeZone),
+		EndsAt:               web.FormatDatetimeLocalIn(g.EndsAt, g.TimeZone),
 	}
 }
 

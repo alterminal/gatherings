@@ -249,3 +249,38 @@ func TestFireworksSparkMultiplier(t *testing.T) {
 		t.Errorf("FireworksSparkScale = %v, want the default %v", got.FireworksSparkScale, DefaultFireworksSparkScale)
 	}
 }
+
+// A gathering's timezone resolves to the zone's location; an unset or
+// unknown zone keeps the server's local zone so old rows still render.
+func TestGatheringLocation(t *testing.T) {
+	taipei, err := time.LoadLocation("Asia/Taipei")
+	if err != nil {
+		t.Fatalf("load Asia/Taipei: %v", err)
+	}
+	if got := (Gathering{TimeZone: "Asia/Taipei"}).Location(); got.String() != taipei.String() {
+		t.Errorf("Location() = %q, want Asia/Taipei", got)
+	}
+	for _, zone := range []string{"", "Not/AZone"} {
+		if got := (Gathering{TimeZone: zone}).Location(); got != time.Local {
+			t.Errorf("Location(%q) = %q, want the server's local zone", zone, got)
+		}
+	}
+
+	// The zone survives the database round trip.
+	db := testDB(t)
+	owner := Account{Email: "timezone@example.com"}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	g := Gathering{OwnerID: owner.ID, Name: "跨時區活動", TimeZone: "Europe/London"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	var got Gathering
+	if err := db.First(&got, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	if got.TimeZone != "Europe/London" {
+		t.Errorf("TimeZone = %q, want Europe/London", got.TimeZone)
+	}
+}

@@ -14,6 +14,11 @@ import (
 	"syscall"
 	"time"
 
+	// Embed the IANA zone database: gatherings' schedules name their own
+	// timezone (Asia/Taipei, Europe/London, …), so resolving a zone must not
+	// depend on the tzdata the runtime image happens to ship.
+	_ "time/tzdata"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 

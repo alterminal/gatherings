@@ -24,7 +24,7 @@
   {{end}}
   <div class="checkin-done">
     <span class="done-name">{{.Guest.Name}}</span>
-    <span class="done-time">{{checkinTime .Guest.CheckinAt}}</span>
+    <span class="done-time">{{checkinTimeIn .Guest.CheckinAt $.Gathering.TimeZone}}</span>
   </div>
   {{if .AlreadyCheckedIn}}
   <p class="sub">這組帳號已經簽到過了，上方是原本的簽到時間，無需重複簽到。</p>
@@ -41,8 +41,9 @@
   <h1>{{.Gathering.Name}}</h1>
   <p class="sub">
     <span class="status-badge {{.Gathering.Status}}">{{.Gathering.Status.Label}}</span>
+    {{$tz := .Gathering.TimeZone}}
     {{if or .Gathering.StartsAt .Gathering.EndsAt}}
-      {{with .Gathering.StartsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}～{{with .Gathering.EndsAt}}{{.Local.Format "2006-01-02 15:04"}}{{else}}（未定）{{end}}
+      {{with .Gathering.StartsAt}}{{zoneTime . $tz}}{{else}}（未定）{{end}}～{{with .Gathering.EndsAt}}{{zoneTime . $tz}}{{else}}（未定）{{end}}{{with $tz}}（{{.}}）{{end}}
     {{else}}時間未定{{end}}
   </p>
   {{with .Gathering.Description}}<p class="sub">{{.}}</p>{{end}}

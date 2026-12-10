@@ -1597,14 +1597,14 @@ func TestFormatDatetimeLocal(t *testing.T) {
 	}
 }
 
-func TestCheckinTime(t *testing.T) {
-	now, err := time.ParseInLocation("2006-01-02 15:04", "2026-11-03 19:05", time.Local)
-	if err != nil {
-		t.Fatalf("parse fixture: %v", err)
-	}
+// 簽到時間以活動的時區呈現：與「今天」同一日只顯示時刻，跨日連日期
+// 一起顯示——而「今天」也以該時區判斷，不是伺服器的本地時區。
+func TestCheckinTimeIn(t *testing.T) {
+	// 台北 2026-11-03 23:30，此時東京已是 11-04 00:30。
+	now := time.Date(2026, 11, 3, 15, 30, 0, 0, time.UTC)
 	at := func(s string) *time.Time {
 		t.Helper()
-		ts, err := time.ParseInLocation("2006-01-02 15:04", s, time.Local)
+		ts, err := time.ParseInLocation("2006-01-02 15:04", s, time.UTC)
 		if err != nil {
 			t.Fatalf("parse %q: %v", s, err)
 		}
@@ -1613,16 +1613,19 @@ func TestCheckinTime(t *testing.T) {
 	cases := []struct {
 		name string
 		ts   *time.Time
+		zone string
 		want string
 	}{
-		{"nil keeps the guest unchecked", nil, ""},
-		{"same day renders clock time only", at("2026-11-03 09:00"), "09:00"},
-		{"earlier date renders date and clock time", at("2026-11-02 23:58"), "2026-11-02 23:58"},
-		{"later date renders date and clock time", at("2026-11-04 00:12"), "2026-11-04 00:12"},
+		{"nil keeps the guest unchecked", nil, "Asia/Taipei", ""},
+		{"same day renders clock time only", at("2026-11-03 01:00"), "Asia/Taipei", "09:00"},
+		{"earlier date renders date and clock time", at("2026-11-02 15:58"), "Asia/Taipei", "2026-11-02 23:58"},
+		{"later date renders date and clock time", at("2026-11-03 16:12"), "Asia/Taipei", "2026-11-04 00:12"},
+		// 同一瞬間，在活動時區已是前一天：日期必須一併顯示。
+		{"same day is judged in the gathering's zone", at("2026-11-03 02:00"), "Asia/Tokyo", "2026-11-03 11:00"},
 	}
 	for _, tc := range cases {
-		if got := checkinTimeAt(tc.ts, now); got != tc.want {
-			t.Errorf("%s: checkinTimeAt = %q, want %q", tc.name, got, tc.want)
+		if got := checkinTimeInAt(tc.ts, tc.zone, now); got != tc.want {
+			t.Errorf("%s: checkinTimeInAt = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

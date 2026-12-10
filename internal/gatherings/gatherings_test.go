@@ -332,6 +332,81 @@ func TestCreateGathering(t *testing.T) {
 	}
 }
 
+// 活動可指定自己的時區：表單的開始與結束時間以該時區解讀，編輯表單與
+// 列表也以同一時區回填與顯示。
+func TestGatheringTimeZone(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, req := signIn(t, db, "owner@example.com")
+	form := url.Values{
+		"name":      {"東京婚宴"},
+		"time_zone": {"Asia/Tokyo"},
+		"starts_at": {"2026-12-24T18:00"},
+		"ends_at":   {"2026-12-24T21:30"},
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings", form, req))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want 303", rec.Code)
+	}
+	var g model.Gathering
+	if err := db.First(&g, "owner_id = ?", owner.ID).Error; err != nil {
+		t.Fatalf("load created gathering: %v", err)
+	}
+	if g.TimeZone != "Asia/Tokyo" {
+		t.Errorf("TimeZone = %q, want the submitted Asia/Tokyo", g.TimeZone)
+	}
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatalf("load Asia/Tokyo: %v", err)
+	}
+	wantStart := time.Date(2026, 12, 24, 18, 0, 0, 0, tokyo)
+	if g.StartsAt == nil || !g.StartsAt.Equal(wantStart) {
+		t.Errorf("StartsAt = %v, want %v (18:00 in Asia/Tokyo)", g.StartsAt, wantStart)
+	}
+
+	// The edit form prefills the wall clock and the zone it is read in.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/edit", req))
+	body := rec.Body.String()
+	for _, want := range []string{`value="2026-12-24T18:00"`, `value="Asia/Tokyo"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("edit form missing %q", want)
+		}
+	}
+
+	// The list shows the schedule in the gathering's own zone, naming it.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/gatherings", req))
+	if body := rec.Body.String(); !strings.Contains(body, "2026-12-24 18:00") || !strings.Contains(body, "（Asia/Tokyo）") {
+		t.Errorf("list missing the schedule in Asia/Tokyo: %s", body)
+	}
+
+	// Switching the zone re-reads the same wall clock in the new one.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), url.Values{
+		"name":      {"東京婚宴"},
+		"time_zone": {"Asia/Taipei"},
+		"starts_at": {"2026-12-24T18:00"},
+		"ends_at":   {"2026-12-24T21:30"},
+	}, req))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("update status = %d, want 303", rec.Code)
+	}
+	if err := db.First(&g, g.ID).Error; err != nil {
+		t.Fatalf("reload gathering: %v", err)
+	}
+	taipei, err := time.LoadLocation("Asia/Taipei")
+	if err != nil {
+		t.Fatalf("load Asia/Taipei: %v", err)
+	}
+	wantStart = time.Date(2026, 12, 24, 18, 0, 0, 0, taipei)
+	if g.TimeZone != "Asia/Taipei" || g.StartsAt == nil || !g.StartsAt.Equal(wantStart) {
+		t.Errorf("after zone change TimeZone/StartsAt = %q/%v, want Asia/Taipei/%v", g.TimeZone, g.StartsAt, wantStart)
+	}
+}
+
 // The edit page saves over the API: the refreshed form comes back as JSON so
 // the host stays on the page, and the answer carries the stored name for the
 // sidebar. A refused save answers the same shape with the message, and a
@@ -455,6 +530,11 @@ func TestCreateValidation(t *testing.T) {
 			name:  "end before start",
 			form:  url.Values{"name": {"活動"}, "starts_at": {"2026-12-24T18:00"}, "ends_at": {"2026-12-24T17:00"}},
 			error: "結束時間必須晚於開始時間",
+		},
+		{
+			name:  "unknown time zone",
+			form:  url.Values{"name": {"活動"}, "time_zone": {"Mars/Olympus"}},
+			error: "時區代碼不正確",
 		},
 		{
 			name:  "bad text colour",

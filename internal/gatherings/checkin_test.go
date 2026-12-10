@@ -380,6 +380,39 @@ func TestCheckinKeepsFirstTime(t *testing.T) {
 	}
 }
 
+// TestCheckinCardShowsTimeInGatheringZone checks the card reads the
+// check-in time in the gathering's own zone, not the server's: the same
+// instant is 02:05 in Tokyo and 17:05 the day before in UTC.
+func TestCheckinCardShowsTimeInGatheringZone(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+	w := newCheckinWorld(t, db)
+	if err := db.Model(w.banquet).Update("time_zone", "Asia/Tokyo").Error; err != nil {
+		t.Fatalf("set gathering zone: %v", err)
+	}
+
+	at := time.Date(2026, 1, 2, 17, 5, 0, 0, time.UTC)
+	if err := db.Model(w.wang).Update("checkin_at", at).Error; err != nil {
+		t.Fatalf("pre-check-in guest: %v", err)
+	}
+
+	form := url.Values{"account": {"WANG01"}, "password": {"AAAAAA"}}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, w.path, form, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	// Same Tokyo date renders "02:05" alone; any other day prefixes it
+	// with the date — either way read in the gathering's clock.
+	if !strings.Contains(body, "02:05") {
+		t.Error("card does not show the check-in time in the gathering's zone")
+	}
+	if strings.Contains(body, "17:05") {
+		t.Error("card shows the check-in time in the server's zone")
+	}
+}
+
 // TestCheckinAcceptsOtherGuestCredentials documents the page's door
 // semantics: the shared key opens the event, and the credentials — not
 // the key — name who walked up, so any guest of the gathering checks

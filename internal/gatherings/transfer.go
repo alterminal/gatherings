@@ -58,10 +58,12 @@ type activityFile struct {
 }
 
 // activityGathering 是活動設定，對應編輯活動表單可改的欄位。時間以
-// RFC 3339 字串表示，未設定時為 null。
+// RFC 3339 字串表示，未設定時為 null；time_zone 是排程解讀用的 IANA
+// 時區名稱，舊檔沒有這個欄位時沿用伺服器時區。
 type activityGathering struct {
 	Name                 string  `json:"name"`
 	Description          *string `json:"description,omitempty"`
+	TimeZone             string  `json:"time_zone,omitempty"`
 	TextColor            string  `json:"text_color,omitempty"`
 	FireworksScale       float64 `json:"fireworks_scale,omitempty"`
 	FireworksSparks      int     `json:"fireworks_sparks,omitempty"`
@@ -187,6 +189,7 @@ func (h *Handler) activityFile(r *http.Request, g *model.Gathering) (activityFil
 		Gathering: activityGathering{
 			Name:                 g.Name,
 			Description:          g.Description,
+			TimeZone:             g.TimeZone,
 			TextColor:            g.TextColor,
 			FireworksScale:       g.FireworksMultiplier(),
 			FireworksSparks:      g.FireworksSparkCount(),
@@ -453,6 +456,15 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 	if gf.TextColor != "" && !textColorPattern.MatchString(gf.TextColor) {
 		return plan, nil, "文字顏色格式不正確，請使用 #rrggbb。"
 	}
+	// A file written before the gathering carried a timezone has none,
+	// which keeps the server's local zone; anything else must name an
+	// IANA zone so the schedule can be read in it.
+	if gf.TimeZone != "" {
+		if _, err := time.LoadLocation(gf.TimeZone); err != nil {
+			return plan, nil, "時區代碼不正確，請使用 IANA 時區名稱，例如 Asia/Taipei。"
+		}
+	}
+	loc := model.LocationOf(gf.TimeZone)
 	// A file written before 中獎煙花大小 existed has no value, which
 	// reads as the default; anything else must stay in the form's range.
 	fireworksScale := gf.FireworksScale
@@ -476,11 +488,11 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 	if sparkScale < model.MinFireworksSparkScale || sparkScale > model.MaxFireworksSparkScale {
 		return plan, nil, "火花大小必須是 0.5 到 3 之間的數字。"
 	}
-	startsAt, ok := parseActivityTime(gf.StartsAt)
+	startsAt, ok := parseActivityTime(gf.StartsAt, loc)
 	if !ok {
 		return plan, nil, "開始時間格式不正確。"
 	}
-	endsAt, ok := parseActivityTime(gf.EndsAt)
+	endsAt, ok := parseActivityTime(gf.EndsAt, loc)
 	if !ok {
 		return plan, nil, "結束時間格式不正確。"
 	}
@@ -492,6 +504,7 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 		ID:                   uuid.New(),
 		Name:                 gf.Name,
 		Description:          gf.Description,
+		TimeZone:             gf.TimeZone,
 		TextColor:            gf.TextColor,
 		FireworksScale:       fireworksScale,
 		FireworksSparks:      fireworksSparks,
@@ -706,13 +719,14 @@ func newActivityPlan(file activityFile) (activityPlan, []string, string) {
 
 // parseActivityTime accepts either RFC 3339 (what the export writes) or
 // the datetime-local shape a hand-edited file may carry; nil means the
-// field was absent.
-func parseActivityTime(s *string) (*time.Time, bool) {
+// field was absent. RFC 3339 strings carry their own offset; a bare
+// datetime-local value is read in loc, the gathering's own timezone.
+func parseActivityTime(s *string, loc *time.Location) (*time.Time, bool) {
 	if s == nil || *s == "" {
 		return nil, true
 	}
 	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, web.DatetimeLocalLayout, web.DatetimeLocalLayout + ":05"} {
-		if t, err := time.ParseInLocation(layout, *s, time.Local); err == nil {
+		if t, err := time.ParseInLocation(layout, *s, loc); err == nil {
 			return &t, true
 		}
 	}

@@ -47,11 +47,12 @@ var funcs = template.FuncMap{
 	// commaInt renders i with thousands separators, e.g. 12000 → "12,000",
 	// for ledger amounts.
 	"commaInt": commaInt,
-	// checkinTime renders a guest's check-in time for the list: just the
-	// clock time when it falls on today's local date (the usual door
-	// case), the date and clock time otherwise; a nil pointer (guest not
-	// checked in) renders as "", letting templates branch with {{with}}.
-	"checkinTime": checkinTime,
+	// checkinTimeIn renders a guest's check-in time in the gathering's
+	// own zone: just the clock time when it falls on today's date there
+	// (the usual door case), the date and clock time otherwise; a nil
+	// pointer (guest not checked in) renders as "", letting templates
+	// branch with {{with}}.
+	"checkinTimeIn": checkinTimeIn,
 	// amountText renders a gift's cash amount, "" when the gift carried
 	// no cash; the empty string lets templates branch with {{with}} or
 	// {{if}} on it.
@@ -64,6 +65,10 @@ var funcs = template.FuncMap{
 	// fileSize renders a stored file's byte count for the image
 	// listings, e.g. "812 B", "240 KB", "3.4 MB".
 	"fileSize": fileSize,
+	// zoneTime renders a gathering's schedule time in its own timezone,
+	// e.g. "2026-12-24 18:00"; a nil pointer (an unscheduled time)
+	// renders as "", letting templates branch with {{with}}.
+	"zoneTime": zoneTime,
 }
 
 // NewRenderer parses the embedded templates; it fails at startup if any
@@ -212,6 +217,10 @@ type GatheringForm struct {
 	Description string
 	StartsAt    string
 	EndsAt      string
+
+	// TimeZone is the IANA zone name the schedule is read and shown in,
+	// e.g. "Asia/Taipei"; blank keeps the server's local zone.
+	TimeZone string
 
 	// TextColor is the 大屏文字顏色 as a #rrggbb hex value, empty when
 	// the screen keeps its default palette.
@@ -899,18 +908,26 @@ func commaInt(i int64) string {
 	return b.String()
 }
 
-// checkinTime renders t for the guest list, relative to the moment of
-// rendering; checkinTimeAt is the same against a fixed now, for tests.
-func checkinTime(t *time.Time) string {
-	return checkinTimeAt(t, time.Now())
+// checkinTimeIn renders t in the gathering's zone for the guest list,
+// the check-in card and the dashboard's arrival feed, relative to the
+// moment of rendering; checkinTimeInAt is the same against a fixed now,
+// for tests.
+func checkinTimeIn(t *time.Time, zone string) string {
+	return checkinTimeInAt(t, zone, time.Now())
 }
 
-func checkinTimeAt(t *time.Time, now time.Time) string {
-	if t == nil {
+// checkinTimeInAt drops the date while t falls on the same date as now
+// in the zone — the door case, where guest and host read the same wall
+// clock — and prefixes it otherwise, so an earlier day's check-in is not
+// mistaken for today's. An empty or unknown zone keeps the server's
+// local zone, like every other zoned render.
+func checkinTimeInAt(t *time.Time, zone string, now time.Time) string {
+	if t == nil || t.IsZero() {
 		return ""
 	}
-	local := t.Local()
-	if y, m, d := local.Date(); y == now.Year() && m == now.Month() && d == now.Day() {
+	loc := model.LocationOf(zone)
+	local, today := t.In(loc), now.In(loc)
+	if y, m, d := local.Date(); y == today.Year() && m == today.Month() && d == today.Day() {
 		return local.Format("15:04")
 	}
 	return local.Format("2006-01-02 15:04")
@@ -919,10 +936,26 @@ func checkinTimeAt(t *time.Time, now time.Time) string {
 // FormatDatetimeLocal renders t for a datetime-local input; a nil or
 // zero time renders as empty.
 func FormatDatetimeLocal(t *time.Time) string {
+	return FormatDatetimeLocalIn(t, "")
+}
+
+// FormatDatetimeLocalIn renders t for a datetime-local input in the given
+// IANA zone; a nil or zero time renders as empty, and an empty or unknown
+// zone keeps the server's local zone.
+func FormatDatetimeLocalIn(t *time.Time, zone string) string {
 	if t == nil || t.IsZero() {
 		return ""
 	}
-	return t.Local().Format(DatetimeLocalLayout)
+	return t.In(model.LocationOf(zone)).Format(DatetimeLocalLayout)
+}
+
+// zoneTime renders an optional schedule time in the gathering's timezone
+// for the list and check-in pages, e.g. "2026-12-24 18:00".
+func zoneTime(t *time.Time, zone string) string {
+	if t == nil || t.IsZero() {
+		return ""
+	}
+	return t.In(model.LocationOf(zone)).Format("2006-01-02 15:04")
 }
 
 // ErrorView is the data for the generic error page.

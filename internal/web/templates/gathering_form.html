@@ -106,6 +106,28 @@
       </div>
     </div>
     <div class="field">
+      <label for="time_zone">時區（可選）</label>
+      <input id="time_zone" name="time_zone" type="text" list="time_zone_options"
+             value="{{.Form.TimeZone}}" maxlength="64" placeholder="例如：Asia/Taipei">
+      <datalist id="time_zone_options">
+        <option value="Asia/Taipei"></option>
+        <option value="Asia/Tokyo"></option>
+        <option value="Asia/Shanghai"></option>
+        <option value="Asia/Hong_Kong"></option>
+        <option value="Asia/Singapore"></option>
+        <option value="Asia/Bangkok"></option>
+        <option value="Asia/Dubai"></option>
+        <option value="Europe/London"></option>
+        <option value="Europe/Paris"></option>
+        <option value="America/New_York"></option>
+        <option value="America/Chicago"></option>
+        <option value="America/Los_Angeles"></option>
+        <option value="Australia/Sydney"></option>
+        <option value="UTC"></option>
+      </datalist>
+      <span class="form-hint">上面的開始與結束時間以此時區輸入與顯示，例如 Asia/Taipei；留空沿用伺服器所在時區。</span>
+    </div>
+    <div class="field">
       <label for="description">描述（可選）</label>
       <textarea id="description" name="description" rows="4" maxlength="1024"
                 placeholder="給自己看的備註，例如場地、流程⋯">{{.Form.Description}}</textarea>
