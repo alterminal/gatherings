@@ -5,7 +5,10 @@
     <!-- 手持操作頁沒有側邊欄：返回鈕是離開本頁的唯一入口。 -->
     <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/dashboard">← 返回控制面板</a>
     <!-- 重新整理同樣走 API：只換上最新的頁面內容，不整頁跳轉。 -->
-    <button class="btn-ghost compact" type="button" data-refresh>重新整理</button>
+    <div class="draw-ctl-top-actions">
+      <button class="btn-ghost compact theme-toggle" type="button" data-theme-toggle aria-label="切換主題">◐</button>
+      <button class="btn-ghost compact" type="button" data-refresh>重新整理</button>
+    </div>
   </div>
   <h1>抽獎控制</h1>
   <!-- 抽獎與群組選擇都以 fetch 呼叫 API，回傳的內容原地換上；

@@ -2,9 +2,12 @@ package web
 
 import (
 	"html/template"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1628,4 +1631,283 @@ func TestCheckinTimeIn(t *testing.T) {
 			t.Errorf("%s: checkinTimeInAt = %q, want %q", tc.name, got, tc.want)
 		}
 	}
+}
+
+// TestLayoutDarkMode proves the shared shell really switches: every page
+// renders layout.html, so the palette, the three-state switch and the stored
+// choice have to be present there once — and no page may reintroduce a
+// hardcoded light tint that would stay white in a dark window.
+func TestLayoutDarkMode(t *testing.T) {
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+
+	// One page per shell: the anonymous top bar, the signed-in sidebar, and
+	// the two hidden-nav pages that bring their own header (landing 與抽獎控制).
+	cases := []struct {
+		page string
+		data any
+	}{
+		{"login", LoginView{}},
+		{"gatherings", GatheringsView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
+		{"landing", LandingView{Nav: Nav{Hidden: true}}},
+		{"draw", DrawControlView{Nav: Nav{Hidden: true}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing}}},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		r.Render(rec, http.StatusOK, tc.page, tc.data)
+		body := rec.Body.String()
+		for _, want := range []string{
+			"@media (prefers-color-scheme: dark)",
+			`<meta name="color-scheme" content="light dark">`,
+			`:root[data-theme="dark"]`,
+			`localStorage.getItem("gatherings-theme")`,
+			`document.querySelectorAll("[data-theme-toggle]")`,
+			`data-theme-toggle`,
+			`data-theme-toggle aria-label`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: body missing %q", tc.page, want)
+			}
+		}
+		// 淡底與淡色描邊只能透過變數使用：把 --var: value; 的宣告拿掉之後，
+		// 樣式裡不得再出現這些淺色色碼，否則深色模式下就留著一塊白。
+		declarations := cssTokenRe.ReplaceAllString(body, "")
+		for _, tint := range []string{"#eef2ff", "#c7d2fe", "#ecfdf5", "#bbf7d0", "#f0fdf4", "#fecaca"} {
+			if strings.Contains(declarations, tint) {
+				t.Errorf("%s: %s is hardcoded in a rule, use the CSS variable", tc.page, tint)
+			}
+		}
+	}
+}
+
+// TestThemeContrast keeps both palettes readable: every text colour the
+// stylesheet puts on a surface must clear WCAG AA (4.5:1). The values come
+// out of layout.html itself, so a hand-tuned colour cannot slip below the
+// threshold, and the dark palette is written twice (the media query and the
+// manual data-theme override) — the two copies must agree.
+func TestThemeContrast(t *testing.T) {
+	css := layoutTemplate(t)
+	light := cssTokens(t, cssBlock(t, css, "\n  :root {"))
+	media := cssTokens(t, cssBlock(t, css, "@media (prefers-color-scheme: dark)"))
+	manual := cssTokens(t, cssBlock(t, css, `:root[data-theme="dark"]`))
+
+	for name, value := range media {
+		if got, ok := manual[name]; !ok || got != value {
+			t.Errorf("dark palette drift: %s = %q in the media query, %q in the data-theme override", name, value, got)
+		}
+	}
+	if len(media) != len(manual) {
+		t.Errorf("dark palette drift: media query defines %d variables, data-theme override %d", len(media), len(manual))
+	}
+
+	pairs := [][2]string{
+		{"bg", "text"},
+		{"card", "text"},
+		{"card", "muted"},
+		{"card", "accent"},
+		{"card", "ok-text"},
+		{"card", "danger-text"},
+		{"ok-bg", "ok-text"},
+		{"danger-bg", "danger-text"},
+		// 填滿的按鈕：底是強調色，字是 --on-accent。
+		{"accent", "on-accent"},
+	}
+	for _, palette := range []struct {
+		name   string
+		tokens map[string]string
+	}{
+		{"light", light},
+		{"dark", media},
+	} {
+		for _, pair := range pairs {
+			ratio, ok := contrastRatio(palette.tokens[pair[0]], palette.tokens[pair[1]])
+			if !ok {
+				// 深色模式的淡底是半透明，疊在卡片上量不到；它們承載的字色
+				// 在上面的 card/* 組合已經驗過。淺色模式則全部是實色。
+				if palette.name == "light" {
+					t.Errorf("light: cannot measure %s on %s (%q on %q)", pair[1], pair[0], palette.tokens[pair[1]], palette.tokens[pair[0]])
+				}
+				continue
+			}
+			if ratio < 4.5 {
+				t.Errorf("%s: %s on %s = %.2f:1, want at least 4.5:1", palette.name, pair[1], pair[0], ratio)
+			}
+		}
+	}
+}
+
+// TestThemeSwitchScript drives the switch the way a browser does: the head
+// script applies a stored choice, the body script paints the button, and each
+// click cycles 跟隨系統 → 淺色 → 深色 with the choice stored in between.
+func TestThemeSwitchScript(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("未安裝 Node，略過主題切換腳本行為測試")
+	}
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	r.Render(rec, http.StatusOK, "gatherings", GatheringsView{Nav: Nav{SignedIn: true, Label: "王小明"}})
+
+	const script = `
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const html = require("node:fs").readFileSync(0, "utf8");
+const scripts = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g))
+  .map(match => match[1]).filter(code => code.includes("gatherings-theme"));
+assert.equal(scripts.length, 2, "頁面應有兩段主題腳本：載入前套用、載入後綁定");
+function boot(stored) {
+  const store = new Map(stored ? [["gatherings-theme", stored]] : []);
+  const clicks = [];
+  const button = {textContent: "◐", attrs: {},
+    setAttribute(name, value) { this.attrs[name] = value; }};
+  const root = {attrs: {},
+    setAttribute(name, value) { this.attrs[name] = value; },
+    removeAttribute(name) { delete this.attrs[name]; }};
+  const document = {documentElement: root,
+    querySelectorAll: selector => selector === "[data-theme-toggle]" ? [button] : [],
+    addEventListener: (name, callback) => clicks.push(callback)};
+  const localStorage = {
+    getItem: key => store.has(key) ? store.get(key) : null,
+    setItem: (key, value) => store.set(key, value),
+    removeItem: key => store.delete(key)};
+  const sandbox = vm.createContext({document, localStorage, window: {}});
+  for (const code of scripts) vm.runInContext(code, sandbox);
+  return {root, button, store,
+    click() {
+      for (const callback of clicks) {
+        callback({target: {closest: () => button}, preventDefault() {}});
+      }
+    }};
+}
+
+// 沒有任何選擇：跟隨系統，不寫 data-theme。
+const auto = boot("");
+assert.equal(auto.root.attrs["data-theme"], undefined, "沒有選擇時不寫 data-theme");
+assert.equal(auto.button.textContent, "◐");
+assert.equal(auto.button.attrs["data-theme-state"], "auto");
+auto.click();
+assert.equal(auto.root.attrs["data-theme"], "light", "第一下切到淺色");
+assert.equal(auto.store.get("gatherings-theme"), "light", "選擇要存起來");
+assert.equal(auto.button.textContent, "☀");
+auto.click();
+assert.equal(auto.root.attrs["data-theme"], "dark");
+assert.equal(auto.button.textContent, "☾");
+assert.equal(auto.button.attrs["data-theme-state"], "dark");
+auto.click();
+assert.equal(auto.root.attrs["data-theme"], undefined, "第三下回到跟隨系統");
+assert.equal(auto.store.has("gatherings-theme"), false, "跟隨系統時不留下選擇");
+assert.equal(auto.button.textContent, "◐");
+
+// 換頁後（新的一頁）沿用存下來的選擇：載入前就套用，按鈕也對上。
+const resumed = boot("dark");
+assert.equal(resumed.root.attrs["data-theme"], "dark", "載入前就套用深色，避免閃一下");
+assert.equal(resumed.button.textContent, "☾");
+resumed.click();
+assert.equal(resumed.root.attrs["data-theme"], undefined, "深色之後回到跟隨系統");
+assert.equal(resumed.store.has("gatherings-theme"), false);
+`
+	cmd := exec.Command(node, "-e", script)
+	cmd.Stdin = strings.NewReader(rec.Body.String())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("主題切換腳本測試失敗: %v\n%s", err, out)
+	}
+}
+
+// layoutTemplate returns the stylesheet template every page is rendered with.
+func layoutTemplate(t *testing.T) string {
+	t.Helper()
+	b, err := templateFS.ReadFile("templates/layout.html")
+	if err != nil {
+		t.Fatalf("read layout.html: %v", err)
+	}
+	return string(b)
+}
+
+// cssBlock returns the text between the first "{" following marker and its
+// matching "}".
+func cssBlock(t *testing.T, css, marker string) string {
+	t.Helper()
+	i := strings.Index(css, marker)
+	if i < 0 {
+		t.Fatalf("%q not found in layout.html", marker)
+	}
+	open := strings.IndexByte(css[i:], '{')
+	if open < 0 {
+		t.Fatalf("%q has no declaration block", marker)
+	}
+	depth := 0
+	for j := i + open; j < len(css); j++ {
+		switch css[j] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return css[i+open+1 : j]
+			}
+		}
+	}
+	t.Fatalf("%q block is not closed", marker)
+	return ""
+}
+
+var cssTokenRe = regexp.MustCompile(`(--[a-z0-9-]+):\s*([^;]+);`)
+
+// cssTokens parses the --custom-property declarations in a CSS block.
+func cssTokens(t *testing.T, block string) map[string]string {
+	t.Helper()
+	tokens := make(map[string]string, 24)
+	for _, match := range cssTokenRe.FindAllStringSubmatch(block, -1) {
+		tokens[strings.TrimPrefix(match[1], "--")] = strings.TrimSpace(match[2])
+	}
+	if len(tokens) == 0 {
+		t.Fatalf("no CSS variables found in %.60q", block)
+	}
+	return tokens
+}
+
+// contrastRatio is the WCAG 2 contrast ratio of two colours; ok is false when
+// either is not an opaque hex colour (the dark tints are semi-transparent).
+func contrastRatio(a, b string) (float64, bool) {
+	la, ok := hexLuminance(a)
+	if !ok {
+		return 0, false
+	}
+	lb, ok := hexLuminance(b)
+	if !ok {
+		return 0, false
+	}
+	hi, lo := math.Max(la, lb), math.Min(la, lb)
+	return (hi + 0.05) / (lo + 0.05), true
+}
+
+// hexLuminance converts #rgb or #rrggbb to WCAG relative luminance.
+func hexLuminance(colour string) (float64, bool) {
+	hex := strings.TrimPrefix(strings.TrimSpace(colour), "#")
+	if len(hex) == 3 {
+		hex = string([]byte{hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]})
+	}
+	if len(hex) != 6 {
+		return 0, false
+	}
+	var rgb [3]float64
+	for i := range rgb {
+		v, err := strconv.ParseUint(hex[i*2:i*2+2], 16, 8)
+		if err != nil {
+			return 0, false
+		}
+		c := float64(v) / 255
+		if c <= 0.03928 {
+			rgb[i] = c / 12.92
+		} else {
+			rgb[i] = math.Pow((c+0.055)/1.055, 2.4)
+		}
+	}
+	return 0.2126*rgb[0] + 0.7152*rgb[1] + 0.0722*rgb[2], true
 }

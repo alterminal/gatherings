@@ -3,9 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>
+  // 深色模式：先套用站內記住的主題，避免深色使用者載入時先閃一下淺色。
+  (function () {
+    try {
+      var theme = localStorage.getItem("gatherings-theme");
+      if (theme === "light" || theme === "dark") {
+        document.documentElement.setAttribute("data-theme", theme);
+      }
+    } catch (err) {}
+  })();
+</script>
 <title>{{block "title" .}}Gatherings{{end}}</title>
 <style>
+  /* 配色一律走這組語意變數，頁面樣式裡不寫死顏色：深色模式只換一組值。
+     --accent 是強調色（連結、描邊、填滿的按鈕），--on-accent 是填滿時的
+     印字色，--accent-soft／--ok-bg 是貼在卡片上的淡底（選取中的選單、
+     提示條、簽到桌次卡），--shadow-* 是卡片與大屏看板的投影。 */
   :root {
+    color-scheme: light;
     --bg: #f5f5f7;
     --card: #ffffff;
     --text: #1d1d1f;
@@ -13,10 +30,71 @@
     --border: #e5e5ea;
     --accent: #4f46e5;
     --accent-hover: #4338ca;
+    --accent-soft: #eef2ff;
+    --accent-soft-border: #c7d2fe;
+    --accent-ring: rgba(79, 70, 229, 0.28);
+    --on-accent: #ffffff;
+    --ok-bg: #ecfdf5;
+    --ok-border: #bbf7d0;
+    --ok-text: #15803d;
     --danger-bg: #fef2f2;
     --danger-border: #fecaca;
     --danger-text: #991b1b;
-    --ok-text: #15803d;
+    --bubble-bg: rgba(255, 255, 255, 0.95);
+    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06);
+    --shadow-stage: 0 8px 30px rgba(0, 0, 0, 0.08);
+  }
+  /* 深色模式：預設跟隨作業系統（prefers-color-scheme）；主辦方在頁面上
+     手動選過主題時，<html data-theme> 覆寫系統設定。深色底的強調色改為
+     亮靛藍、填滿時印近黑字，兩份值必須一致（web_test.go 會比對並量測
+     WCAG AA 對比）。 */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0f1116;
+      --card: #191c23;
+      --text: #e9ebf1;
+      --muted: #a2a9b8;
+      --border: #2c303a;
+      --accent: #a5b4fc;
+      --accent-hover: #c7d2fe;
+      --accent-soft: rgba(129, 140, 248, 0.16);
+      --accent-soft-border: rgba(129, 140, 248, 0.42);
+      --accent-ring: rgba(165, 180, 252, 0.32);
+      --on-accent: #14161d;
+      --ok-bg: rgba(74, 222, 128, 0.14);
+      --ok-border: rgba(74, 222, 128, 0.4);
+      --ok-text: #4ade80;
+      --danger-bg: rgba(248, 113, 113, 0.14);
+      --danger-border: rgba(248, 113, 113, 0.42);
+      --danger-text: #fca5a5;
+      --bubble-bg: rgba(24, 27, 34, 0.95);
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5);
+      --shadow-stage: 0 8px 30px rgba(0, 0, 0, 0.55);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1116;
+    --card: #191c23;
+    --text: #e9ebf1;
+    --muted: #a2a9b8;
+    --border: #2c303a;
+    --accent: #a5b4fc;
+    --accent-hover: #c7d2fe;
+    --accent-soft: rgba(129, 140, 248, 0.16);
+    --accent-soft-border: rgba(129, 140, 248, 0.42);
+    --accent-ring: rgba(165, 180, 252, 0.32);
+    --on-accent: #14161d;
+    --ok-bg: rgba(74, 222, 128, 0.14);
+    --ok-border: rgba(74, 222, 128, 0.4);
+    --ok-text: #4ade80;
+    --danger-bg: rgba(248, 113, 113, 0.14);
+    --danger-border: rgba(248, 113, 113, 0.42);
+    --danger-text: #fca5a5;
+    --bubble-bg: rgba(24, 27, 34, 0.95);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.5);
+    --shadow-stage: 0 8px 30px rgba(0, 0, 0, 0.55);
   }
   * { box-sizing: border-box; }
   body {
@@ -74,6 +152,15 @@
     cursor: pointer;
   }
   .btn-ghost:hover { background: var(--bg); }
+  /* 主題切換鈕：圖示由頁面腳本填入（◐ 跟隨系統、☀ 淺色、☾ 深色），
+     沒有腳本時就停在預設的 ◐。 */
+  .theme-toggle {
+    min-width: 36px;
+    padding: 6px 10px;
+    font-size: 15px;
+    line-height: 1.2;
+    text-align: center;
+  }
 
   /* Signed-in pages replace the top bar with a sidebar; the checkbox
      behind the burger label holds the drawer's open state so no script
@@ -106,7 +193,7 @@
     text-overflow: ellipsis;
   }
   .side-link:hover { background: var(--bg); }
-  .side-link.active { background: #eef2ff; color: var(--accent); font-weight: 600; }
+  .side-link.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .side-group { margin-top: 16px; display: flex; flex-direction: column; gap: 2px; }
   .side-title {
     display: block;
@@ -203,7 +290,7 @@
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 16px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    box-shadow: var(--shadow-card);
     padding: 32px;
     width: 100%;
     max-width: 420px;
@@ -217,7 +304,7 @@
     border: none;
     border-radius: 10px;
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-size: 15px;
     font-weight: 600;
     text-align: center;
@@ -249,8 +336,8 @@
   .alert ul { margin: 8px 0 0; padding-left: 20px; }
   /* 編輯頁存檔後原地顯示的成功訊息，與錯誤訊息同一區塊、改綠底。 */
   .alert.ok {
-    background: #f0fdf4;
-    border-color: #bbf7d0;
+    background: var(--ok-bg);
+    border-color: var(--ok-border);
     color: var(--ok-text);
   }
   .form-actions .save-status { color: var(--muted); font-size: 14px; }
@@ -290,10 +377,10 @@
     font-size: 12px;
     font-weight: 600;
   }
-  .status-badge.started { background: #ecfdf5; color: var(--ok-text); }
+  .status-badge.started { background: var(--ok-bg); color: var(--ok-text); }
   .status-badge.ended { background: var(--danger-bg); color: var(--danger-text); }
-  .status-badge.waiting { background: #eef2ff; color: var(--accent); }
-  .status-badge.drawing { background: #ecfdf5; color: var(--ok-text); }
+  .status-badge.waiting { background: var(--accent-soft); color: var(--accent); }
+  .status-badge.drawing { background: var(--ok-bg); color: var(--ok-text); }
   .status-badge.drawn { background: var(--danger-bg); color: var(--danger-text); }
   .status-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
   .status-actions form { margin: 0; }
@@ -365,9 +452,9 @@
     gap: 12px;
     margin: 4px 0 16px;
     padding: 14px 16px;
-    border: 1px solid #bbf7d0;
+    border: 1px solid var(--ok-border);
     border-radius: 12px;
-    background: #ecfdf5;
+    background: var(--ok-bg);
   }
   .checkin-done .done-name { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .checkin-done .done-time { color: var(--ok-text); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -377,9 +464,9 @@
   .checkin-table {
     margin: 4px 0 16px;
     padding: 20px 16px 22px;
-    border: 1px solid #c7d2fe;
+    border: 1px solid var(--accent-soft-border);
     border-radius: 16px;
-    background: #eef2ff;
+    background: var(--accent-soft);
     text-align: center;
   }
   .checkin-table-label {
@@ -465,7 +552,7 @@
     border: 1px solid var(--border);
     border-radius: 24px;
     background: var(--card);
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+    box-shadow: var(--shadow-stage);
   }
   .draw-prize-name {
     color: var(--draw-text, var(--text));
@@ -605,6 +692,7 @@
     gap: clamp(6px, 0.8vw, 12px);
     padding: clamp(10px, 1.2vw, 18px);
     border-radius: 20px;
+    /* QR 必須白底深碼才掃得動，這張卡固定白色，不跟主題換色。 */
     background: #fff;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
     pointer-events: none;
@@ -652,7 +740,7 @@
   /* 隨機下一份挑中的獎項：進場時獎項名稱在還沒抽的獎項之間快轉，停下來
      才落在真正抽中的那一份。快轉期間名稱只佔一行，卡片不會隨候選名稱
      的長短上下跳；落定時名稱由模糊放大回來，讀起來像揭曉。 */
-  .draw-random-roll { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.28), 0 8px 30px rgba(0, 0, 0, 0.08); }
+  .draw-random-roll { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring), var(--shadow-stage); }
   .draw-random-roll .draw-prize-name {
     overflow: hidden;
     white-space: nowrap;
@@ -745,9 +833,9 @@
     align-items: baseline;
     gap: 0.6em;
     padding: 0.35em 0.9em;
-    border: 3px solid #bbf7d0;
+    border: 3px solid var(--ok-border);
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.95);
+    background: var(--bubble-bg);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
     animation: draw-bubble-in 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
   }
@@ -780,15 +868,17 @@
   .draw-ctl-top {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 8px;
     margin-bottom: 20px;
   }
+  .draw-ctl-top-actions { display: flex; align-items: center; gap: 8px; }
   .draw-ctl-hint {
     margin: 0 0 16px;
     padding: 10px 14px;
     border-radius: 10px;
-    background: #eef2ff;
+    background: var(--accent-soft);
     color: var(--accent);
     font-size: 14px;
   }
@@ -858,7 +948,7 @@
     opacity: 0.85;
   }
   /* The newest winner — the one the last tap drew — stands out. */
-  .draw-ctl-winner:last-child { background: var(--accent); color: #fff; }
+  .draw-ctl-winner:last-child { background: var(--accent); color: var(--on-accent); }
   .draw-ctl-prize form { width: 100%; margin: 8px 0 0; }
   .btn.draw-ctl-btn {
     width: 100%;
@@ -891,7 +981,7 @@
     user-select: none;
   }
   .draw-ctl-slide-text {
-    color: #fff;
+    color: var(--on-accent);
     font-size: 18px;
     font-weight: 600;
     letter-spacing: 0.12em;
@@ -905,7 +995,7 @@
     padding: 0;
     border: 0;
     border-radius: 10px;
-    background: #fff;
+    background: var(--on-accent);
     color: var(--accent);
     font-family: inherit;
     font-size: 26px;
@@ -917,7 +1007,7 @@
   }
   .draw-ctl-slide.sliding .draw-ctl-slide-thumb { transition: none; cursor: grabbing; }
   .draw-ctl-slide-thumb[disabled] { opacity: 0.5; cursor: default; }
-  .draw-ctl-slide-thumb:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .draw-ctl-slide-thumb:focus-visible { outline: 2px solid var(--on-accent); outline-offset: 2px; }
   /* A 群組 tier lists the gathering's guest groups as thumb-sized buttons;
      the tier's current group is filled in. */
   .draw-ctl-groups {
@@ -963,14 +1053,14 @@
      tint of the same colour. */
   .btn-ghost.draw-ctl-group.active::after {
     background: rgba(255, 255, 255, 0.3);
-    background: color-mix(in srgb, #fff 30%, transparent);
+    background: color-mix(in srgb, var(--on-accent) 30%, transparent);
   }
   .btn-ghost.draw-ctl-group.holding { border-color: var(--accent); }
   /* The long-press hint is only shown once the page script drives the
      hold; without JavaScript a tap still posts the form directly. */
   p.draw-ctl-hold-hint { display: none; margin: 0; font-size: 14px; }
   #draw-ctl-body.hold-ready p.draw-ctl-hold-hint { display: block; }
-  .btn-ghost.draw-ctl-group.active { border-color: var(--accent); background: var(--accent); color: #fff; }
+  .btn-ghost.draw-ctl-group.active { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
   .btn-ghost.draw-ctl-group[disabled] { opacity: 0.6; cursor: default; }
   @media (max-width: 520px) {
     /* On a phone the card spans the screen's width and stays centred
@@ -1360,6 +1450,7 @@
     gap: 16px;
     padding: 20px 0;
   }
+  .landing-top-actions { display: flex; align-items: center; gap: 10px; }
   .landing-hero { padding: clamp(24px, 7vh, 80px) 0 clamp(32px, 6vh, 64px); }
   .landing-kicker {
     margin: 0 0 14px;
@@ -1399,7 +1490,7 @@
     border: 1px solid var(--border);
     border-radius: 16px;
     background: var(--card);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    box-shadow: var(--shadow-card);
   }
   .landing-item h3 { margin: 0 0 8px; font-size: 16px; }
   .landing-item p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.75; }
@@ -1431,7 +1522,7 @@
     width: 28px;
     height: 28px;
     border-radius: 999px;
-    background: #eef2ff;
+    background: var(--accent-soft);
     color: var(--accent);
     font-size: 14px;
     font-weight: 700;
@@ -1498,6 +1589,7 @@
       </nav>
       <div class="side-foot">
         <span class="nav-user" title="{{.Nav.Label}}">{{.Nav.Label}}</span>
+        <button class="btn-ghost compact theme-toggle" type="button" data-theme-toggle aria-label="切換主題">◐</button>
         <form method="post" action="/logout">
           <button class="btn-ghost compact" type="submit">登出</button>
         </form>
@@ -1508,6 +1600,7 @@
       <div class="nav-inner">
         <a class="brand" href="/">Gatherings</a>
         <div class="nav-side">
+          <button class="btn-ghost compact theme-toggle" type="button" data-theme-toggle aria-label="切換主題">◐</button>
           <a class="btn-ghost" href="/login">登入</a>
         </div>
       </div>
@@ -1516,6 +1609,58 @@
   <main class="page">
     {{block "content" .}}{{end}}
   </main>
+  <script>
+    // 主題切換：跟隨系統 → 淺色 → 深色 → 跟隨系統，選擇存在 localStorage。
+    // 沒有存過選擇時不寫 data-theme，讓 prefers-color-scheme 決定。
+    (function () {
+      var root = document.documentElement;
+      var KEY = "gatherings-theme";
+      var states = ["auto", "light", "dark"];
+      var icons = {auto: "◐", light: "☀", dark: "☾"};
+      var names = {auto: "跟隨系統", light: "淺色", dark: "深色"};
+      function stored() {
+        try {
+          var theme = localStorage.getItem(KEY);
+          return theme === "light" || theme === "dark" ? theme : "auto";
+        } catch (err) {
+          return "auto";
+        }
+      }
+      function paint() {
+        var state = stored();
+        var buttons = document.querySelectorAll("[data-theme-toggle]");
+        for (var i = 0; i < buttons.length; i++) {
+          buttons[i].textContent = icons[state];
+          buttons[i].setAttribute("data-theme-state", state);
+          buttons[i].setAttribute("aria-label", "切換主題（目前：" + names[state] + "）");
+          buttons[i].title = "切換主題：跟隨系統 → 淺色 → 深色（目前：" + names[state] + "）";
+        }
+      }
+      function apply(state) {
+        if (state === "auto") {
+          root.removeAttribute("data-theme");
+        } else {
+          root.setAttribute("data-theme", state);
+        }
+        try {
+          if (state === "auto") {
+            localStorage.removeItem(KEY);
+          } else {
+            localStorage.setItem(KEY, state);
+          }
+        } catch (err) {}
+        paint();
+      }
+      document.addEventListener("click", function (ev) {
+        var button = ev.target && ev.target.closest ? ev.target.closest("[data-theme-toggle]") : null;
+        if (!button) return;
+        ev.preventDefault();
+        var state = stored();
+        apply(states[(states.indexOf(state) + 1) % states.length]);
+      });
+      paint();
+    })();
+  </script>
   {{block "scripts" .}}{{end}}
 </body>
 </html>{{end}}
