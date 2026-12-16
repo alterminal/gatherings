@@ -213,6 +213,7 @@ func TestSPARoutesServeTheAppShell(t *testing.T) {
 	paths := []string{
 		"/", "/gatherings", "/landing", "/gatherings/new",
 		"/gatherings/" + uuid.New().String() + "/edit",
+		"/gatherings/" + uuid.New().String() + "/dashboard",
 		"/gatherings/" + uuid.New().String() + "/images",
 		"/gatherings/" + uuid.New().String() + "/tables",
 		"/gatherings/" + uuid.New().String() + "/tables/new",

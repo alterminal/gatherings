@@ -67,6 +67,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /landing", h.spaPage)
 	mux.HandleFunc("GET /gatherings/new", h.spaPage)
 	mux.HandleFunc("GET /gatherings/{id}/edit", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/dashboard", h.spaPage)
 	// Image and table management moved to the React front end; their GET
 	// page routes serve the SPA shell and talk to the /api routes below.
 	mux.HandleFunc("GET /gatherings/{id}/images", h.spaPage)
