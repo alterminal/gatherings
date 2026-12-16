@@ -257,9 +257,10 @@ func TestSeatingCountsPeople(t *testing.T) {
 	}
 	// 編輯已入座賓客的人數後，容量統計即跟著改變。
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, guestsBase(g.ID)+"/"+family.ID.String(), url.Values{"name": {family.Name}, "person_count": {"4"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("更新人數：%d", rec.Code)
+	srv.ServeHTTP(rec, put(t, "/api/gatherings/"+g.ID.String()+"/guests/"+family.ID.String(),
+		url.Values{"name": {family.Name}, "person_count": {"4"}}, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("更新人數：%d %s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, get(base, ownerReq))

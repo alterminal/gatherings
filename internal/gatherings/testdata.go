@@ -3,7 +3,8 @@ package gatherings
 // This file serves the gathering's 測試數據 page: the one place that holds
 // the tools generating demo data for a gathering — random guests and
 // random prize tiers. The generators draw names in the browser and post
-// them one by one to the existing create endpoints (/guests, /prizes), so
+// them one by one to the existing create endpoints (/api/gatherings/{id}/guests,
+// /gatherings/{id}/prizes), so
 // check-in credentials and prize positions keep being produced by the
 // server exactly as they are for a hand-entered record; the page stores
 // nothing of its own.

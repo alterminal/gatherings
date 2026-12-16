@@ -57,7 +57,7 @@ func TestTestDataPageRendersGenerators(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"測試數據", "主人的婚宴",
-		"隨機賓客", "data-random-guests", `data-action="/gatherings/` + banquet.ID.String() + `/guests"`, "位賓客",
+		"隨機賓客", "data-random-guests", `data-action="/api/gatherings/` + banquet.ID.String() + `/guests"`, "位賓客",
 		"隨機獎項", "data-random-prizes", `data-action="/gatherings/` + banquet.ID.String() + `/prizes"`, "個獎項",
 		`class="side-link active" href="/gatherings/` + banquet.ID.String() + `/testdata"`,
 	} {
@@ -117,14 +117,15 @@ func TestRandomGeneratorsOnlyOnTestDataPage(t *testing.T) {
 
 	// The sidebar on a gathering page links to the test-data page.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(guestsBase(g.ID), ownerReq))
+	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/prizes", ownerReq))
 	if !strings.Contains(rec.Body.String(), `href="`+testDataBase(g.ID)+`"`) {
 		t.Error("gathering sidebar missing the 測試數據 link")
 	}
 }
 
-// 產生器打的建立端點仍照舊回應 JSON 片段：隨機生成賓客走的 POST /guests
-// 與隨機生成獎項走的 POST /prizes 都從測試數據頁呼叫。
+// 產生器打的建立端點仍照舊回應 JSON：隨機生成賓客走的
+// POST /api/gatherings/{id}/guests 回 201，隨機生成獎項走的
+// POST /gatherings/{id}/prizes 仍從測試數據頁呼叫。
 func TestTestDataGeneratorsPostToCreateEndpoints(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -135,7 +136,11 @@ func TestTestDataGeneratorsPostToCreateEndpoints(t *testing.T) {
 		t.Fatalf("create gathering: %v", err)
 	}
 
-	callPageAPI(t, srv, postJSON(t, guestsBase(g.ID), url.Values{"name": {"陳志豪"}}, ownerReq))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, postJSON(t, "/api/gatherings/"+g.ID.String()+"/guests", url.Values{"name": {"陳志豪"}}, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("隨機生成賓客狀態 = %d，預期 201", rec.Code)
+	}
 	callPageAPI(t, srv, postJSON(t, "/gatherings/"+g.ID.String()+"/prizes",
 		url.Values{"name": {"頭獎 iPhone 17"}, "quantity": {"2"}}, ownerReq))
 
