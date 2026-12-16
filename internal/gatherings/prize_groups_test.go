@@ -336,9 +336,9 @@ func TestDeleteGroupClearsPrizeGroup(t *testing.T) {
 	prize := f.createPrize(t, model.Prize{Name: "親友獎", Quantity: 1, GroupID: &f.group.ID})
 
 	rec := httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, post(t, "/gatherings/"+f.g.ID.String()+"/groups/"+f.group.ID.String()+"/delete", url.Values{}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("delete group status = %d, want 303", rec.Code)
+	f.srv.ServeHTTP(rec, deleteReq(t, "/api/gatherings/"+f.g.ID.String()+"/groups/"+f.group.ID.String(), f.ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete group status = %d, want 204", rec.Code)
 	}
 	if got := f.storedGroupID(t, prize.ID); got != nil {
 		t.Errorf("GroupID after deleting the group = %v, want nil", got)

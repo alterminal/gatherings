@@ -243,12 +243,12 @@ export function GuestsPage({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <a
+            <Link
               className={btnGhostCompact}
-              href={`/gatherings/${gatheringId}/groups`}
+              to={`/gatherings/${gatheringId}/groups`}
             >
               群組管理
-            </a>
+            </Link>
             <Link
               to={`/gatherings/${gatheringId}/guests/import`}
               className={btnGhostCompact}

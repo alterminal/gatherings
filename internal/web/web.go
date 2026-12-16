@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "local_login", "gathering_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "local_login", "gathering_import", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -29,15 +29,6 @@ type Renderer struct {
 
 // funcs are the extra template functions available to every page.
 var funcs = template.FuncMap{
-	// uuidString renders a *uuid.UUID as its string form; a nil pointer
-	// (an unseated guest) renders as "". Templates compare select option
-	// values against it without touching the pointer.
-	"uuidString": func(p *uuid.UUID) string {
-		if p == nil {
-			return ""
-		}
-		return p.String()
-	},
 	// hasGathering reports whether the sidebar's gathering context is
 	// set. Templates must branch through it: a uuid.UUID is a [16]byte
 	// array, which {{if}} always counts as true, nil UUID included.
@@ -53,15 +44,6 @@ var funcs = template.FuncMap{
 	// pointer (guest not checked in) renders as "", letting templates
 	// branch with {{with}}.
 	"checkinTimeIn": checkinTimeIn,
-	// amountText renders a gift's cash amount, "" when the gift carried
-	// no cash; the empty string lets templates branch with {{with}} or
-	// {{if}} on it.
-	"amountText": func(p *int64) string {
-		if p == nil {
-			return ""
-		}
-		return commaInt(*p)
-	},
 	// fileSize renders a stored file's byte count for the image
 	// listings, e.g. "812 B", "240 KB", "3.4 MB".
 	"fileSize": fileSize,
@@ -205,105 +187,6 @@ type GatheringImportView struct {
 	Error string
 	// Problems are per-item validation messages, e.g. "第 3 位賓客：…".
 	Problems []string
-}
-
-// GuestGroupsView 提供群組列表與各群組的成員人數。
-type GuestGroupsView struct {
-	Nav
-	Gathering model.Gathering
-	Groups    []GuestGroupSummary
-}
-
-// GuestGroupSummary is one row of the group list. CanMoveUp and
-// CanMoveDown say whether the row's 上移/下移 buttons apply: the first and
-// last group of the host's order sit at an end and have nothing to swap
-// with.
-type GuestGroupSummary struct {
-	Group       model.GuestGroup
-	MemberCount int64
-	CanMoveUp   bool
-	CanMoveDown bool
-}
-
-// GuestGroupFormView 用於新增及編輯群組名稱。
-type GuestGroupFormView struct {
-	Nav
-	GatheringID   uuid.UUID
-	Name          string
-	Action        string
-	Title         string
-	SubmitLabel   string
-	DeleteAction  string
-	MembersAction string
-	Error         string
-}
-
-// GuestGroupMembersView 只列出同場活動的賓客，並標示目前群組的成員。
-type GuestGroupMembersView struct {
-	Nav
-	Gathering   model.Gathering
-	Group       model.GuestGroup
-	Guests      []GuestGroupChoice
-	MemberCount int
-	Action      string
-	Error       string
-	Saved       bool
-}
-
-type GuestGroupChoice struct {
-	Guest    model.Guest
-	Selected bool
-}
-
-// GiftsView is the data for one gathering's gift ledger page.
-type GiftsView struct {
-	Nav
-
-	Gathering model.Gathering
-	Gifts     []model.Gift
-
-	// TotalAmount sums the entries' cash amounts for the header summary;
-	// a gift that carried no cash contributes nothing.
-	TotalAmount int64
-}
-
-// GiftForm carries the raw form values as strings so invalid input can
-// be echoed back into the form untouched. Amount is numeric but arrives
-// as free-form text and is parsed server-side; GuestID is the giver
-// select's option value ("" when unlinked).
-type GiftForm struct {
-	Name        string
-	GuestID     string
-	Amount      string
-	Description string
-}
-
-// GiftFormView drives the shared create/edit gift form template.
-type GiftFormView struct {
-	Nav
-
-	// GatheringID scopes the form; the cancel link returns to the
-	// gathering's gift ledger.
-	GatheringID uuid.UUID
-	Form        GiftForm
-
-	// Guests fills the optional giver select with the gathering's guest
-	// list, in entry order.
-	Guests []model.Guest
-
-	// Action is where the form posts to: /gatherings/{gid}/gifts or
-	// /gatherings/{gid}/gifts/{giftID}.
-	Action string
-	// Title and SubmitLabel differentiate create from edit.
-	Title       string
-	SubmitLabel string
-
-	// DeleteAction is set only when editing; the template renders a
-	// delete button posting there.
-	DeleteAction string
-
-	// Error is an optional validation message shown above the fields.
-	Error string
 }
 
 // PrizesView is the data for one gathering's prize management page.
@@ -540,37 +423,6 @@ type PrizeImportView struct {
 	Error string
 	// RowErrors are per-row validation messages, e.g. "第 5 列：…".
 	RowErrors []string
-}
-
-// SeatedTable is one table on the seating page together with the guests
-// seated at it.
-type SeatedTable struct {
-	Table       model.Table
-	Guests      []model.Guest
-	PersonCount int // 此桌所有賓客的座位人數合計。
-
-	// Overfull 表示入座人數超過桌次容量；僅提示，不阻擋安排。
-	Overfull bool
-}
-
-// SeatingView is the data for one gathering's seating page.
-type SeatingView struct {
-	Nav
-
-	Gathering model.Gathering
-
-	// Tables holds every table of the gathering in seating order, seated
-	// guests grouped under each.
-	Tables []SeatedTable
-
-	// Unseated are the gathering's guests without a table, in entry
-	// order, pooled below the tables.
-	Unseated []model.Guest
-
-	// 座位統計僅加總人數，不代表賓客筆數或簽到數。
-	SeatedCount   int
-	UnseatedCount int
-	GuestTotal    int
 }
 
 // DatetimeLocalLayout is the value format of <input type="datetime-local">

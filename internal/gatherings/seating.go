@@ -1,8 +1,8 @@
 package gatherings
 
-// This file serves the seating (座位安排) page of one of the account's
-// gatherings: every table with the guests seated at it, the unseated
-// guests pooled below, and a form per guest to seat, move or unseat them.
+// JSON API for the seating chart (座位安排) migrated to the React front
+// end: every table with the guests seated at it, the unseated guests
+// pooled below, and the per-guest route to seat, move or unseat them.
 
 import (
 	"errors"
@@ -12,46 +12,63 @@ import (
 	"gorm.io/gorm"
 
 	"gatherings/internal/model"
-	"gatherings/internal/web"
 )
 
-// registerSeatingRoutes mounts the seating routes on mux. They nest under
-// /gatherings/{id} and reuse the {id} segment name the gathering routes
-// already registered; the seating page's own segment is {guestID}.
 func (h *Handler) registerSeatingRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /gatherings/{id}/seating", h.seating)
-	mux.HandleFunc("POST /gatherings/{id}/seating/{guestID}", h.seatGuest)
+	mux.HandleFunc("GET /api/gatherings/{id}/seating", h.apiSeating)
+	mux.HandleFunc("PUT /api/gatherings/{id}/seating/{guestID}", h.apiSeatGuest)
 }
 
-// seating renders the seating chart: the gathering's tables in seating
+type apiSeatingGuest struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	PersonCount int    `json:"personCount"`
+}
+
+type apiSeatedTable struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Seats       int               `json:"seats"`
+	Guests      []apiSeatingGuest `json:"guests"`
+	PersonCount int               `json:"personCount"`
+	Overfull    bool              `json:"overfull"`
+}
+
+type apiSeatingResponse struct {
+	Gathering     apiPageGathering  `json:"gathering"`
+	Tables        []apiSeatedTable  `json:"tables"`
+	Unseated      []apiSeatingGuest `json:"unseated"`
+	UnseatedCount int               `json:"unseatedCount"`
+	SeatedCount   int               `json:"seatedCount"`
+	GuestTotal    int               `json:"guestTotal"`
+}
+
+func seatingGuestPayload(guest *model.Guest) apiSeatingGuest {
+	return apiSeatingGuest{ID: guest.ID.String(), Name: guest.Name, PersonCount: guest.PersonCount}
+}
+
+// loadSeating renders the seating chart: the gathering's tables in seating
 // order, each with its guests and a seat count, plus the guests not yet
 // seated. 入座人數按 PersonCount 加總，超額僅提示，不阻擋安排。
-func (h *Handler) seating(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
+func (h *Handler) loadSeating(r *http.Request, g *model.Gathering) (apiSeatingResponse, error) {
+	resp := apiSeatingResponse{
+		Gathering: pageGathering(g),
+		Tables:    []apiSeatedTable{},
+		Unseated:  []apiSeatingGuest{},
 	}
 	var tables []model.Table
-	err := h.db.WithContext(r.Context()).
+	if err := h.db.WithContext(r.Context()).
 		Where("gathering_id = ?", g.ID).
 		Order("position ASC, created_at ASC").
-		Find(&tables).Error
-	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		Find(&tables).Error; err != nil {
+		return resp, err
 	}
 	var guests []model.Guest
-	err = h.db.WithContext(r.Context()).
+	if err := h.db.WithContext(r.Context()).
 		Where("gathering_id = ?", g.ID).
 		Order("created_at ASC").
-		Find(&guests).Error
-	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		Find(&guests).Error; err != nil {
+		return resp, err
 	}
 
 	// Group the guests under their table in one pass; the tables slice is
@@ -68,43 +85,62 @@ func (h *Handler) seating(w http.ResponseWriter, r *http.Request) {
 		}
 		byTable[*guest.TableID] = append(byTable[*guest.TableID], guest)
 	}
-	view := web.SeatingView{
-		Nav:           h.navGathering(acc, g, "seating"),
-		Gathering:     *g,
-		Unseated:      unseated,
-		UnseatedCount: unseatedCount,
-		GuestTotal:    personTotal,
-	}
 	for _, tbl := range tables {
 		seatedGuests := byTable[tbl.ID]
 		personCount := 0
-		for _, guest := range seatedGuests {
-			personCount += guest.PersonCount
+		rows := make([]apiSeatingGuest, 0, len(seatedGuests))
+		for i := range seatedGuests {
+			personCount += seatedGuests[i].PersonCount
+			rows = append(rows, seatingGuestPayload(&seatedGuests[i]))
 		}
-		view.SeatedCount += personCount
-		view.Tables = append(view.Tables, web.SeatedTable{
-			Table:       tbl,
-			Guests:      seatedGuests,
+		resp.SeatedCount += personCount
+		resp.Tables = append(resp.Tables, apiSeatedTable{
+			ID:          tbl.ID.String(),
+			Name:        tbl.Name,
+			Seats:       tbl.Seats,
+			Guests:      rows,
 			PersonCount: personCount,
 			Overfull:    personCount > tbl.Seats,
 		})
 	}
-	h.render.Render(w, http.StatusOK, "seating", view)
+	for i := range unseated {
+		resp.Unseated = append(resp.Unseated, seatingGuestPayload(&unseated[i]))
+	}
+	resp.UnseatedCount = unseatedCount
+	resp.GuestTotal = personTotal
+	return resp, nil
 }
 
-// seatGuest stores one guest's seat from the seating page's per-guest
-// form: a table of this gathering seats them, a blank table_id returns
-// them to the unseated pool. Capacity is not enforced.
-func (h *Handler) seatGuest(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiSeating(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	guest, ok := h.ownedGuest(w, r, acc, g)
+	resp, err := h.loadSeating(r, g)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// apiSeatGuest stores one guest's seat: a table of this gathering seats
+// them, a blank table_id returns them to the unseated pool. Capacity is
+// not enforced.
+func (h *Handler) apiSeatGuest(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
+		return
+	}
+	guest, ok := h.apiOwnedGuest(w, r, g)
 	if !ok {
 		return
 	}
@@ -115,7 +151,7 @@ func (h *Handler) seatGuest(w http.ResponseWriter, r *http.Request) {
 		// else is tampering; a plain 404 keeps with the other routes.
 		id, err := uuid.Parse(raw)
 		if err != nil {
-			http.NotFound(w, r)
+			writeAPIError(w, http.StatusNotFound, "找不到桌次。")
 			return
 		}
 		var tbl model.Table
@@ -124,10 +160,10 @@ func (h *Handler) seatGuest(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case err == nil:
 		case errors.Is(err, gorm.ErrRecordNotFound):
-			http.NotFound(w, r)
+			writeAPIError(w, http.StatusNotFound, "找不到桌次。")
 			return
 		default:
-			h.serverError(w, r, acc)
+			writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 			return
 		}
 		tableID = &tbl.ID
@@ -136,13 +172,8 @@ func (h *Handler) seatGuest(w http.ResponseWriter, r *http.Request) {
 	// the unseated pool.
 	if err := h.db.WithContext(r.Context()).
 		Model(guest).Update("table_id", tableID).Error; err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	http.Redirect(w, r, seatingPath(g.ID), http.StatusSeeOther)
-}
-
-// seatingPath is the seating page of one gathering.
-func seatingPath(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/seating"
+	w.WriteHeader(http.StatusNoContent)
 }
