@@ -1311,6 +1311,35 @@
   .gen-status.ok { color: var(--ok-text); font-weight: 600; }
   .gen-status.error { color: var(--danger-text); font-weight: 600; }
 
+  /* The guest list's search bar (帳號關鍵字 + 簽到狀態): one row above the
+     random-data bar, on a solid border so it reads as the list's filter
+     rather than another dashed helper. */
+  .search-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 4px 0 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+  }
+  .search-label { font-size: 13px; font-weight: 600; }
+  .search-input,
+  .search-select {
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 14px;
+  }
+  .search-input { flex: 1 1 180px; min-width: 0; }
+  .search-input::placeholder { color: var(--muted); }
+  .search-count { color: var(--muted); font-size: 13px; }
+
   /* The guest list's batch bar (全選 + 勾選者簽到) sits right above the
      names so the checkboxes it drives are next to it. */
   .batch-bar {

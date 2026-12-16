@@ -75,9 +75,62 @@ func (h *Handler) registerGuestRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gatherings/{id}/guests/checkin", h.checkinGuests)
 }
 
+// The two values of the guest list's 簽到狀態 search filter.
+const (
+	guestStatusCheckedIn    = "checked-in"
+	guestStatusNotCheckedIn = "not-checked-in"
+)
+
+// guestFilter is the guest list's search: a substring of the check-in
+// account and/or a check-in state, read from the page's query string.
+type guestFilter struct {
+	Query  string
+	Status string
+}
+
+// guestFilterFrom reads the list's search from the request. An unknown
+// status is ignored rather than answered with an error: it is a filter, and
+// the page always shows a list.
+func guestFilterFrom(r *http.Request) guestFilter {
+	q := r.URL.Query()
+	f := guestFilter{Query: strings.TrimSpace(q.Get("q"))}
+	switch q.Get("status") {
+	case guestStatusCheckedIn, guestStatusNotCheckedIn:
+		f.Status = q.Get("status")
+	}
+	return f
+}
+
+// active reports whether the filter narrows the list at all.
+func (f guestFilter) active() bool {
+	return f.Query != "" || f.Status != ""
+}
+
+// apply adds the filter's conditions to a guest query. The account match is
+// a case-insensitive substring so a host can type "wang" for "WANG01".
+func (f guestFilter) apply(tx *gorm.DB) *gorm.DB {
+	if f.Query != "" {
+		tx = tx.Where(`LOWER(account) LIKE ? ESCAPE '\'`, "%"+escapeLike(strings.ToLower(f.Query))+"%")
+	}
+	switch f.Status {
+	case guestStatusCheckedIn:
+		tx = tx.Where("checkin_at IS NOT NULL")
+	case guestStatusNotCheckedIn:
+		tx = tx.Where("checkin_at IS NULL")
+	}
+	return tx
+}
+
+// escapeLike escapes the LIKE wildcards so a host searching for "50%" or
+// "a_b" matches them literally.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+}
+
 // listGuests renders the gathering's guests in entry order, accounts and
 // passwords included: reading a code back to hand it out is the point of
-// storing it in plaintext.
+// storing it in plaintext. The optional q and status query parameters
+// narrow the list to matching accounts and/or check-in state.
 func (h *Handler) listGuests(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -87,7 +140,7 @@ func (h *Handler) listGuests(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view, err := h.guestsView(r.Context(), acc, g)
+	view, err := h.guestsView(r.Context(), acc, g, guestFilterFrom(r))
 	if err != nil {
 		h.serverError(w, r, acc)
 		return
@@ -97,7 +150,8 @@ func (h *Handler) listGuests(w http.ResponseWriter, r *http.Request) {
 
 // guestsState answers the list's 重新整理 button: the same body the page
 // renders, as JSON, so a list left open picks up a check-in made on another
-// device without a reload.
+// device without a reload. The request's filter rides along in its query
+// string, so a filtered list stays filtered.
 func (h *Handler) guestsState(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -111,27 +165,37 @@ func (h *Handler) guestsState(w http.ResponseWriter, r *http.Request) {
 }
 
 // guestsView loads the gathering's guests, accounts and passwords included,
-// with the checked-in count the header summarises.
-func (h *Handler) guestsView(ctx context.Context, acc *model.Account, g *model.Gathering) (web.GuestsView, error) {
+// narrowed by filter, with the whole-list totals the header summarises.
+func (h *Handler) guestsView(ctx context.Context, acc *model.Account, g *model.Gathering, filter guestFilter) (web.GuestsView, error) {
 	var guests []model.Guest
-	err := h.db.WithContext(ctx).
+	err := filter.apply(h.db.WithContext(ctx)).
 		Where("gathering_id = ?", g.ID).
 		Order("created_at ASC").
 		Find(&guests).Error
 	if err != nil {
 		return web.GuestsView{}, err
 	}
-	checkedIn := 0
-	for _, guest := range guests {
-		if guest.CheckinAt != nil {
-			checkedIn++
-		}
+	var total int64
+	if err := h.db.WithContext(ctx).Model(&model.Guest{}).
+		Where("gathering_id = ?", g.ID).
+		Count(&total).Error; err != nil {
+		return web.GuestsView{}, err
+	}
+	var checkedIn int64
+	if err := h.db.WithContext(ctx).Model(&model.Guest{}).
+		Where("gathering_id = ? AND checkin_at IS NOT NULL", g.ID).
+		Count(&checkedIn).Error; err != nil {
+		return web.GuestsView{}, err
 	}
 	return web.GuestsView{
 		Nav:            h.navGathering(acc, g, "guests"),
 		Gathering:      *g,
 		Guests:         guests,
-		CheckedInCount: checkedIn,
+		TotalCount:     int(total),
+		CheckedInCount: int(checkedIn),
+		Query:          filter.Query,
+		Status:         filter.Status,
+		Filtered:       filter.active(),
 	}, nil
 }
 
@@ -158,10 +222,14 @@ func (h *Handler) renderGuests(w http.ResponseWriter, r *http.Request, acc *mode
 // form post — the no-JavaScript fallback.
 func (h *Handler) guestsResult(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering) {
 	if !wantsJSON(r) {
-		http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+		target := guestsPath(g.ID)
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
-	view, err := h.guestsView(r.Context(), acc, g)
+	view, err := h.guestsView(r.Context(), acc, g, guestFilterFrom(r))
 	if err != nil {
 		h.serverError(w, r, acc)
 		return

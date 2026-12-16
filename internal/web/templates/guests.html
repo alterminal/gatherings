@@ -13,7 +13,7 @@
 <div class="list-head">
   <div>
     <h1>賓客管理</h1>
-    <p class="sub">{{.Gathering.Name}}{{if .Guests}} · 共 {{len .Guests}} 位賓客 · 已簽到 {{.CheckedInCount}}{{end}}</p>
+    <p class="sub">{{.Gathering.Name}}{{if .TotalCount}} · 共 {{.TotalCount}} 位賓客 · 已簽到 {{.CheckedInCount}}{{end}}</p>
   </div>
   <div class="row-actions">
     <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/groups">群組管理</a>
@@ -24,6 +24,26 @@
     <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests/new">+ 新增賓客</a>
   </div>
 </div>
+{{if or .TotalCount .Filtered}}
+<!-- 搜尋條件走 query string：q 比對簽到帳號（不分大小寫的部分比對），
+     status 篩選簽到狀態。送出後整頁重載，沒有 JavaScript 也能用；頁面上
+     的原地更新會把目前的 query string 一併帶上，篩選不會被洗掉。 -->
+<form class="search-bar" method="get" action="/gatherings/{{.Gathering.ID}}/guests">
+  <label class="search-label" for="guest-search-q">搜尋賓客</label>
+  <input class="search-input" id="guest-search-q" name="q" type="search" value="{{.Query}}"
+         placeholder="以簽到帳號搜尋" autocomplete="off" spellcheck="false">
+  <select class="search-select" name="status" aria-label="簽到狀態">
+    <option value="">全部狀態</option>
+    <option value="checked-in"{{if eq .Status "checked-in"}} selected{{end}}>已簽到</option>
+    <option value="not-checked-in"{{if eq .Status "not-checked-in"}} selected{{end}}>未簽到</option>
+  </select>
+  <button class="btn-ghost compact" type="submit">搜尋</button>
+  {{if .Filtered}}
+  <a class="btn-ghost compact" href="/gatherings/{{.Gathering.ID}}/guests">清除條件</a>
+  <span class="search-count" role="status">符合 {{len .Guests}} 位</span>
+  {{end}}
+</form>
+{{end}}
 <form class="gen-bar" data-random-guests data-action="/gatherings/{{.Gathering.ID}}/guests">
   <label class="gen-label" for="random-guest-count">隨機生成（測試用）</label>
   <input class="gen-count" id="random-guest-count" name="count" type="number"
@@ -70,6 +90,12 @@
   </li>
   {{end}}
 </ul>
+{{else if .Filtered}}
+<div class="empty">
+  <p class="empty-title">沒有符合條件的賓客</p>
+  <p class="sub">換個帳號關鍵字或簽到狀態試試，或清除條件看全部名單。</p>
+  <a class="btn inline" href="/gatherings/{{.Gathering.ID}}/guests">清除條件</a>
+</div>
 {{else}}
 <div class="empty">
   <p class="empty-title">還沒有任何賓客</p>
@@ -90,6 +116,16 @@
     return;
   }
   const stateUrl = body.dataset.stateUrl;
+  // The list keeps its search filter across in-place refreshes: every fetch
+  // rides with the page's own query string (q=…&status=…), so a filtered
+  // list stays filtered after a check-in, delete or 重新整理.
+  function withFilter(url) {
+    const query = window.location.search.slice(1);
+    if (!query) {
+      return url;
+    }
+    return url + (url.includes('?') ? '&' : '?') + query;
+  }
   // busy keeps a second action from racing the first: the server guards
   // every change on its own, but the list should not be swapped twice.
   let busy = false;
@@ -121,7 +157,7 @@
   // stale row.
   function call(url, init) {
     busy = true;
-    return fetch(url, init)
+    return fetch(withFilter(url), init)
       .then((res) => {
         if (!res.ok) {
           throw new Error('status ' + res.status);
@@ -177,7 +213,7 @@
       const payload = new FormData();
       payload.append('name', randomName());
       try {
-        const response = await fetch(form.dataset.action, {
+        const response = await fetch(withFilter(form.dataset.action), {
           method: 'POST',
           headers: { Accept: 'application/json' },
           body: payload,

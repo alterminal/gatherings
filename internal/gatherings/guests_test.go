@@ -858,3 +858,122 @@ func TestDashboardLinksToGuests(t *testing.T) {
 		t.Errorf("dashboard missing guests link %q", want)
 	}
 }
+
+// 賓客管理頁的搜尋：以簽到帳號關鍵字（不分大小寫的部分比對）與簽到狀態
+// 篩選名單，兩者可以單獨或同時使用；頁首的總數與已簽到數仍是整場活動的
+// 統計。重新整理與操作 API 帶著同樣的 query string 時，換上的名單維持
+// 篩選；沒有 JavaScript 的表單提交也把 query string 留在重導的網址上。
+func TestGuestsListSearch(t *testing.T) {
+	db := testDB(t)
+	srv := newServer(t, db)
+
+	owner, ownerReq := signIn(t, db, "owner@example.com")
+	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
+	if err := db.Create(&g).Error; err != nil {
+		t.Fatalf("create gathering: %v", err)
+	}
+	arrived := time.Date(2024, 6, 15, 18, 30, 0, 0, time.Local)
+	guests := []*model.Guest{
+		{GatheringID: g.ID, Name: "王小明", Account: "WANG01", Password: "AAAAAA", CheckinAt: &arrived},
+		{GatheringID: g.ID, Name: "王大明", Account: "WANG02", Password: "BBBBBB"},
+		{GatheringID: g.ID, Name: "陳大同", Account: "CHEN03", Password: "CCCCCC", CheckinAt: &arrived},
+	}
+	for _, guest := range guests {
+		if err := db.Create(guest).Error; err != nil {
+			t.Fatalf("create guest %q: %v", guest.Name, err)
+		}
+	}
+	base := guestsBase(g.ID)
+
+	cases := []struct {
+		name    string
+		query   string
+		want    []string
+		notWant []string
+	}{
+		{
+			name:    "帳號關鍵字不分大小寫",
+			query:   "?q=wang",
+			want:    []string{"王小明", "王大明", "符合 2 位", "共 3 位賓客", "已簽到 2"},
+			notWant: []string{"陳大同", "沒有符合條件的賓客"},
+		},
+		{
+			name:    "帳號關鍵字加已簽到",
+			query:   "?q=wang&status=checked-in",
+			want:    []string{"王小明", "符合 1 位"},
+			notWant: []string{"王大明", "陳大同", "沒有符合條件的賓客"},
+		},
+		{
+			name:    "只篩已簽到",
+			query:   "?status=checked-in",
+			want:    []string{"王小明", "陳大同", "符合 2 位"},
+			notWant: []string{"王大明"},
+		},
+		{
+			name:    "只篩未簽到",
+			query:   "?status=not-checked-in",
+			want:    []string{"王大明", "符合 1 位"},
+			notWant: []string{"王小明", "陳大同"},
+		},
+		{
+			name:    "LIKE 萬用字元照字面比對",
+			query:   "?q=%25",
+			want:    []string{"沒有符合條件的賓客", "共 3 位賓客", "已簽到 2", "符合 0 位"},
+			notWant: []string{"王小明", "王大明", "陳大同"},
+		},
+		{
+			name:    "不認得的狀態當作沒篩選",
+			query:   "?status=bogus",
+			want:    []string{"王小明", "王大明", "陳大同", "共 3 位賓客"},
+			notWant: []string{"清除條件"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, get(base+tc.query, ownerReq))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s = %d, want 200", tc.query, rec.Code)
+			}
+			body := rec.Body.String()
+			for _, want := range tc.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("body missing %q", want)
+				}
+			}
+			for _, notWant := range tc.notWant {
+				if strings.Contains(body, notWant) {
+					t.Errorf("body unexpectedly contains %q", notWant)
+				}
+			}
+		})
+	}
+
+	// 表單保留送出的條件：輸入框的值與選中的狀態都留在頁面上。
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(base+"?q=wang&status=not-checked-in", ownerReq))
+	body := rec.Body.String()
+	for _, want := range []string{
+		`value="wang"`,
+		`<option value="not-checked-in" selected>未簽到</option>`,
+		`href="` + base + `">清除條件</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("search form missing %q", want)
+		}
+	}
+
+	// 重新整理（狀態端點）帶著篩選：換上的名單仍只有未簽到的。
+	html := callPageAPI(t, srv, get(base+"/state?status=not-checked-in", ownerReq))
+	if !strings.Contains(html, "王大明") || strings.Contains(html, "王小明") {
+		t.Error("state endpoint with filter did not keep the list filtered")
+	}
+
+	// 沒有 JavaScript 的表單提交（已帶篩選的網址）重導回同樣篩選的列表。
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, base+"/"+guests[1].ID.String()+"/checkin?status=not-checked-in", url.Values{}, ownerReq))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != base+"?status=not-checked-in" {
+		t.Errorf("filtered checkin redirect = %d %q, want 303 %s?status=not-checked-in",
+			rec.Code, rec.Header().Get("Location"), base)
+	}
+}
