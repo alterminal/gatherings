@@ -5,7 +5,7 @@ import type { FormEvent } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { ImagesData, Session } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
+import { Link } from 'react-router'
 import {
   alertClass,
   btnDangerCompact,
@@ -166,7 +166,7 @@ export function ImagesPage({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Link href={`/gatherings/${gatheringId}/dashboard`} className={btnGhostCompact}>
+            <Link to={`/gatherings/${gatheringId}/dashboard`} className={btnGhostCompact}>
               現場總覽
             </Link>
           </div>

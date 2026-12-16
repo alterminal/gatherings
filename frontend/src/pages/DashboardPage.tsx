@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { DashboardData, Session } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
+import { Link } from 'react-router'
 import {
   alertClass,
   btnGhostCompact,
@@ -163,7 +163,7 @@ export function DashboardPage({
           <div className={alertClass} role="alert">
             {loadError}
             <div className="mt-3">
-              <Link href="/gatherings" className={btnGhostCompact}>
+              <Link to="/gatherings" className={btnGhostCompact}>
                 回到我的活動
               </Link>
             </div>

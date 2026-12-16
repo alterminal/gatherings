@@ -4,8 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { Session, TablesData } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
-import { useRouter } from '../navigation'
+import { Link, useNavigate } from 'react-router'
 import {
   alertClass,
   btnDangerCompact,
@@ -23,7 +22,7 @@ export function TablesPage({
   session: Session
   gatheringId: string
 }) {
-  const { navigate } = useRouter()
+  const navigate = useNavigate()
   const [data, setData] = useState<TablesData | null>(null)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
@@ -115,10 +114,10 @@ export function TablesPage({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={`/gatherings/${gatheringId}/tables/batch`} className={btnGhostCompact}>
+            <Link to={`/gatherings/${gatheringId}/tables/batch`} className={btnGhostCompact}>
               批量新增
             </Link>
-            <Link href={`/gatherings/${gatheringId}/tables/new`} className={btnInline}>
+            <Link to={`/gatherings/${gatheringId}/tables/new`} className={btnInline}>
               + 新增桌次
             </Link>
           </div>
@@ -140,7 +139,7 @@ export function TablesPage({
             {data.tables.map((table) => (
               <li key={table.id} className="flex items-center gap-3 py-3">
                 <Link
-                  href={`/gatherings/${gatheringId}/tables/${table.id}/edit`}
+                  to={`/gatherings/${gatheringId}/tables/${table.id}/edit`}
                   className="flex min-w-0 flex-1 items-center rounded-xl px-2 py-1.5 transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
                 >
                   <span className="min-w-0">

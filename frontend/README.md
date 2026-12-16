@@ -1,6 +1,6 @@
 # gatherings 前端
 
-Gatherings 的前後端分離前端專案，使用 React、TypeScript、Vite，套件以 pnpm 管理，樣式使用 Tailwind CSS。
+Gatherings 的前後端分離前端專案，使用 React、TypeScript、Vite，路由使用 react-router（`BrowserRouter` 與 `Routes`／`Route`，連結用 `Link`、程式導覽用 `useNavigate`），套件以 pnpm 管理，樣式使用 Tailwind CSS。
 
 ## 樣式（Tailwind CSS）
 

@@ -34,7 +34,7 @@
 - **資料庫**：PostgreSQL 或 SQLite（`DATABASE_DRIVER` 切換）+ GORM（啟動時 AutoMigrate）；SQLite 使用純 Go 驅動 [glebarez/sqlite](https://github.com/glebarez/sqlite)，不需 CGO
 - **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入；另有本機帳號密碼登入（`/local-login`，bcrypt）供無網路的在地啟動使用
 - **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
-- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS）。目前登入首頁、我的活動、活動建立／編輯、現場總覽、活動圖片與桌次管理由 React 以 `/api/...` JSON API 實作，其餘頁面仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
+- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS，路由使用 react-router）。目前登入首頁、我的活動、活動建立／編輯、現場總覽、活動圖片與桌次管理由 React 以 `/api/...` JSON API 實作，其餘頁面仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
 - **QR Code**：[go-qrcode](https://github.com/skip2/go-qrcode)（產生簽到連結的 QR PNG）
 
 ## 快速開始

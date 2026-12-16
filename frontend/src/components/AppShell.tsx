@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Session } from '../api'
-import { Link } from '../router'
+import { Link } from 'react-router'
 import { cx, btnGhostCompact } from '../ui'
 import { ThemeToggle } from './ThemeToggle'
 
@@ -39,7 +39,7 @@ function SideLink({
 }) {
   return (
     <Link
-      href={href}
+      to={href}
       className={cx(sideLinkBase, active ? sideLinkActive : sideLinkIdle)}
       aria-current={active ? 'page' : undefined}
       onClick={onNavigate}
@@ -81,7 +81,7 @@ export function AppShell({ session, active, gathering, children }: AppShellProps
         >
           ☰
         </button>
-        <Link href="/" className="text-lg font-bold tracking-tight">
+        <Link to="/" className="text-lg font-bold tracking-tight">
           Gatherings
         </Link>
       </div>
@@ -102,7 +102,7 @@ export function AppShell({ session, active, gathering, children }: AppShellProps
         )}
       >
         <div className="px-4 py-4">
-          <Link href="/" className="text-lg font-bold tracking-tight" onClick={closeDrawer}>
+          <Link to="/" className="text-lg font-bold tracking-tight" onClick={closeDrawer}>
             Gatherings
           </Link>
         </div>

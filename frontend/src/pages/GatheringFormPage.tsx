@@ -5,8 +5,7 @@ import type { FormEvent } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { GatheringDetail, Session } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
-import { useRouter } from '../navigation'
+import { Link, useNavigate } from 'react-router'
 import {
   alertClass,
   alertOkClass,
@@ -119,7 +118,7 @@ export function GatheringFormPage({
   session: Session
   gatheringId: string | null
 }) {
-  const { navigate } = useRouter()
+  const navigate = useNavigate()
   const isEdit = gatheringId !== null
   const [values, setValues] = useState<FormValues>(blankValues)
   const [loading, setLoading] = useState(isEdit)
@@ -251,7 +250,7 @@ export function GatheringFormPage({
           <div className={alertClass} role="alert">
             {loadError}
             <div className="mt-3">
-              <Link href="/gatherings" className={btnGhost}>
+              <Link to="/gatherings" className={btnGhost}>
                 回到我的活動
               </Link>
             </div>
@@ -534,7 +533,7 @@ export function GatheringFormPage({
                   {busy ? '儲存中…' : ''}
                 </span>
                 <span className="flex-1" />
-                <Link href="/gatherings" className={btnGhost}>
+                <Link to="/gatherings" className={btnGhost}>
                   取消
                 </Link>
                 <button className={btnInline} type="submit" disabled={busy}>

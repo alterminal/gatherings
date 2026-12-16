@@ -5,8 +5,7 @@ import type { FormEvent } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { Session } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
-import { useRouter } from '../navigation'
+import { Link, useNavigate } from 'react-router'
 import {
   alertClass,
   btnGhost,
@@ -24,7 +23,7 @@ export function TableBatchPage({
   session: Session
   gatheringId: string
 }) {
-  const { navigate } = useRouter()
+  const navigate = useNavigate()
   const [gatheringName, setGatheringName] = useState('…')
   const [template, setTemplate] = useState('第{n}桌')
   const [count, setCount] = useState('')
@@ -174,7 +173,7 @@ export function TableBatchPage({
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <span className="flex-1" />
-            <Link href={`/gatherings/${gatheringId}/tables`} className={btnGhost}>
+            <Link to={`/gatherings/${gatheringId}/tables`} className={btnGhost}>
               取消
             </Link>
             <button className={btnInline} type="submit" disabled={busy}>

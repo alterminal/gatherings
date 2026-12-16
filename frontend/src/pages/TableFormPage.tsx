@@ -5,8 +5,7 @@ import type { FormEvent } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { Session, TableItem } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
-import { useRouter } from '../navigation'
+import { Link, useNavigate } from 'react-router'
 import {
   alertClass,
   btnDanger,
@@ -27,7 +26,7 @@ export function TableFormPage({
   gatheringId: string
   tableId: string | null
 }) {
-  const { navigate } = useRouter()
+  const navigate = useNavigate()
   const [gatheringName, setGatheringName] = useState('…')
   const [name, setName] = useState('')
   const [seats, setSeats] = useState('')
@@ -223,7 +222,7 @@ export function TableFormPage({
               </button>
             )}
             <span className="flex-1" />
-            <Link href={`/gatherings/${gatheringId}/tables`} className={btnGhost}>
+            <Link to={`/gatherings/${gatheringId}/tables`} className={btnGhost}>
               取消
             </Link>
             <button className={btnInline} type="submit" disabled={busy || !loaded}>
