@@ -74,7 +74,15 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/tables/new", h.spaPage)
 	mux.HandleFunc("GET /gatherings/{id}/tables/batch", h.spaPage)
 	mux.HandleFunc("GET /gatherings/{id}/tables/{tid}/edit", h.spaPage)
+	// 賓客管理（列表、新增、編輯與匯入）也搬到 React 前端；頁面路由送 SPA
+	// 殼層，資料改走 /api/gatherings/{id}/guests 系列路由。範本下載仍是
+	// 一般檔案回應（registerGuestRoutes）。
+	mux.HandleFunc("GET /gatherings/{id}/guests", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/guests/new", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/guests/import", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/guests/{guestID}/edit", h.spaPage)
 	h.registerAPIRoutes(mux)
+	h.registerGuestAPIRoutes(mux)
 	// Import creates a new gathering from an exported JSON file; it sits
 	// beside /gatherings/new, before the {id} wildcard routes.
 	mux.HandleFunc("GET /gatherings/import", h.importActivityForm)

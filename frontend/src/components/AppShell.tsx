@@ -15,7 +15,7 @@ export interface NavGathering {
 
 interface AppShellProps {
   session: Session
-  active: 'home' | 'dashboard' | 'edit' | 'images' | 'tables'
+  active: 'home' | 'dashboard' | 'edit' | 'images' | 'tables' | 'guests'
   gathering?: NavGathering
   children: ReactNode
 }
@@ -146,9 +146,13 @@ export function AppShell({ session, active, gathering, children }: AppShellProps
               >
                 桌次管理
               </SideLink>
-              <SideAnchor href={`/gatherings/${gathering.id}/guests`} onNavigate={closeDrawer}>
+              <SideLink
+                href={`/gatherings/${gathering.id}/guests`}
+                active={active === 'guests'}
+                onNavigate={closeDrawer}
+              >
                 賓客管理
-              </SideAnchor>
+              </SideLink>
               <SideAnchor href={`/gatherings/${gathering.id}/groups`} onNavigate={closeDrawer}>
                 群組管理
               </SideAnchor>

@@ -12,6 +12,9 @@ import { ImagesPage } from './pages/ImagesPage'
 import { TablesPage } from './pages/TablesPage'
 import { TableFormPage } from './pages/TableFormPage'
 import { TableBatchPage } from './pages/TableBatchPage'
+import { GuestsPage } from './pages/GuestsPage'
+import { GuestFormPage } from './pages/GuestFormPage'
+import { GuestImportPage } from './pages/GuestImportPage'
 import { cardClass, subClass } from './ui'
 
 type SessionState =
@@ -52,6 +55,26 @@ function TableEditRoute({ session }: { session: Session }) {
 function TableBatchRoute({ session }: { session: Session }) {
   const { id } = useParams()
   return <TableBatchPage session={session} gatheringId={id ?? ''} />
+}
+
+function GuestsRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <GuestsPage session={session} gatheringId={id ?? ''} />
+}
+
+function GuestNewRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <GuestFormPage session={session} gatheringId={id ?? ''} guestId={null} />
+}
+
+function GuestEditRoute({ session }: { session: Session }) {
+  const { id, gid } = useParams()
+  return <GuestFormPage session={session} gatheringId={id ?? ''} guestId={gid ?? ''} />
+}
+
+function GuestImportRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <GuestImportPage session={session} gatheringId={id ?? ''} />
 }
 
 function NotFound() {
@@ -175,6 +198,19 @@ function App() {
       <Route
         path="/gatherings/:id/tables/:tid/edit"
         element={<TableEditRoute session={session} />}
+      />
+      <Route path="/gatherings/:id/guests" element={<GuestsRoute session={session} />} />
+      <Route
+        path="/gatherings/:id/guests/new"
+        element={<GuestNewRoute session={session} />}
+      />
+      <Route
+        path="/gatherings/:id/guests/import"
+        element={<GuestImportRoute session={session} />}
+      />
+      <Route
+        path="/gatherings/:id/guests/:gid/edit"
+        element={<GuestEditRoute session={session} />}
       />
       <Route path="*" element={<NotFound />} />
     </Routes>

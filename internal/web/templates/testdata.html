@@ -12,13 +12,13 @@
     </div>
   </div>
   <!-- 測試資料產生器集中在這一頁：名字在瀏覽器端抽，再逐一送到既有的建立
-       端點（/guests、/prizes），簽到帳密與獎項順序由伺服器產生；需要
+       端點（/api/.../guests、/prizes），簽到帳密與獎項順序由伺服器產生；需要
        JavaScript 才能運作。 -->
   <div class="gen-groups">
     <section class="gen-group">
       <h2 class="gen-group-title">隨機賓客</h2>
       <p class="sub">隨機產生中文姓名並新增賓客，簽到帳號與密碼由系統產生。</p>
-      <form class="gen-bar" data-random-guests data-action="/gatherings/{{.Gathering.ID}}/guests">
+      <form class="gen-bar" data-random-guests data-action="/api/gatherings/{{.Gathering.ID}}/guests">
         <label class="gen-label" for="random-guest-count">隨機生成</label>
         <input class="gen-count" id="random-guest-count" name="count" type="number"
                value="10" min="1" max="100" inputmode="numeric">
@@ -44,8 +44,8 @@
 {{end}}
 {{define "scripts"}}
 <script>
-// 測試資料產生器：名字在瀏覽器端抽好，再逐一送到既有的建立端點（/guests、
-// /prizes），簽到帳密與獎項順序照舊由伺服器產生。這頁沒有清單要換上，
+// 測試資料產生器：名字在瀏覽器端抽好，再逐一送到既有的建立端點
+// （/api/.../guests、/prizes），簽到帳密與獎項順序照舊由伺服器產生。這頁沒有清單要換上，
 // 只回報目前已新增幾個、失敗時停在第幾個。
 (() => {
   const forms = document.querySelectorAll('form[data-random-guests], form[data-random-prizes]');

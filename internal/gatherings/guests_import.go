@@ -18,7 +18,6 @@ import (
 	"gorm.io/gorm"
 
 	"gatherings/internal/model"
-	"gatherings/internal/web"
 )
 
 const (
@@ -65,30 +64,16 @@ type importRow struct {
 	personCount int
 }
 
-// importGuestsForm renders the upload form.
-func (h *Handler) importGuestsForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+// apiImportGuests 先驗證整份檔案，再以單一交易新增群組、賓客及成員關聯，
+// 任一列錯誤或任一步寫入失敗，整批都不匯入。驗證失敗回 422，body 帶著
+// 整體訊息與列出列號的 per-row 訊息；成功回 200 與匯入筆數。
+func (h *Handler) apiImportGuests(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	view := guestImportView(g.ID)
-	view.Nav = h.navGathering(acc, g, "guests")
-	h.render.Render(w, http.StatusOK, "guest_import", view)
-}
-
-// importGuests 先驗證整份檔案，再以單一交易新增群組、賓客及成員關聯，
-// 任一列錯誤或任一步寫入失敗，整批都不匯入。
-func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
 
@@ -105,7 +90,7 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	if msg == "" {
 		credErrs, err := h.resolveImportCredentials(r.Context(), g, rows)
 		if err != nil {
-			h.serverError(w, r, acc)
+			writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 			return
 		}
 		rowErrs = append(rowErrs, credErrs...)
@@ -114,19 +99,19 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	if msg == "" {
 		tableErrs, ids, err := h.resolveImportTables(r.Context(), g, rows)
 		if err != nil {
-			h.serverError(w, r, acc)
+			writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 			return
 		}
 		tableIDs = ids
 		rowErrs = append(rowErrs, tableErrs...)
 	}
 	if msg != "" || len(rowErrs) > 0 {
-		h.renderGuestImportError(w, acc, g, guestImportView(g.ID), msg, rowErrs)
+		writeGuestImportError(w, msg, rowErrs)
 		return
 	}
 	groupIDs, newGroups, err := h.resolveImportGroups(r.Context(), g, rows)
 	if err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
 
@@ -161,23 +146,20 @@ func (h *Handler) importGuests(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if isForeignKeyViolation(err) {
-			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
-				"上傳時指定的桌次或群組已被刪除（可能有其他人同時編輯），請重新上傳。", nil)
+			writeGuestImportError(w, "上傳時指定的桌次或群組已被刪除（可能有其他人同時編輯），請重新上傳。", nil)
 			return
 		}
 		switch uniqueConstraint(err) {
 		case accountUniqueIndex, passwordUniqueIndex:
-			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
-				"上傳時帳號或密碼與其他賓客重複（可能有其他人同時編輯），請重新上傳。", nil)
+			writeGuestImportError(w, "上傳時帳號或密碼與其他賓客重複（可能有其他人同時編輯），請重新上傳。", nil)
 		case groupNameUniqueIndex:
-			h.renderGuestImportError(w, acc, g, guestImportView(g.ID),
-				"上傳時有同名群組被建立（可能有其他人同時編輯），請重新上傳。", nil)
+			writeGuestImportError(w, "上傳時有同名群組被建立（可能有其他人同時編輯），請重新上傳。", nil)
 		default:
-			h.serverError(w, r, acc)
+			writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		}
 		return
 	}
-	http.Redirect(w, r, guestsPath(g.ID), http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]int{"imported": len(rows)})
 }
 
 // guestsImportTemplate 只提供六欄標題，避免範例賓客被誤匯入。
@@ -537,26 +519,26 @@ func importCell(cells []string, i int) string {
 	return strings.TrimSpace(cells[i])
 }
 
-// guestImportView builds the view for the import form.
-func guestImportView(gatheringID uuid.UUID) web.GuestImportView {
-	return web.GuestImportView{
-		GatheringID:    gatheringID,
-		Action:         guestsPath(gatheringID) + "/import",
-		TemplateAction: guestsPath(gatheringID) + "/import/template",
-	}
+// apiImportErrorPayload is the 422 answer of a rejected import: a
+// whole-file message and the leading per-row messages (capped with a
+// count so a systematically broken file stays readable).
+type apiImportErrorPayload struct {
+	Error     string   `json:"error"`
+	RowErrors []string `json:"rowErrors,omitempty"`
 }
 
-// renderGuestImportError re-renders the import form with a whole-file
-// message and the leading per-row messages; a long list is capped with a
-// count so a systematically broken file stays readable.
-func (h *Handler) renderGuestImportError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.GuestImportView, msg string, rowErrs []string) {
-	view.Nav = h.navGathering(acc, g, "guests")
-	view.Error = msg
-	view.RowErrors = rowErrs
-	if len(view.RowErrors) > maxImportRowErrors {
-		hidden := len(rowErrs) - maxImportRowErrors
-		view.RowErrors = append(view.RowErrors[:maxImportRowErrors:maxImportRowErrors],
-			fmt.Sprintf("…以及其他 %d 個問題。", hidden))
+func writeGuestImportError(w http.ResponseWriter, msg string, rowErrs []string) {
+	if msg == "" {
+		msg = "請修正下列問題後重新上傳："
 	}
-	h.render.Render(w, http.StatusUnprocessableEntity, "guest_import", view)
+	payload := apiImportErrorPayload{Error: msg}
+	if len(rowErrs) > 0 {
+		if len(rowErrs) > maxImportRowErrors {
+			hidden := len(rowErrs) - maxImportRowErrors
+			capped := append([]string(nil), rowErrs[:maxImportRowErrors]...)
+			rowErrs = append(capped, fmt.Sprintf("…以及其他 %d 個問題。", hidden))
+		}
+		payload.RowErrors = rowErrs
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, payload)
 }

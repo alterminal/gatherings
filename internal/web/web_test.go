@@ -57,35 +57,6 @@ func TestRenderNav(t *testing.T) {
 			want: []string{`<aside class="sidebar">`, "匯入活動", `action="/gatherings/import"`, `accept=".json,application/json"`, "無法解析 JSON 檔案", "第 1 位賓客"},
 		},
 		{
-			// 隨機生成已移到測試數據頁，賓客清單只留管理操作。
-			page: "guests",
-			data: GuestsView{
-				Nav:       Nav{SignedIn: true, Label: "王小明"},
-				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
-			},
-			want: []string{
-				"還沒有任何賓客",
-				// 名單的操作走 API：容器帶著重新整理的狀態網址，表單帶著
-				// 委派用的記號與確認訊息，腳本改以 fetch 送出。
-				`id="guests-body"`,
-				`data-state-url="/gatherings/` + gid.String() + `/guests/state"`,
-				`data-refresh`,
-				"headers: { Accept: 'application/json' }",
-				"document.getElementById('guests-body')",
-			},
-			notWant: []string{"隨機生成", "data-random-guests"},
-		},
-		{
-			page: "guests",
-			data: GuestsView{
-				Nav:            Nav{SignedIn: true, Label: "王小明"},
-				Gathering:      model.Gathering{ID: gid, Name: "年終尾牙"},
-				Guests:         []model.Guest{{ID: tid, Name: "王小明", Account: "ABC234", Password: "XYZ789"}},
-				CheckedInCount: 0,
-			},
-			want: []string{"賓客管理", "王小明", "ABC234", `data-guests-form`, `data-confirm=`, `/guests/` + tid.String() + `/delete`},
-		},
-		{
 			// 測試數據頁集中放所有產生測試資料的工具。
 			page: "testdata",
 			data: TestDataView{
@@ -94,22 +65,11 @@ func TestRenderNav(t *testing.T) {
 			},
 			want: []string{
 				`<aside class="sidebar">`, "測試數據", "隨機賓客", "隨機獎項",
-				"data-random-guests", `data-action="/gatherings/` + gid.String() + `/guests"`,
+				"data-random-guests", `data-action="/api/gatherings/` + gid.String() + `/guests"`,
 				"data-random-prizes", `data-action="/gatherings/` + gid.String() + `/prizes"`,
 				"位賓客", "個獎項", "確定要新增", `href="/gatherings/` + gid.String() + `/guests"`, `href="/gatherings/` + gid.String() + `/prizes"`,
 				`class="side-link active" href="/gatherings/` + gid.String() + `/testdata"`,
 			},
-		},
-		{
-			page: "guest_form",
-			data: GuestFormView{
-				Nav:         Nav{SignedIn: true, Label: "王小明"},
-				GatheringID: gid,
-				Form:        GuestForm{Name: "一家三口", PersonCount: "3"},
-				Action:      "/gatherings/" + gid.String() + "/guests",
-				Title:       "新增賓客", SubmitLabel: "新增賓客",
-			},
-			want: []string{`name="person_count" type="number" value="3"`, `min="1" step="1"`, "僅用於座位安排", `action="/gatherings/` + gid.String() + `/guests"`},
 		},
 		{
 			page: "seating",
@@ -1407,12 +1367,10 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 	}
 
 	nav := Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙"}
-	for _, page := range []string{"guests", "groups", "seating", "gifts", "prizes", "testdata"} {
+	for _, page := range []string{"groups", "seating", "gifts", "prizes", "testdata"} {
 		nav.Active = page
 		var data any
 		switch page {
-		case "guests":
-			data = GuestsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "groups":
 			data = GuestGroupsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "seating":
@@ -1509,7 +1467,7 @@ func TestLayoutDarkMode(t *testing.T) {
 		data any
 	}{
 		{"login", LoginView{}},
-		{"guests", GuestsView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
+		{"groups", GuestGroupsView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
 		{"draw", DrawControlView{Nav: Nav{Hidden: true}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing}}},
 	}
 	for _, tc := range cases {
@@ -1609,7 +1567,7 @@ func TestThemeSwitchScript(t *testing.T) {
 		t.Fatalf("NewRenderer: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	r.Render(rec, http.StatusOK, "guests", GuestsView{Nav: Nav{SignedIn: true, Label: "王小明"}})
+	r.Render(rec, http.StatusOK, "groups", GuestGroupsView{Nav: Nav{SignedIn: true, Label: "王小明"}})
 
 	const script = `
 const assert = require("node:assert/strict");

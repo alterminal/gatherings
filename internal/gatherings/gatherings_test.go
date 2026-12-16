@@ -218,6 +218,10 @@ func TestSPARoutesServeTheAppShell(t *testing.T) {
 		"/gatherings/" + uuid.New().String() + "/tables/new",
 		"/gatherings/" + uuid.New().String() + "/tables/batch",
 		"/gatherings/" + uuid.New().String() + "/tables/" + uuid.New().String() + "/edit",
+		"/gatherings/" + uuid.New().String() + "/guests",
+		"/gatherings/" + uuid.New().String() + "/guests/new",
+		"/gatherings/" + uuid.New().String() + "/guests/import",
+		"/gatherings/" + uuid.New().String() + "/guests/" + uuid.New().String() + "/edit",
 	}
 	for _, path := range paths {
 		rec := httptest.NewRecorder()
