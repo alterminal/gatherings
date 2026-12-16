@@ -1281,9 +1281,13 @@
     accent-color: var(--accent);
   }
 
-  /* The random-data bars on the guest and prize lists: a count, a
-     generate button and one line of status, driven by the page's own
-     script through the existing create endpoints (no server support). */
+  /* The test-data page's generator bars: a count, a generate button and one
+     line of status, driven by the page's own script through the existing
+     create endpoints (no server support). Each generator sits in its own
+     section with a title and a note. */
+  .gen-groups { display: flex; flex-direction: column; gap: 24px; margin-top: 16px; }
+  .gen-group-title { font-size: 15px; margin: 0 0 6px; }
+  .gen-group .sub { margin-bottom: 10px; }
   .gen-bar {
     display: flex;
     align-items: center;
@@ -1451,7 +1455,7 @@
       padding: 10px 12px;
     }
     /* 隨機生成列同理：標籤獨佔一行，數量與按鈕才不會被擠成兩截。 */
-    .prizes-card .gen-label { flex-basis: 100%; }
+    .gen-group .gen-label { flex-basis: 100%; }
     /* 中獎名單的取消鈕（重抽）放大到拇指按得準的尺寸。 */
     .prizes-card .winner-cancel { padding: 4px 10px; font-size: 14px; }
     /* 表單與匯入頁底部的按鈕（刪除／取消／儲存）自動換行並均分寬度，
@@ -1613,6 +1617,7 @@
           <a class="side-link{{if eq .Nav.Active "seating"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/seating">座位安排</a>
           <a class="side-link{{if eq .Nav.Active "gifts"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/gifts">禮物登記</a>
           <a class="side-link{{if eq .Nav.Active "prizes"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/prizes">獎品管理</a>
+          <a class="side-link{{if eq .Nav.Active "testdata"}} active{{end}}" href="/gatherings/{{.Nav.GatheringID}}/testdata">測試數據</a>
         </div>
         {{end}}
       </nav>

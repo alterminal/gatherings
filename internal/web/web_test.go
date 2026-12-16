@@ -114,16 +114,14 @@ func TestRenderNav(t *testing.T) {
 			want: []string{"現場總覽", "年終尾牙", `href="/gatherings/` + gid.String() + `/export"`, "匯出 JSON"},
 		},
 		{
-			// The random guest generator is a front-end convenience on the
-			// guest list: it posts to the regular create endpoint, so it
-			// renders even when the list is still empty.
+			// 隨機生成已移到測試數據頁，賓客清單只留管理操作。
 			page: "guests",
 			data: GuestsView{
 				Nav:       Nav{SignedIn: true, Label: "王小明"},
 				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
 			},
 			want: []string{
-				"還沒有任何賓客", "隨機生成", `data-random-guests`, `data-action="/gatherings/` + gid.String() + `/guests"`,
+				"還沒有任何賓客",
 				// 名單的操作走 API：容器帶著重新整理的狀態網址，表單帶著
 				// 委派用的記號與確認訊息，腳本改以 fetch 送出。
 				`id="guests-body"`,
@@ -132,6 +130,7 @@ func TestRenderNav(t *testing.T) {
 				"headers: { Accept: 'application/json' }",
 				"document.getElementById('guests-body')",
 			},
+			notWant: []string{"隨機生成", "data-random-guests"},
 		},
 		{
 			page: "guests",
@@ -141,7 +140,22 @@ func TestRenderNav(t *testing.T) {
 				Guests:         []model.Guest{{ID: tid, Name: "王小明", Account: "ABC234", Password: "XYZ789"}},
 				CheckedInCount: 0,
 			},
-			want: []string{"賓客管理", "王小明", "ABC234", "隨機生成", "位賓客", `data-guests-form`, `data-confirm=`, `/guests/` + tid.String() + `/delete`},
+			want: []string{"賓客管理", "王小明", "ABC234", `data-guests-form`, `data-confirm=`, `/guests/` + tid.String() + `/delete`},
+		},
+		{
+			// 測試數據頁集中放所有產生測試資料的工具。
+			page: "testdata",
+			data: TestDataView{
+				Nav:       Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙", Active: "testdata"},
+				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
+			},
+			want: []string{
+				`<aside class="sidebar">`, "測試數據", "隨機賓客", "隨機獎項",
+				"data-random-guests", `data-action="/gatherings/` + gid.String() + `/guests"`,
+				"data-random-prizes", `data-action="/gatherings/` + gid.String() + `/prizes"`,
+				"位賓客", "個獎項", "確定要新增", `href="/gatherings/` + gid.String() + `/guests"`, `href="/gatherings/` + gid.String() + `/prizes"`,
+				`class="side-link active" href="/gatherings/` + gid.String() + `/testdata"`,
+			},
 		},
 		{
 			page: "guest_form",
@@ -330,7 +344,7 @@ func TestRenderNav(t *testing.T) {
 				Winners:       map[uuid.UUID][]model.Winner{tid: {{ID: uuid.New(), PrizeID: tid, GuestName: "王小明"}}},
 				TotalQuantity: 11,
 			},
-			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`, "隨機生成", `data-random-prizes`, `data-action="/gatherings/` + gid.String() + `/prizes"`,
+			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`,
 				// 清單的操作走 API：容器提供重新整理的狀態網址，表單帶著
 				// 委派用的記號與確認訊息，腳本改以 fetch 送出。
 				`id="prizes-body"`,
@@ -340,13 +354,14 @@ func TestRenderNav(t *testing.T) {
 				`data-confirm=`,
 				`headers: { Accept: 'application/json' }`,
 				`document.getElementById('prizes-body')`},
-			// 刪除獎品只在編輯頁提供，清單上不再有刪除按鈕。
-			notWant: []string{`/prizes/` + tid.String() + `/delete`, ">刪除</button>", "刪除獎品"},
+			// 刪除獎品只在編輯頁提供，清單上不再有刪除按鈕；隨機生成已移到測試數據頁。
+			notWant: []string{`/prizes/` + tid.String() + `/delete`, ">刪除</button>", "刪除獎品", "隨機生成", `data-random-prizes`},
 		},
 		{
-			page: "prizes",
-			data: PrizesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
-			want: []string{`<aside class="sidebar">`, "還沒有任何獎品", `/gatherings/` + gid.String() + `/prizes/new`, "隨機生成", "個獎項"},
+			page:    "prizes",
+			data:    PrizesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
+			want:    []string{`<aside class="sidebar">`, "還沒有任何獎品", `/gatherings/` + gid.String() + `/prizes/new`},
+			notWant: []string{"隨機生成", `data-random-prizes`},
 		},
 		{
 			page: "prize_form",
@@ -629,14 +644,13 @@ func TestPrizesBodyFragment(t *testing.T) {
 		"王小明",
 		`data-prizes-form`,
 		`data-confirm=`,
-		`data-random-prizes`,
 		`action="/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/draw"`,
 	} {
 		if !strings.Contains(fragment, want) {
 			t.Errorf("片段缺少 %q", want)
 		}
 	}
-	for _, notWant := range []string{"<script", `id="prizes-body"`, `data-state-url`, `<aside class="sidebar">`} {
+	for _, notWant := range []string{"<script", `id="prizes-body"`, `data-state-url`, `<aside class="sidebar">`, "data-random-prizes"} {
 		if strings.Contains(fragment, notWant) {
 			t.Errorf("片段不應包含 %q", notWant)
 		}
@@ -1548,7 +1562,7 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 	}
 
 	nav := Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙"}
-	for _, page := range []string{"images", "tables", "guests", "groups", "seating", "gifts", "prizes"} {
+	for _, page := range []string{"images", "tables", "guests", "groups", "seating", "gifts", "prizes", "testdata"} {
 		nav.Active = page
 		var data any
 		switch page {
@@ -1566,6 +1580,8 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 			data = GiftsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "prizes":
 			data = PrizesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
+		case "testdata":
+			data = TestDataView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		}
 		rec := httptest.NewRecorder()
 		r.Render(rec, http.StatusOK, page, data)
@@ -1573,7 +1589,7 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 			t.Errorf("%s: status = %d, want %d", page, rec.Code, http.StatusOK)
 		}
 		body := rec.Body.String()
-		for _, sec := range []string{"edit", "images", "tables", "guests", "groups", "seating", "gifts", "prizes"} {
+		for _, sec := range []string{"edit", "images", "tables", "guests", "groups", "seating", "gifts", "prizes", "testdata"} {
 			want := `href="/gatherings/` + gid.String() + `/` + sec + `"`
 			if !strings.Contains(body, want) {
 				t.Errorf("%s page sidebar missing %q link", page, want)
