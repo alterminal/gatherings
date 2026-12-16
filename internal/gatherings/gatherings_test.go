@@ -56,7 +56,7 @@ func testDB(t *testing.T) *gorm.DB {
 
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
-		dsn = "postgres://postgres:postgres@127.0.0.1:5432/gatherings_test"
+		dsn = "postgres://postgres:***@127.0.0.1:5432/gatherings_test"
 	}
 	db, err := database.Open(database.Postgres, dsn, &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
@@ -112,6 +112,7 @@ func newServer(t *testing.T, db *gorm.DB) http.Handler {
 	}
 	mux := http.NewServeMux()
 	NewHandler(db, session.New("test-secret"), render).Register(mux)
+	web.RegisterSPAAssets(mux)
 	return mux
 }
 
@@ -154,6 +155,27 @@ func postJSON(t *testing.T, path string, form url.Values, base *http.Request) *h
 	return r
 }
 
+// put builds a form PUT to path with the session cookie from base.
+func put(t *testing.T, path string, form url.Values, base *http.Request) *http.Request {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if base != nil {
+		r.Header.Set("Cookie", base.Header.Get("Cookie"))
+	}
+	return r
+}
+
+// deleteReq builds a DELETE to path with the session cookie from base.
+func deleteReq(t *testing.T, path string, base *http.Request) *http.Request {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodDelete, path, nil)
+	if base != nil {
+		r.Header.Set("Cookie", base.Header.Get("Cookie"))
+	}
+	return r
+}
+
 // get builds a GET to path with the session cookie from base.
 func get(path string, base *http.Request) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, path, nil)
@@ -163,51 +185,101 @@ func get(path string, base *http.Request) *http.Request {
 	return r
 }
 
-func TestListRequiresSignIn(t *testing.T) {
+// decode reads a JSON response body into v.
+func decode(t *testing.T, rec *httptest.ResponseRecorder, v any) {
+	t.Helper()
+	if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
+		t.Fatalf("decode JSON response %q: %v", rec.Body.String(), err)
+	}
+}
+
+// apiError extracts the {"error": "..."} message of a failed API answer.
+func apiError(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body struct {
+		Error string `json:"error"`
+	}
+	decode(t, rec, &body)
+	return body.Error
+}
+
+// TestSPARoutesServeTheAppShell checks that the routes the React front end
+// took over answer with its index.html (or the build-required notice when
+// dist/ has not been built), while unmigrated pages keep rendering from
+// templates.
+func TestSPARoutesServeTheAppShell(t *testing.T) {
 	srv := newServer(t, testDB(t))
 
-	for _, path := range []string{"/", "/gatherings"} {
+	paths := []string{"/", "/gatherings", "/landing", "/gatherings/new", "/gatherings/" + uuid.New().String() + "/edit"}
+	for _, path := range paths {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-			t.Errorf("GET %s anonymous = %d %q, want 303 /landing", path, rec.Code, rec.Header().Get("Location"))
+		if rec.Code != http.StatusOK && rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("GET %s = %d, want 200 (built) or 503 (front end not built)", path, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+			t.Errorf("GET %s Content-Type = %q, want text/html", path, ct)
+		}
+		if !strings.Contains(rec.Body.String(), "Gatherings") {
+			t.Errorf("GET %s body does not look like the app shell", path)
 		}
 	}
-}
 
-func TestLandingPageIntroducesFeatures(t *testing.T) {
-	srv := newServer(t, testDB(t))
-
+	// 匯入活動頁尚未遷移，仍由 Go 樣板提供：匿名者被導向 /landing。
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/landing", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"活動管理", "賓客管理", "桌次與座位", "門口 QR 自助簽到", "禮金簿",
-		"抽獎控制", "抽獎大屏", "現場總覽", "活動匯出與匯入", `href="/login"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("landing page missing %q", want)
-		}
-	}
-	// The page brings its own header and call to action; the app's
-	// anonymous header and the signed-in sidebar must stay off it.
-	if strings.Contains(body, `<header class="nav">`) || strings.Contains(body, `<aside class="sidebar">`) {
-		t.Error("landing page should not render the app navigation")
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/gatherings/import", nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("GET /gatherings/import anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
-func TestLandingRedirectsSignedIn(t *testing.T) {
+func TestSessionAPI(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
-	_, req := signIn(t, db, "host@example.com")
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/landing", req))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
-		t.Errorf("GET /landing signed in = %d %q, want 303 /", rec.Code, rec.Header().Get("Location"))
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/session", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("anonymous session status = %d, want 200", rec.Code)
+	}
+	var anon apiSessionResponse
+	decode(t, rec, &anon)
+	if anon.SignedIn || anon.Label != "" {
+		t.Errorf("anonymous session = %+v, want signed out", anon)
+	}
+
+	acc, req := signIn(t, db, "owner@example.com")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/api/session", req))
+	var signed apiSessionResponse
+	decode(t, rec, &signed)
+	if !signed.SignedIn || signed.Label != acc.Label() {
+		t.Errorf("signed-in session = %+v, want %q", signed, acc.Label())
+	}
+}
+
+func TestAPIRequiresSignIn(t *testing.T) {
+	srv := newServer(t, testDB(t))
+	id := uuid.New().String()
+
+	requests := []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/api/gatherings", nil),
+		post(t, "/api/gatherings", url.Values{"name": {"活動"}}, nil),
+		httptest.NewRequest(http.MethodGet, "/api/gatherings/"+id, nil),
+		put(t, "/api/gatherings/"+id, url.Values{"name": {"活動"}}, nil),
+		deleteReq(t, "/api/gatherings/"+id, nil),
+		httptest.NewRequest(http.MethodGet, "/api/gatherings/"+id+"/dashboard", nil),
+		post(t, "/api/gatherings/"+id+"/status", url.Values{"status": {"started"}}, nil),
+	}
+	for _, r := range requests {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, r)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous = %d, want 401", r.Method, r.URL.Path, rec.Code)
+		}
+		if msg := apiError(t, rec); msg == "" {
+			t.Errorf("%s %s: missing error message", r.Method, r.URL.Path)
+		}
 	}
 }
 
@@ -227,16 +299,17 @@ func TestListShowsOnlyOwnGatherings(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
+	srv.ServeHTTP(rec, get("/api/gatherings", ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "主人的婚宴") {
-		t.Error("list missing the owner's gathering")
+	var body apiGatheringsResponse
+	decode(t, rec, &body)
+	if len(body.Gatherings) != 1 || body.Gatherings[0].Name != "主人的婚宴" {
+		t.Errorf("gatherings = %+v, want only the owner's 主人的婚宴", body.Gatherings)
 	}
-	if strings.Contains(body, "別人的尾牙") {
-		t.Error("list leaked another owner's gathering")
+	if body.Gatherings[0].Schedule != "時間未定" {
+		t.Errorf("schedule = %q, want 時間未定", body.Gatherings[0].Schedule)
 	}
 }
 
@@ -259,9 +332,9 @@ func TestCreateGathering(t *testing.T) {
 		"checkin_password_label": {"手機末四碼"},
 	}
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings", form, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/gatherings" {
-		t.Fatalf("status = %d %q, want 303 /gatherings", rec.Code, rec.Header().Get("Location"))
+	srv.ServeHTTP(rec, post(t, "/api/gatherings", form, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d (%s), want 201", rec.Code, rec.Body.String())
 	}
 
 	var g model.Gathering
@@ -295,13 +368,20 @@ func TestCreateGathering(t *testing.T) {
 		t.Errorf("times = %v..%v, want %v..%v", g.StartsAt, g.EndsAt, wantStart, wantEnd)
 	}
 
+	// The answer carries the created gathering back in form shapes.
+	var detail apiGatheringDetail
+	decode(t, rec, &detail)
+	if detail.ID != g.ID.String() || detail.Name != "王小明與李小美的婚宴" || detail.FireworksScale != "1.6" || detail.FireworksSparks != "80" {
+		t.Errorf("response detail = %+v, want the stored values", detail)
+	}
+
 	// An empty optional description stays NULL, not an empty string, and
 	// an unticked 使用自訂顏色 leaves the screen's default palette.
 	empty := url.Values{"name": {"純名稱活動"}, "description": {"  "}, "text_color": {"#ffffff"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings", empty, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("bare create status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, post(t, "/api/gatherings", empty, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("bare create status = %d, want 201", rec.Code)
 	}
 	var bare model.Gathering
 	if err := db.First(&bare, "name = ?", "純名稱活動").Error; err != nil {
@@ -346,9 +426,9 @@ func TestGatheringTimeZone(t *testing.T) {
 		"ends_at":   {"2026-12-24T21:30"},
 	}
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings", form, req))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("create status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, post(t, "/api/gatherings", form, req))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201", rec.Code)
 	}
 	var g model.Gathering
 	if err := db.First(&g, "owner_id = ?", owner.ID).Error; err != nil {
@@ -366,33 +446,37 @@ func TestGatheringTimeZone(t *testing.T) {
 		t.Errorf("StartsAt = %v, want %v (18:00 in Asia/Tokyo)", g.StartsAt, wantStart)
 	}
 
-	// The edit form prefills the wall clock and the zone it is read in.
+	// The API returns the wall clock and the zone it is read in.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/edit", req))
-	body := rec.Body.String()
-	for _, want := range []string{`value="2026-12-24T18:00"`, `value="Asia/Tokyo"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("edit form missing %q", want)
-		}
+	srv.ServeHTTP(rec, get("/api/gatherings/"+g.ID.String(), req))
+	var detail apiGatheringDetail
+	decode(t, rec, &detail)
+	if detail.StartsAt != "2026-12-24T18:00" || detail.TimeZone != "Asia/Tokyo" {
+		t.Errorf("detail startsAt/timeZone = %q/%q, want 2026-12-24T18:00/Asia/Tokyo", detail.StartsAt, detail.TimeZone)
 	}
 
 	// The list shows the schedule in the gathering's own zone, naming it.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", req))
-	if body := rec.Body.String(); !strings.Contains(body, "2026-12-24 18:00") || !strings.Contains(body, "（Asia/Tokyo）") {
-		t.Errorf("list missing the schedule in Asia/Tokyo: %s", body)
+	srv.ServeHTTP(rec, get("/api/gatherings", req))
+	var list apiGatheringsResponse
+	decode(t, rec, &list)
+	if len(list.Gatherings) != 1 {
+		t.Fatalf("list = %+v, want one gathering", list.Gatherings)
+	}
+	if got := list.Gatherings[0].Schedule; !strings.Contains(got, "2026-12-24 18:00") || !strings.Contains(got, "（Asia/Tokyo）") {
+		t.Errorf("schedule = %q, want the times in Asia/Tokyo with the zone named", got)
 	}
 
 	// Switching the zone re-reads the same wall clock in the new one.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), url.Values{
+	srv.ServeHTTP(rec, put(t, "/api/gatherings/"+g.ID.String(), url.Values{
 		"name":      {"東京婚宴"},
 		"time_zone": {"Asia/Taipei"},
 		"starts_at": {"2026-12-24T18:00"},
 		"ends_at":   {"2026-12-24T21:30"},
 	}, req))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("update status = %d, want 303", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d, want 200", rec.Code)
 	}
 	if err := db.First(&g, g.ID).Error; err != nil {
 		t.Fatalf("reload gathering: %v", err)
@@ -404,100 +488,6 @@ func TestGatheringTimeZone(t *testing.T) {
 	wantStart = time.Date(2026, 12, 24, 18, 0, 0, 0, taipei)
 	if g.TimeZone != "Asia/Taipei" || g.StartsAt == nil || !g.StartsAt.Equal(wantStart) {
 		t.Errorf("after zone change TimeZone/StartsAt = %q/%v, want Asia/Taipei/%v", g.TimeZone, g.StartsAt, wantStart)
-	}
-}
-
-// The edit page saves over the API: the refreshed form comes back as JSON so
-// the host stays on the page, and the answer carries the stored name for the
-// sidebar. A refused save answers the same shape with the message, and a
-// plain form post still redirects to the list.
-func TestUpdateAnswersTheEditPageInPlace(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, req := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "舊名稱"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
-	}
-	path := "/gatherings/" + g.ID.String()
-
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, postJSON(t, path, url.Values{"name": {"新名稱"}}, req))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("save status = %d, want 200 (the page stays)", rec.Code)
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-		t.Fatalf("Content-Type = %q, want JSON", ct)
-	}
-	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", cc)
-	}
-	var saved struct {
-		HTML  string `json:"html"`
-		Name  string `json:"name"`
-		Title string `json:"title"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
-		t.Fatalf("decode answer: %v (%s)", err, rec.Body.String())
-	}
-	for _, want := range []string{
-		"已儲存。",
-		`value="新名稱"`,
-		`data-stay="1"`,
-		`action="` + path + `"`,
-		"儲存變更",
-	} {
-		if !strings.Contains(saved.HTML, want) {
-			t.Errorf("refreshed form missing %q", want)
-		}
-	}
-	// The answer is the form body only: the layout (sidebar, sign-out,
-	// scripts) stays the page's own.
-	for _, notWant := range []string{"登出", `<aside class="sidebar">`, "<script"} {
-		if strings.Contains(saved.HTML, notWant) {
-			t.Errorf("refreshed form should not carry the layout, found %q", notWant)
-		}
-	}
-	if saved.Name != "新名稱" || saved.Title != "編輯活動" {
-		t.Errorf("answer name/title = %q/%q, want 新名稱/編輯活動", saved.Name, saved.Title)
-	}
-	var got model.Gathering
-	if err := db.First(&got, g.ID).Error; err != nil {
-		t.Fatalf("reload gathering: %v", err)
-	}
-	if got.Name != "新名稱" {
-		t.Errorf("Name = %q, want 新名稱", got.Name)
-	}
-
-	// A refused save keeps the page too: 422 with the message in the body.
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, postJSON(t, path, url.Values{"name": {"   "}}, req))
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("refused save status = %d, want 422", rec.Code)
-	}
-	var refused struct {
-		HTML string `json:"html"`
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &refused); err != nil {
-		t.Fatalf("decode refused answer: %v (%s)", err, rec.Body.String())
-	}
-	if !strings.Contains(refused.HTML, "請輸入活動名稱。") {
-		t.Errorf("refused answer missing the message: %s", refused.HTML)
-	}
-	if strings.Contains(refused.HTML, "已儲存") {
-		t.Error("refused answer claims the save succeeded")
-	}
-	if refused.Name != "" {
-		t.Errorf("refused answer name = %q, want empty so the sidebar is left alone", refused.Name)
-	}
-
-	// The no-JavaScript post keeps its redirect.
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, path, url.Values{"name": {"再改一次"}}, req))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/gatherings" {
-		t.Fatalf("plain post = %d %q, want 303 /gatherings", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
@@ -584,17 +574,12 @@ func TestCreateValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, post(t, "/gatherings", tc.form, req))
+		srv.ServeHTTP(rec, post(t, "/api/gatherings", tc.form, req))
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
 		}
-		body := rec.Body.String()
-		if !strings.Contains(body, tc.error) {
-			t.Errorf("%s: body missing error %q", tc.name, tc.error)
-		}
-		// The submitted name is echoed back so the user does not retype it.
-		if name := tc.form.Get("name"); name != "" && !strings.Contains(body, name) {
-			t.Errorf("%s: body missing echoed name %q", tc.name, name)
+		if msg := apiError(t, rec); !strings.Contains(msg, tc.error) {
+			t.Errorf("%s: error = %q, want it to contain %q", tc.name, msg, tc.error)
 		}
 	}
 
@@ -607,28 +592,7 @@ func TestCreateValidation(t *testing.T) {
 	}
 }
 
-func TestNewForm(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	_, req := signIn(t, db, "owner@example.com")
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings/new", req))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{"建立活動", `action="/gatherings"`, `type="datetime-local"`, `name="fireworks_scale"`, `name="fireworks_sparks"`, `name="fireworks_spark_scale"`, "登出"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("create form missing %q", want)
-		}
-	}
-	if strings.Contains(body, "刪除活動") {
-		t.Error("create form must not render the delete button")
-	}
-}
-
-func TestEditAndUpdate(t *testing.T) {
+func TestGetAndUpdateGathering(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
 
@@ -642,30 +606,24 @@ func TestEditAndUpdate(t *testing.T) {
 		t.Fatalf("create gathering: %v", err)
 	}
 
-	// The edit form is prefilled with the stored values.
+	// The API returns the stored values in the edit form's shapes.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/edit", req))
+	srv.ServeHTTP(rec, get("/api/gatherings/"+g.ID.String(), req))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("edit form status = %d, want 200", rec.Code)
+		t.Fatalf("detail status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{"舊名稱", `value="2026-12-24T18:00"`, "/gatherings/" + g.ID.String() + "/delete", `value="#ffffff"`, `value="1" checked`, `value="姓名"`, `value="生日"`, `value="0.7"`, `value="64"`, `value="1.6"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("edit form missing %q", want)
-		}
+	var detail apiGatheringDetail
+	decode(t, rec, &detail)
+	if detail.Name != "舊名稱" || detail.StartsAt != "2026-12-24T18:00" || detail.TextColor != "#ffffff" ||
+		detail.FireworksScale != "0.7" || detail.FireworksSparks != "64" || detail.FireworksSparkScale != "1.6" ||
+		detail.CheckinAccountLabel != "姓名" || detail.CheckinPasswordLabel != "生日" {
+		t.Errorf("detail = %+v, want the stored values", detail)
 	}
-	// The form page keeps the signed-in nav state (the layout renders a
-	// signed-out bar when Nav is left zero).
-	if !strings.Contains(body, "登出") || !strings.Contains(body, "owner@example.com") {
-		t.Error("edit form rendered a signed-out navigation bar")
-	}
-
 	// Update renames and clears the schedule.
-	form := url.Values{"name": {"新名稱"}, "starts_at": {""}, "ends_at": {""}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), form, req))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/gatherings" {
-		t.Fatalf("update status = %d %q, want 303 /gatherings", rec.Code, rec.Header().Get("Location"))
+	srv.ServeHTTP(rec, put(t, "/api/gatherings/"+g.ID.String(), url.Values{"name": {"新名稱"}, "starts_at": {""}, "ends_at": {""}}, req))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
 	var got model.Gathering
 	if err := db.First(&got, g.ID).Error; err != nil {
@@ -686,7 +644,6 @@ func TestEditAndUpdate(t *testing.T) {
 	if got.CheckinAccountLabel != "" || got.CheckinPasswordLabel != "" {
 		t.Errorf("check-in labels = %q/%q, want them cleared when omitted", got.CheckinAccountLabel, got.CheckinPasswordLabel)
 	}
-
 	// Omitting 中獎煙花大小 resets it to the default size, and likewise
 	// the spark count back to its default.
 	if got.FireworksScale != model.DefaultFireworksScale {
@@ -700,11 +657,10 @@ func TestEditAndUpdate(t *testing.T) {
 	}
 
 	// Ticking the box stores the picked colour.
-	withColor := url.Values{"name": {"新名稱"}, "use_text_color": {"1"}, "text_color": {"#123456"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), withColor, req))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("update with colour status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, "/api/gatherings/"+g.ID.String(), url.Values{"name": {"新名稱"}, "use_text_color": {"1"}, "text_color": {"#123456"}}, req))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update with colour status = %d, want 200", rec.Code)
 	}
 	if err := db.First(&got, g.ID).Error; err != nil {
 		t.Fatalf("reload gathering: %v", err)
@@ -714,11 +670,10 @@ func TestEditAndUpdate(t *testing.T) {
 	}
 
 	// A submitted 中獎煙花大小 and 火花數 are stored as typed.
-	withScale := url.Values{"name": {"新名稱"}, "fireworks_scale": {"1.9"}, "fireworks_sparks": {"150"}, "fireworks_spark_scale": {"2.4"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), withScale, req))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("update with fireworks scale status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, "/api/gatherings/"+g.ID.String(), url.Values{"name": {"新名稱"}, "fireworks_scale": {"1.9"}, "fireworks_sparks": {"150"}, "fireworks_spark_scale": {"2.4"}}, req))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update with fireworks scale status = %d, want 200", rec.Code)
 	}
 	if err := db.First(&got, g.ID).Error; err != nil {
 		t.Fatalf("reload gathering: %v", err)
@@ -732,6 +687,16 @@ func TestEditAndUpdate(t *testing.T) {
 	if got.FireworksSparkScale != 2.4 {
 		t.Errorf("FireworksSparkScale = %v, want 2.4", got.FireworksSparkScale)
 	}
+
+	// Validation failures answer 422 with the message and keep the row.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, put(t, "/api/gatherings/"+g.ID.String(), url.Values{"name": {""}}, req))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("invalid update status = %d, want 422", rec.Code)
+	}
+	if msg := apiError(t, rec); !strings.Contains(msg, "請輸入活動名稱") {
+		t.Errorf("invalid update error = %q, want 請輸入活動名稱", msg)
+	}
 }
 
 func TestOwnershipEnforced(t *testing.T) {
@@ -744,14 +709,16 @@ func TestOwnershipEnforced(t *testing.T) {
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
-	base := "/gatherings/" + g.ID.String()
+	base := "/api/gatherings/" + g.ID.String()
 
 	requests := []*http.Request{
-		get(base+"/edit", intruderReq),
-		post(t, base, url.Values{"name": {"搶來的"}}, intruderReq),
-		post(t, base+"/delete", url.Values{}, intruderReq),
-		get("/gatherings/"+uuid.New().String()+"/edit", intruderReq),
-		get("/gatherings/not-a-uuid/edit", intruderReq),
+		get(base, intruderReq),
+		put(t, base, url.Values{"name": {"搶來的"}}, intruderReq),
+		deleteReq(t, base, intruderReq),
+		get("/api/gatherings/"+uuid.New().String(), intruderReq),
+		get("/api/gatherings/not-a-uuid", intruderReq),
+		get(base+"/dashboard", intruderReq),
+		post(t, base+"/status", url.Values{"status": {"started"}}, intruderReq),
 	}
 	for i, r := range requests {
 		rec := httptest.NewRecorder()
@@ -781,9 +748,9 @@ func TestDeleteGathering(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String()+"/delete", url.Values{}, req))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/gatherings" {
-		t.Fatalf("delete status = %d %q, want 303 /gatherings", rec.Code, rec.Header().Get("Location"))
+	srv.ServeHTTP(rec, deleteReq(t, "/api/gatherings/"+g.ID.String(), req))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d (%s), want 204", rec.Code, rec.Body.String())
 	}
 
 	var count int64
@@ -805,16 +772,24 @@ func TestDeletedAccountSignedOut(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", req))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-		t.Fatalf("status = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
+	srv.ServeHTTP(rec, get("/api/gatherings", req))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
 	}
 	if rec.Header().Get("Set-Cookie") == "" {
 		t.Error("expected the stale session cookie to be cleared on the response")
 	}
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get("/api/session", req))
+	var sess apiSessionResponse
+	decode(t, rec, &sess)
+	if sess.SignedIn {
+		t.Error("deleted account still reports signed in")
+	}
 }
 
-// 大屏簽到 QR 碼 是活動設定的一個勾選項：建立與編輯都寫入，編輯表單勾回
+// 大屏簽到 QR 碼 是活動設定的一個勾選項：建立與編輯都寫入，詳情 API 回傳
 // 目前的狀態，取消勾選就關掉。
 func TestScreenQRCodeSetting(t *testing.T) {
 	db := testDB(t)
@@ -823,9 +798,9 @@ func TestScreenQRCodeSetting(t *testing.T) {
 	owner, ownerReq := signIn(t, db, "owner@example.com")
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings", url.Values{"name": {"尾牙"}, "screen_qr_code": {"1"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("create status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, post(t, "/api/gatherings", url.Values{"name": {"尾牙"}, "screen_qr_code": {"1"}}, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201", rec.Code)
 	}
 	var g model.Gathering
 	if err := db.First(&g, "owner_id = ?", owner.ID).Error; err != nil {
@@ -837,9 +812,9 @@ func TestScreenQRCodeSetting(t *testing.T) {
 
 	// A gathering created without the tick keeps the corner switched off.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings", url.Values{"name": {"不提 QR"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("bare create status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, post(t, "/api/gatherings", url.Values{"name": {"不提 QR"}}, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("bare create status = %d, want 201", rec.Code)
 	}
 	var bare model.Gathering
 	if err := db.First(&bare, "name = ?", "不提 QR").Error; err != nil {
@@ -849,21 +824,23 @@ func TestScreenQRCodeSetting(t *testing.T) {
 		t.Error("ScreenQRCode = true, want it off unless the box is ticked")
 	}
 
-	// The edit form ticks the box back from the stored setting.
+	// The detail API reports the box ticked back from the stored setting.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/edit", ownerReq))
+	srv.ServeHTTP(rec, get("/api/gatherings/"+g.ID.String(), ownerReq))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("edit form status = %d, want 200", rec.Code)
+		t.Fatalf("detail status = %d, want 200", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), `id="screen_qr_code" name="screen_qr_code" type="checkbox" value="1" checked`) {
-		t.Error("edit form did not tick 大屏簽到 QR 碼")
+	var detail apiGatheringDetail
+	decode(t, rec, &detail)
+	if !detail.ScreenQRCode {
+		t.Error("detail did not report 大屏簽到 QR 碼 ticked")
 	}
 
 	// Unticking it saves the switch off again.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String(), url.Values{"name": {"尾牙"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("update status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, "/api/gatherings/"+g.ID.String(), url.Values{"name": {"尾牙"}}, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d, want 200", rec.Code)
 	}
 	if err := db.First(&g, g.ID).Error; err != nil {
 		t.Fatalf("reload gathering: %v", err)
@@ -872,8 +849,9 @@ func TestScreenQRCodeSetting(t *testing.T) {
 		t.Error("ScreenQRCode = true after unticking the box")
 	}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings/"+g.ID.String()+"/edit", ownerReq))
-	if strings.Contains(rec.Body.String(), `name="screen_qr_code" type="checkbox" value="1" checked`) {
-		t.Error("edit form still ticks the cleared 大屏簽到 QR 碼")
+	srv.ServeHTTP(rec, get("/api/gatherings/"+g.ID.String(), ownerReq))
+	decode(t, rec, &detail)
+	if detail.ScreenQRCode {
+		t.Error("detail still reports the cleared 大屏簽到 QR 碼")
 	}
 }

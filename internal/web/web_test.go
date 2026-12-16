@@ -47,54 +47,6 @@ func TestRenderNav(t *testing.T) {
 			notWant: []string{"登出"},
 		},
 		{
-			page: "gatherings",
-			data: GatheringsView{
-				Nav:        Nav{SignedIn: true, Label: "王小明"},
-				Gatherings: []model.Gathering{{ID: gid, Name: "年終尾牙"}},
-			},
-			want: []string{`<aside class="sidebar">`, "王小明", `action="/logout"`, "登出", "年終尾牙", `href="/gatherings/new"`},
-			// A nil GatheringID must hide the sidebar's section group
-			// entirely — {{if .Nav.GatheringID}} on the [16]byte array
-			// would always be true, leaking nil-UUID links. Match the
-			// class attribute, not "side-group" alone: the stylesheet
-			// defines .side-group on every page.
-			notWant: []string{`class="side-group"`, "00000000-0000-0000-0000-000000000000"},
-		},
-		{
-			page: "gatherings",
-			data: GatheringsView{Nav: Nav{SignedIn: true, Label: "王小明"}},
-			want: []string{`<aside class="sidebar">`, "還沒有任何活動", `href="/gatherings/new"`, `href="/gatherings/import"`},
-		},
-		{
-			page: "gathering_form",
-			data: GatheringFormView{
-				Nav:         Nav{SignedIn: true, Label: "王小明"},
-				Form:        GatheringForm{Name: "年終尾牙"},
-				Action:      "/gatherings",
-				Title:       "建立活動",
-				SubmitLabel: "建立活動",
-			},
-			want: []string{`<aside class="sidebar">`, "建立活動", `action="/gatherings"`, `value="年終尾牙"`, `type="datetime-local"`, `name="text_color"`, `type="color"`, `name="fireworks_scale"`, `name="fireworks_sparks"`, `name="fireworks_spark_scale"`, `type="number"`, `name="checkin_account_label"`, `name="checkin_password_label"`},
-			// Delete and export are only rendered when editing, and only the
-			// edit form saves in place (data-stay) — creating must end up on
-			// the list.
-			notWant: []string{"刪除活動", "匯出活動資料", `data-stay="1"`},
-		},
-		{
-			page: "gathering_form",
-			data: GatheringFormView{
-				Nav:          Nav{SignedIn: true, Label: "王小明"},
-				Action:       "/gatherings/08ecb7d8-92b1-4c69-a5c5-93a0959e6f82",
-				Title:        "編輯活動",
-				SubmitLabel:  "儲存變更",
-				Stay:         true,
-				DeleteAction: "/gatherings/08ecb7d8-92b1-4c69-a5c5-93a0959e6f82/delete",
-				ExportAction: "/gatherings/08ecb7d8-92b1-4c69-a5c5-93a0959e6f82/export",
-				Error:        "結束時間必須晚於開始時間。",
-			},
-			want: []string{"編輯活動", "儲存變更", "刪除活動", "/delete", "結束時間必須晚於開始時間。", "匯出活動資料", "/export", `data-stay="1"`, "儲存中…"},
-		},
-		{
 			page: "gathering_import",
 			data: GatheringImportView{
 				Nav:      Nav{SignedIn: true, Label: "王小明"},
@@ -103,15 +55,6 @@ func TestRenderNav(t *testing.T) {
 				Problems: []string{"第 1 位賓客：請輸入賓客姓名。"},
 			},
 			want: []string{`<aside class="sidebar">`, "匯入活動", `action="/gatherings/import"`, `accept=".json,application/json"`, "無法解析 JSON 檔案", "第 1 位賓客"},
-		},
-		{
-			page: "dashboard",
-			data: DashboardView{
-				Nav:       Nav{SignedIn: true, Label: "王小明"},
-				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
-				UpdatedAt: time.Now(),
-			},
-			want: []string{"現場總覽", "年終尾牙", `href="/gatherings/` + gid.String() + `/export"`, "匯出 JSON"},
 		},
 		{
 			// 隨機生成已移到測試數據頁，賓客清單只留管理操作。
@@ -558,62 +501,6 @@ func TestDrawControlBodyFragment(t *testing.T) {
 		if strings.Contains(fragment, notWant) {
 			t.Errorf("片段不應包含 %q", notWant)
 		}
-	}
-}
-
-// 編輯表單的內容區塊同時是 API 回傳的片段：只帶標題、訊息與表單，
-// 不含容器、腳本或整頁外框，換上之後頁首與側邊欄都還在。
-func TestGatheringFormBodyFragment(t *testing.T) {
-	r, err := NewRenderer()
-	if err != nil {
-		t.Fatalf("NewRenderer: %v", err)
-	}
-	id := uuid.New()
-	action := "/gatherings/" + id.String()
-	view := GatheringFormView{
-		Form:         GatheringForm{Name: "年終尾牙"},
-		Action:       action,
-		Title:        "編輯活動",
-		SubmitLabel:  "儲存變更",
-		DeleteAction: action + "/delete",
-		Stay:         true,
-		Saved:        true,
-	}
-	fragment, err := r.Fragment("gathering_form", "gathering-form-body", view)
-	if err != nil {
-		t.Fatalf("Fragment: %v", err)
-	}
-	for _, want := range []string{
-		"已儲存。",
-		`value="年終尾牙"`,
-		`action="` + action + `"`,
-		`data-stay="1"`,
-		"儲存變更",
-		`class="save-status"`,
-		"刪除活動",
-	} {
-		if !strings.Contains(fragment, want) {
-			t.Errorf("片段缺少 %q", want)
-		}
-	}
-	for _, notWant := range []string{`id="gathering-form-body"`, "<script", `<aside class="sidebar">`, "登出"} {
-		if strings.Contains(fragment, notWant) {
-			t.Errorf("片段不應包含 %q", notWant)
-		}
-	}
-
-	// 驗證失敗的片段只帶訊息，不宣稱存檔成功。
-	view.Saved = false
-	view.Error = "請輸入活動名稱。"
-	fragment, err = r.Fragment("gathering_form", "gathering-form-body", view)
-	if err != nil {
-		t.Fatalf("Fragment: %v", err)
-	}
-	if !strings.Contains(fragment, "請輸入活動名稱。") {
-		t.Errorf("片段缺少驗證訊息")
-	}
-	if strings.Contains(fragment, "已儲存") {
-		t.Errorf("驗證失敗的片段不應顯示已儲存")
 	}
 }
 
@@ -1660,14 +1547,15 @@ func TestLayoutDarkMode(t *testing.T) {
 	}
 
 	// One page per shell: the anonymous top bar, the signed-in sidebar, and
-	// the two hidden-nav pages that bring their own header (landing 與抽獎控制).
+	// the hidden-nav draw control page that brings its own header. The
+	// landing page and other migrated pages are React and carry the theme
+	// in frontend/src instead.
 	cases := []struct {
 		page string
 		data any
 	}{
 		{"login", LoginView{}},
-		{"gatherings", GatheringsView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
-		{"landing", LandingView{Nav: Nav{Hidden: true}}},
+		{"tables", TablesView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
 		{"draw", DrawControlView{Nav: Nav{Hidden: true}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing}}},
 	}
 	for _, tc := range cases {
@@ -1767,7 +1655,7 @@ func TestThemeSwitchScript(t *testing.T) {
 		t.Fatalf("NewRenderer: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	r.Render(rec, http.StatusOK, "gatherings", GatheringsView{Nav: Nav{SignedIn: true, Label: "王小明"}})
+	r.Render(rec, http.StatusOK, "tables", TablesView{Nav: Nav{SignedIn: true, Label: "王小明"}})
 
 	const script = `
 const assert = require("node:assert/strict");

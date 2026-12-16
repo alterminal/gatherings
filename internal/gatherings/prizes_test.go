@@ -790,23 +790,3 @@ func TestDeletePrize(t *testing.T) {
 		t.Errorf("surviving prize missing: %v", err)
 	}
 }
-
-func TestDashboardLinksToPrizes(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
-	}
-
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(dashboardBase(g.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	if want := "href=\"" + prizesBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("dashboard missing prizes link %q", want)
-	}
-}

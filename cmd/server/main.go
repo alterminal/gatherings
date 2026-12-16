@@ -83,6 +83,9 @@ func run() error {
 	sessions := session.New(cfg.JWTSecret)
 	auth.NewHandler(provider, db, sessions, render).Register(mux)
 	gatherings.NewHandler(db, sessions, render).Register(mux)
+	// The React front end's hashed assets and favicon; the page routes
+	// themselves are served by the handlers above.
+	web.RegisterSPAAssets(mux)
 	// Kubernetes probes: /healthz is liveness (the process is up) and
 	// /readyz is readiness (the database answers a ping). They must be
 	// registered on this mux so they bypass the sign-in gate.

@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "local_login", "landing", "gatherings", "gathering_form", "gathering_import", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "local_login", "gathering_import", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -126,14 +126,6 @@ type LocalLoginView struct {
 	Error string // optional user-facing message explaining a failed sign-in
 }
 
-// LandingView is the data for the public landing page (/landing), the page
-// anonymous visitors are sent to. Nav is always Nav{Hidden: true}: the page
-// brings its own header and call to action, so neither the sidebar nor the
-// anonymous header frames it.
-type LandingView struct {
-	Nav
-}
-
 // CheckinView is the data for the guest self check-in page — the anonymous
 // page a check-in key's link (/checkin/{key}) opens. Exactly one of its
 // three states renders: the unknown-key card, the credential form, or the
@@ -199,88 +191,6 @@ type QRCodesView struct {
 	// BaseURL is the origin the QR link was built from, shown so the
 	// host notices before printing if they opened the page as localhost.
 	BaseURL string
-}
-
-// GatheringsView is the data for the signed-in home page: the account's
-// own gatherings.
-type GatheringsView struct {
-	Nav
-
-	Gatherings []model.Gathering
-}
-
-// GatheringForm carries the raw form values as strings so invalid input
-// can be echoed back into the form untouched. StartsAt and EndsAt use
-// the datetime-local value format (see datetimeLocal).
-type GatheringForm struct {
-	Name        string
-	Description string
-	StartsAt    string
-	EndsAt      string
-
-	// TimeZone is the IANA zone name the schedule is read and shown in,
-	// e.g. "Asia/Taipei"; blank keeps the server's local zone.
-	TimeZone string
-
-	// TextColor is the 大屏文字顏色 as a #rrggbb hex value, empty when
-	// the screen keeps its default palette.
-	TextColor string
-
-	// FireworksScale is the 中獎煙花大小 as the raw number the host typed,
-	// a multiplier of the default spread. It stays a string so an invalid
-	// submission can be echoed back untouched; blank keeps the default.
-	FireworksScale string
-
-	// FireworksSparks is the 中獎煙花火花數 as the raw number the host
-	// typed, the sparks each burst sprays; blank keeps the default.
-	FireworksSparks string
-
-	// FireworksSparkScale is the 火花大小 as the raw number the host typed,
-	// a multiplier of the stock spark; blank keeps the default.
-	FireworksSparkScale string
-
-	// ScreenQRCode is the 大屏簽到 QR 碼 switch: when ticked the projected
-	// screen shows the gathering's check-in QR in its corner.
-	ScreenQRCode bool
-
-	// CheckinAccountLabel and CheckinPasswordLabel are the 簽到頁欄位標籤,
-	// empty when the check-in page keeps its default 簽到帳號 / 簽到密碼.
-	CheckinAccountLabel  string
-	CheckinPasswordLabel string
-}
-
-// GatheringFormView drives the shared create/edit form template.
-type GatheringFormView struct {
-	Nav
-
-	Form GatheringForm
-
-	// Action is where the form posts to: /gatherings or /gatherings/{id}.
-	Action string
-	// Title and SubmitLabel differentiate create from edit.
-	Title       string
-	SubmitLabel string
-
-	// DeleteAction is set only when editing; the template renders a
-	// delete button posting there.
-	DeleteAction string
-
-	// ExportAction is set only when editing; the template renders a
-	// link downloading the gathering as JSON.
-	ExportAction string
-
-	// Error is an optional validation message shown above the fields.
-	Error string
-
-	// Stay marks the edit form, which saves over the API and swaps its
-	// refreshed body in place instead of navigating away. The create form
-	// leaves it false: once the gathering exists the host belongs on the
-	// list, not on a page that would create a second one.
-	Stay bool
-
-	// Saved marks the body re-rendered straight after a save, which shows
-	// the 已儲存 notice above the fields.
-	Saved bool
 }
 
 // GatheringImportView drives the activity import form: the upload of a
@@ -854,47 +764,6 @@ type SeatingView struct {
 	GuestTotal    int
 }
 
-// DashboardView is the data for one gathering's live dashboard: the
-// numbers the host watches at the venue.
-type DashboardView struct {
-	Nav
-
-	Gathering model.Gathering
-
-	// Guest totals and the check-in progress they imply.
-	GuestTotal     int64
-	CheckedIn      int64
-	NotCheckedIn   int64
-	CheckinPercent int64
-
-	// 座位安排按人數加總；簽到統計仍按賓客筆數計算。
-	PersonTotal    int64
-	Seated         int64
-	Unseated       int64
-	TableCount     int64
-	TotalSeats     int64
-	OverfullTables int64
-
-	// Gift ledger totals: all entries, how many carried cash, and the
-	// cash sum.
-	GiftCount     int64
-	CashGiftCount int64
-	GiftTotal     int64
-
-	// Prize tiers, the quota they add up to, and how many winners have
-	// been drawn against it.
-	PrizeCount    int64
-	PrizeQuantity int64
-	WinnerCount   int64
-
-	// RecentCheckins are the most recently checked-in guests, newest
-	// first, for the dashboard's arrival feed.
-	RecentCheckins []model.Guest
-
-	// UpdatedAt is when the page was rendered, shown as data freshness.
-	UpdatedAt time.Time
-}
-
 // DatetimeLocalLayout is the value format of <input type="datetime-local">
 // (YYYY-MM-DDTHH:MM), used both for parsing submissions and prefilling.
 const DatetimeLocalLayout = "2006-01-02T15:04"
@@ -934,6 +803,12 @@ func commaInt(i int64) string {
 // for tests.
 func checkinTimeIn(t *time.Time, zone string) string {
 	return checkinTimeInAt(t, zone, time.Now())
+}
+
+// CheckinTimeIn is the exported form of checkinTimeIn for the JSON API,
+// which serves the dashboard's arrival feed to the React front end.
+func CheckinTimeIn(t *time.Time, zone string) string {
+	return checkinTimeIn(t, zone)
 }
 
 // checkinTimeInAt drops the date while t falls on the same date as now

@@ -370,9 +370,9 @@ func TestDeleteGatheringRemovesImageFiles(t *testing.T) {
 	uploadImage(t, db, srv, g, string(model.GatheringImageCover), "封面.png", pngBytes, ownerReq)
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String()+"/delete", nil, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("delete gathering status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, deleteReq(t, "/api/gatherings/"+g.ID.String(), ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete gathering status = %d, want 204", rec.Code)
 	}
 
 	// The gathering cascade covers the image links; the files behind
