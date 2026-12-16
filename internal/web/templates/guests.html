@@ -1,7 +1,7 @@
 {{define "title"}}賓客管理 · {{.Gathering.Name}} · Gatherings{{end}}
 {{define "content"}}
 <div class="card wider">
-  <!-- 簽到、取消簽到、刪除與隨機生成都以 fetch 呼叫 API，伺服器回傳重新整理
+  <!-- 簽到、取消簽到、刪除與批量簽到都以 fetch 呼叫 API，伺服器回傳重新整理
        後的頁面內容原地換上，不再整頁跳轉；停用 JavaScript 時表單照舊提交，
        伺服器再重導回本頁。 -->
   <div id="guests-body" data-state-url="/gatherings/{{.Gathering.ID}}/guests/state">
@@ -44,14 +44,6 @@
   {{end}}
 </form>
 {{end}}
-<form class="gen-bar" data-random-guests data-action="/gatherings/{{.Gathering.ID}}/guests">
-  <label class="gen-label" for="random-guest-count">隨機生成（測試用）</label>
-  <input class="gen-count" id="random-guest-count" name="count" type="number"
-         value="10" min="1" max="100" inputmode="numeric">
-  <span class="gen-unit">位賓客</span>
-  <button class="btn-ghost compact" type="submit">生成</button>
-  <span class="gen-status" role="status"></span>
-</form>
 {{if .Guests}}
 <!-- 批量簽到：勾選的賓客一次標記簽到。勾選框以 form 屬性歸到這張表單，
      因為每一列都有自己的簽到／刪除表單，不能再嵌套一層；已簽到的賓客
@@ -106,7 +98,7 @@
 {{define "scripts"}}
 <script>
 // The guest list drives its actions through the API instead of full page
-// loads: check-in, undo check-in, delete and the random generator post with
+// loads: check-in, undo check-in, delete and the batch check-in post with
 // fetch, and the server answers with the refreshed list, which is swapped in
 // place. The forms stay the fallback when JavaScript is off: they post
 // normally and the server redirects back here.
@@ -130,21 +122,14 @@
   // every change on its own, but the list should not be swapped twice.
   let busy = false;
 
-  // swap replaces the list with the body the API sent back, keeping the
-  // random generator's count as typed. The fragment arrives escaped from
-  // html/template, so it is safe to inject.
+  // swap replaces the list with the body the API sent back. The fragment
+  // arrives escaped from html/template, so it is safe to inject.
   function swap(html) {
-    const count = body.querySelector('.gen-count');
-    const value = count ? count.value : null;
     body.innerHTML = html;
-    const next = body.querySelector('.gen-count');
-    if (next && value !== null) {
-      next.value = value;
-    }
   }
 
-  function showStatus(className, text, selector) {
-    const status = body.querySelector(selector || '.gen-status');
+  function showStatus(selector, className, text) {
+    const status = body.querySelector(selector);
     if (!status) {
       return;
     }
@@ -174,77 +159,10 @@
       .catch(() => window.location.reload());
   }
 
-  // Random guests for testing (隨機生成): posts one random name per guest to
-  // the regular create endpoint, letting the server generate the check-in
-  // account and password, then swaps in the last refreshed list instead of
-  // reloading the page.
-  const surnames = '陳林黃張李王吳劉蔡楊許鄭謝洪邱曾廖賴徐周葉蘇莊江呂何蕭羅高潘簡朱鍾游詹沈傅彭余盧'.split('');
-  const given = '志建俊雅美子怡家永淑明秀佩冠姿柏郁珮書思語芯'.split('');
-  const given2 = '豪呈宇蓁玲婷軒宏慧芬霖君瑄綺誠惠翔瑋涵蓉珊傑均'.split('');
-  const pick = (list) => list[Math.floor(Math.random() * list.length)];
-
-  const names = new Set();
-  const randomName = () => {
-    // The page no longer reloads, so the pool of unused name triples would
-    // run dry after many batches: start over rather than loop forever.
-    if (names.size >= surnames.length * given.length * given2.length) {
-      names.clear();
-    }
-    let name = '';
-    do {
-      name = pick(surnames) + pick(given) + pick(given2);
-    } while (names.has(name));
-    names.add(name);
-    return name;
-  };
-
-  async function generate(form) {
-    const count = form.querySelector('input[name="count"]');
-    const button = form.querySelector('button');
-    const total = Math.min(100, Math.max(1, parseInt(count.value, 10) || 1));
-    if (!window.confirm(`確定要新增 ${total} 位隨機賓客嗎？`)) {
-      return;
-    }
-    busy = true;
-    button.disabled = true;
-    let html = '';
-    for (let i = 0; i < total; i++) {
-      showStatus('gen-status', `生成中… ${i}/${total}`);
-      const payload = new FormData();
-      payload.append('name', randomName());
-      try {
-        const response = await fetch(withFilter(form.dataset.action), {
-          method: 'POST',
-          headers: { Accept: 'application/json' },
-          body: payload,
-        });
-        if (!response.ok) {
-          throw new Error('HTTP ' + response.status);
-        }
-        const data = await response.json();
-        if (typeof data.html === 'string') {
-          html = data.html;
-        }
-      } catch (err) {
-        busy = false;
-        if (html) {
-          swap(html);
-        } else {
-          button.disabled = false;
-        }
-        showStatus('gen-status error', `已新增 ${i} 位，第 ${i + 1} 位失敗（${err.message}）`);
-        return;
-      }
-    }
-    busy = false;
-    swap(html);
-    showStatus('gen-status ok', `已新增 ${total} 位`);
-  }
-
   // The forms are re-created with every swap, so the listeners sit on the
   // body container and catch their submits where they happen.
   body.addEventListener('submit', (event) => {
-    const form = event.target.closest('form[data-guests-form], form[data-random-guests], form[data-guests-batch]');
+    const form = event.target.closest('form[data-guests-form], form[data-guests-batch]');
     if (!form) {
       return;
     }
@@ -252,14 +170,10 @@
     if (busy) {
       return;
     }
-    if (form.matches('[data-random-guests]')) {
-      generate(form);
-      return;
-    }
     if (form.matches('[data-guests-batch]')) {
       const checked = body.querySelectorAll('input[data-guest-checkbox]:checked');
       if (!checked.length) {
-        showStatus('batch-status error', '請先勾選要簽到的賓客。', '[data-batch-status]');
+        showStatus('[data-batch-status]', 'batch-status error', '請先勾選要簽到的賓客。');
         return;
       }
       if (!window.confirm(`確定要為勾選的 ${checked.length} 位賓客簽到嗎？`)) {

@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "local_login", "landing", "gatherings", "gathering_form", "gathering_import", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "local_login", "landing", "gatherings", "gathering_form", "gathering_import", "dashboard", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -106,7 +106,7 @@ type Nav struct {
 
 	// Active names the sidebar link to highlight: one of "home",
 	// "dashboard", "edit", "images", "tables", "guests", "groups",
-	// "seating", "gifts", "prizes"; "" highlights nothing.
+	// "seating", "gifts", "prizes", "testdata"; "" highlights nothing.
 	Active string
 }
 
@@ -561,6 +561,17 @@ type PrizesView struct {
 	// empty pool), carried back by the ?draw= redirect parameter, or when
 	// an API call was refused (e.g. a blank prize name).
 	Error string
+}
+
+// TestDataView is the data for one gathering's 測試數據 page: the single
+// place holding the tools that generate demo data for a gathering (隨機
+// 賓客、隨機獎項). The page only needs the gathering those generators
+// scope to; the generators themselves run in the browser and post to the
+// existing create endpoints.
+type TestDataView struct {
+	Nav
+
+	Gathering model.Gathering
 }
 
 // ScreenView is the data for one gathering's projected screen (大屏). It

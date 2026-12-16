@@ -25,14 +25,6 @@
   </div>
 </div>
 {{with .Error}}<div class="alert" role="alert">{{.}}</div>{{end}}
-<form class="gen-bar" data-random-prizes data-action="/gatherings/{{.Gathering.ID}}/prizes">
-  <label class="gen-label" for="random-prize-count">隨機生成（測試用）</label>
-  <input class="gen-count" id="random-prize-count" name="count" type="number"
-         value="5" min="1" max="30" inputmode="numeric">
-  <span class="gen-unit">個獎項</span>
-  <button class="btn-ghost compact" type="submit">生成</button>
-  <span class="gen-status" role="status"></span>
-</form>
 {{if .Prizes}}
 <ul class="gathering-list">
   {{range .Prizes}}
@@ -120,26 +112,10 @@
   // every change on its own, but the list should not be swapped twice.
   let busy = false;
 
-  // swap replaces the list with the body the API sent back, keeping the
-  // random generator's count as typed. The fragment arrives escaped from
-  // html/template, so it is safe to inject.
+  // swap replaces the list with the body the API sent back. The fragment
+  // arrives escaped from html/template, so it is safe to inject.
   function swap(html) {
-    const count = body.querySelector('.gen-count');
-    const value = count ? count.value : null;
     body.innerHTML = html;
-    const next = body.querySelector('.gen-count');
-    if (next && value !== null) {
-      next.value = value;
-    }
-  }
-
-  function showStatus(className, text) {
-    const status = body.querySelector('.gen-status');
-    if (!status) {
-      return;
-    }
-    status.className = className;
-    status.textContent = text;
   }
 
   // call sends one action as the API call and swaps in the refreshed
@@ -164,88 +140,15 @@
       .catch(() => window.location.reload());
   }
 
-  // Random prize tiers for testing (隨機生成): posts one random tier per
-  // prize to the regular create endpoint, leaving the position blank so
-  // the server appends each tier after the current last one, then swaps
-  // in the last refreshed list instead of reloading the page.
-  const tiers = '頭獎 貳獎 參獎 肆獎 伍獎 特別獎 幸運獎 加碼獎 安慰獎 普獎'.split(' ');
-  const items = ['iPhone 17', 'iPad Air', 'AirPods Pro', 'Apple Watch', '藍牙喇叭', '行動電源',
-    '保溫杯', '咖啡機', '掃地機器人', '行李箱', '智慧手錶', '禮券 500 元',
-    '超商禮券 1000 元', '電風扇', '藍牙耳機', '氣炸鍋', '電競滑鼠', '機械鍵盤'];
-  const pick = (list) => list[Math.floor(Math.random() * list.length)];
-
-  const names = new Set();
-  const randomTier = () => {
-    // The page no longer reloads, so the pool of unused name pairs would
-    // run dry after a few batches: start over rather than loop forever.
-    if (names.size >= tiers.length * items.length) {
-      names.clear();
-    }
-    let name = '';
-    do {
-      name = pick(tiers) + ' ' + pick(items);
-    } while (names.has(name));
-    names.add(name);
-    return name;
-  };
-
-  async function generate(form) {
-    const count = form.querySelector('input[name="count"]');
-    const button = form.querySelector('button');
-    const total = Math.min(30, Math.max(1, parseInt(count.value, 10) || 1));
-    if (!window.confirm(`確定要新增 ${total} 個隨機獎項嗎？`)) {
-      return;
-    }
-    busy = true;
-    button.disabled = true;
-    let html = '';
-    for (let i = 0; i < total; i++) {
-      showStatus('gen-status', `生成中… ${i}/${total}`);
-      const payload = new URLSearchParams();
-      payload.set('name', randomTier());
-      payload.set('quantity', String(1 + Math.floor(Math.random() * 3)));
-      try {
-        const response = await fetch(form.dataset.action, {
-          method: 'POST',
-          headers: { Accept: 'application/json' },
-          body: payload,
-        });
-        if (!response.ok) {
-          throw new Error('HTTP ' + response.status);
-        }
-        const data = await response.json();
-        if (typeof data.html === 'string') {
-          html = data.html;
-        }
-      } catch (err) {
-        busy = false;
-        if (html) {
-          swap(html);
-        } else {
-          button.disabled = false;
-        }
-        showStatus('gen-status error', `已新增 ${i} 個，第 ${i + 1} 個失敗（${err.message}）`);
-        return;
-      }
-    }
-    busy = false;
-    swap(html);
-    showStatus('gen-status ok', `已新增 ${total} 個獎項`);
-  }
-
   // The forms are re-created with every swap, so the listeners sit on the
   // body container and catch their submits where they happen.
   body.addEventListener('submit', (event) => {
-    const form = event.target.closest('form[data-prizes-form], form[data-random-prizes]');
+    const form = event.target.closest('form[data-prizes-form]');
     if (!form) {
       return;
     }
     event.preventDefault();
     if (busy) {
-      return;
-    }
-    if (form.matches('[data-random-prizes]')) {
-      generate(form);
       return;
     }
     if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
