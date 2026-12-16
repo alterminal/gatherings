@@ -420,9 +420,18 @@ type GuestsView struct {
 	Gathering model.Gathering
 	Guests    []model.Guest
 
-	// CheckedInCount sums the guests with a check-in time for the header
-	// summary "已簽到 X".
+	// TotalCount and CheckedInCount summarise the whole gathering's list
+	// for the header "共 N 位賓客 · 已簽到 X", independent of any filter.
+	TotalCount     int
 	CheckedInCount int
+
+	// Query and Status hold the list's search filter as submitted, so the
+	// form keeps what the host typed across in-place refreshes.
+	Query  string
+	Status string
+
+	// Filtered is true when a search is narrowing Guests.
+	Filtered bool
 }
 
 // GuestForm carries the raw form values as strings so invalid input can
