@@ -839,26 +839,6 @@ func TestDeleteGuest(t *testing.T) {
 	}
 }
 
-func TestDashboardLinksToGuests(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
-	}
-
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(dashboardBase(g.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	if want := "href=\"" + guestsBase(g.ID) + "\""; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("dashboard missing guests link %q", want)
-	}
-}
-
 // 賓客管理頁的搜尋：以簽到帳號關鍵字（不分大小寫的部分比對）與簽到狀態
 // 篩選名單，兩者可以單獨或同時使用；頁首的總數與已簽到數仍是整場活動的
 // 統計。重新整理與操作 API 帶著同樣的 query string 時，換上的名單維持

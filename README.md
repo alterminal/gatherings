@@ -34,7 +34,7 @@
 - **資料庫**：PostgreSQL 或 SQLite（`DATABASE_DRIVER` 切換）+ GORM（啟動時 AutoMigrate）；SQLite 使用純 Go 驅動 [glebarez/sqlite](https://github.com/glebarez/sqlite)，不需 CGO
 - **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入；另有本機帳號密碼登入（`/local-login`，bcrypt）供無網路的在地啟動使用
 - **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
-- **前端**：server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。另有 `frontend/` 前後端分離前端專案（React + TypeScript + Vite，pnpm 管理，Tailwind CSS），目前為專案骨架，既有頁面尚未遷移
+- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS）。目前登入首頁、我的活動、活動建立／編輯與現場總覽由 React 以 `/api/...` JSON API 實作，其餘頁面仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
 - **QR Code**：[go-qrcode](https://github.com/skip2/go-qrcode)（產生簽到連結的 QR PNG）
 
 ## 快速開始
@@ -78,9 +78,11 @@ go run ./cmd/server
 cd frontend
 pnpm install
 pnpm dev      # 開發伺服器，預設 http://localhost:5173
-pnpm build    # 型別檢查與正式建置
+pnpm build    # 型別檢查與正式建置，輸出到 frontend/dist
 pnpm lint     # Oxlint 檢查
 ```
+
+Go 伺服器以 `go:embed` 內嵌 `frontend/dist` 並直接提供（`index.html` 走 SPA 路由、`/assets/` 是帶雜湊檔名的靜態檔）；尚未建置前端時 `go build` 仍可通過，瀏覽器會看到提示先執行 `pnpm build` 的頁面。本機要看到完整前端請先 `cd frontend && pnpm build`，再回根目錄 `go run ./cmd/server`，開啟 `http://localhost:3000`；建置後改前端原始碼要重新 `pnpm build` 才會反映到 Go 伺服器。
 
 ### Docker 部署
 
@@ -129,18 +131,22 @@ kubectl -n gatherings rollout status deploy/gatherings
 
 | 路由 | 行為 |
 |---|---|
-| `GET /` 、 `GET /gatherings` | 我的活動列表（未登入轉址到 `/login`） |
-| `GET /gatherings/new` 、 `POST /gatherings` | 建立／提交新活動 |
-| `GET /gatherings/{id}/edit` 、 `POST /gatherings/{id}` | 編輯／更新自己的活動（非本人或不存在回 404） |
-| `POST /gatherings/{id}/delete` | 刪除自己的活動（一併刪除其圖片與圖片檔案） |
+| `GET /` 、 `GET /gatherings` | 我的活動列表（React SPA；未登入由前端轉到 `/landing`，資料來自 `GET /api/gatherings`） |
+| `GET /landing` | 登入首頁（React SPA；已登入者由前端轉回 `/`） |
+| `GET /gatherings/new` | 建立活動表單（React SPA，送出 `POST /api/gatherings`） |
+| `GET /gatherings/{id}/edit` | 編輯活動表單（React SPA，非本人或不存在由 API 回 404） |
+| `GET /api/session` | 登入狀態：`{"signedIn":bool,"label":string}`；匿名者不算錯誤 |
+| `GET /api/gatherings` 、 `POST /api/gatherings` | 我的活動 JSON 列表與新增活動：欄位與驗證同原本表單，成功回 201 與活動內容，驗證失敗回 422 `{"error":"..."}`；未登入回 401 |
+| `GET /api/gatherings/{id}` 、 `PUT ...` 、 `DELETE ...` | 單一活動的讀取／更新／刪除（非本人或不存在回 404；刪除一併刪除其圖片與圖片檔案） |
+| `GET /api/gatherings/{id}/dashboard` | 現場總覽 JSON：活動狀態、簽到進度、座位入座與超額桌次、禮金合計、獎項名額與最新簽到名單 |
+| `POST /api/gatherings/{id}/status` | 切換活動狀態為未開始／已開始／抽獎中／已結束；非法值回 404 |
 | `GET /gatherings/{id}/images` | 活動圖片頁：上傳封面／簽到頁背景／大屏背景，依用途分區列出已上傳圖片與縮圖（非本人或不存在回 404） |
 | `POST /gatherings/{id}/images` | 上傳一張圖片：用途必填，檔案需為 PNG／JPEG／WebP／GIF（以內容偵測，不信任瀏覽器宣告）且不大於 10 MB；封面重新上傳會取代舊封面（非本人或不存在回 404） |
 | `GET /gatherings/{id}/images/{imageID}` | 讀取圖片位元組供縮圖顯示（非本人、非該活動的圖片或不存在回 404；回應帶 `X-Content-Type-Options: nosniff`） |
 | `POST /gatherings/{id}/images/{imageID}/delete` | 刪除一張圖片及其檔案（非本人或不存在回 404） |
 | `GET /gatherings/{id}/tables` 等 | 桌次管理：列表、新增（單筆與批量）、編輯、刪除（非本人或不存在回 404） |
 | `GET /gatherings/{id}/groups` 等 | 賓客群組管理：列表（依主辦方排定的順序）、新增、編輯、刪除（同名群組回 422；刪除時獎品的限定群組一併改回所有人）、勾選成員、以 ↑ ↓ 調整順序（`POST .../groups/{groupID}/move`，方向 `up`／`down`，推到兩端時不變動；非本人或不存在回 404） |
-| `GET /gatherings/{id}/dashboard` | 現場總覽：切換活動狀態、簽到進度、座位入座與超額桌次、禮金合計、獎項名額與最新簽到名單（非本人或不存在回 404） |
-| `POST /gatherings/{id}/status` | 切換活動狀態為未開始／已開始／抽獎中／已結束；非法值回 404（非本人或不存在回 404） |
+| `GET /gatherings/{id}/dashboard`（React SPA ↗ `GET /api/gatherings/{id}/dashboard`） | 現場總覽（已遷移至 React，見上方 API 列） |
 | `GET /gatherings/{id}/guests` 等 | 賓客管理：列表（含簽到帳號與明文簽到密碼；可用 `q` 以簽到帳號關鍵字不分大小寫部分比對，`status` 取 `checked-in` 或 `not-checked-in` 篩選簽到狀態，兩者可並用）、新增（帳號與密碼可留空自動產生）、編輯、刪除（非本人或不存在回 404） |
 | `POST /gatherings/{id}/guests/checkin` | 批量簽到：以重複的 `guest_id` 欄位提交勾選的賓客，一次全部標記為已簽到（同一時間）；已簽到者保留原時間，不屬於此活動的 ID 忽略，空勾選不變更任何資料（非本人或不存在回 404） |
 | `GET/POST /gatherings/{id}/guests/import` 、 `GET .../import/template` | 賓客批量匯入：上傳 .xlsx 名單（姓名必填，帳號與密碼可留空自動產生，桌次填既有桌次名稱可同時入座）一次建立多位賓客；任一列有誤整批不匯入並列出列號；template 下載匯入範本 |
@@ -237,6 +243,7 @@ kubectl -n gatherings rollout status deploy/gatherings
 
 ```
 cmd/server/main.go            # 組裝 config、DB、handlers，啟動 HTTP server
+frontend/                     # React 前端專案（React + TypeScript + Vite + Tailwind CSS，pnpm 管理）；dist/ 由 go:embed 內嵌
 internal/config/              # .env 載入與環境變數驗證
 internal/database/            # 依 DATABASE_DRIVER 開啟 PostgreSQL／SQLite 連線，統一兩者的約束違反錯誤判斷
 internal/auth/                # OIDC 流程、callback 處理、帳號佈建

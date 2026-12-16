@@ -1,1 +1,20 @@
 @import 'tailwindcss';
+
+/* 深色模式由 html[data-theme="dark"] 驅動（由 index.html 的前置腳本與
+   src/theme.ts 設定，與 Go 頁面的主題鍵共用），不用 Tailwind 預設的
+   prefers-color-scheme 變體。 */
+@custom-variant dark (&:where(html[data-theme='dark'], html[data-theme='dark'] *));
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  html[data-theme='dark'] {
+    color-scheme: dark;
+  }
+  body {
+    margin: 0;
+    font-family:
+      -apple-system, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+  }
+}

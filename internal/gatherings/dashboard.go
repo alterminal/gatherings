@@ -1,27 +1,15 @@
 package gatherings
 
-// This file serves the dashboard (現場總覽) of one of the account's
-// gatherings: the numbers the host watches while the event runs. It only
-// reports statistics for now; the on-site controls (opening check-in,
-// running the draw) will grow here.
+// This file loads the statistics shown on the dashboard (現場總覽) of one
+// of the account's gatherings; the JSON API in api.go serves them to the
+// React front end.
 
 import (
-	"net/http"
+	"context"
 	"time"
 
-	"github.com/google/uuid"
-
 	"gatherings/internal/model"
-	"gatherings/internal/web"
 )
-
-// registerDashboardRoutes mounts the dashboard route on mux. It nests
-// under /gatherings/{id} and reuses the {id} segment name the gathering
-// routes already registered.
-func (h *Handler) registerDashboardRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /gatherings/{id}/dashboard", h.dashboard)
-	mux.HandleFunc("POST /gatherings/{id}/status", h.updateStatus)
-}
 
 // 簽到與受邀數按賓客筆數計算；座位統計獨立加總 PersonCount。
 type dashboardGuests struct {
@@ -49,69 +37,61 @@ type dashboardPrizes struct {
 	WinnerCount int64
 }
 
-// dashboard renders the gathering's live statistics: check-in progress,
-// seating, the gift ledger and the prize quota, plus the latest
-// arrivals.
-func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
+// dashboardStats is one gathering's live statistics: check-in progress,
+// seating, the gift ledger and the prize quota, plus the latest arrivals.
+type dashboardStats struct {
+	Guests         dashboardGuests
+	Tables         dashboardTables
+	Gifts          dashboardGifts
+	Prizes         dashboardPrizes
+	OverfullTables int64
+	RecentCheckins []model.Guest
+	UpdatedAt      time.Time
+}
 
-	var guests dashboardGuests
+// loadDashboard reads the dashboard statistics for one gathering.
+func (h *Handler) loadDashboard(ctx context.Context, g *model.Gathering) (dashboardStats, error) {
+	var stats dashboardStats
+
 	err := h.db.WithContext(ctx).Model(&model.Guest{}).
 		Where("gathering_id = ?", g.ID).
 		Select("COUNT(*) AS guest_total, COUNT(checkin_at) AS checked_in, COALESCE(SUM(person_count), 0) AS person_total, COALESCE(SUM(CASE WHEN table_id IS NOT NULL THEN person_count ELSE 0 END), 0) AS seated").
-		Scan(&guests).Error
+		Scan(&stats.Guests).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return stats, err
 	}
 
-	var tables dashboardTables
 	err = h.db.WithContext(ctx).Model(&model.Table{}).
 		Where("gathering_id = ?", g.ID).
 		Select("COUNT(*) AS table_count, COALESCE(SUM(seats), 0) AS total_seats").
-		Scan(&tables).Error
+		Scan(&stats.Tables).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return stats, err
 	}
 
-	var gifts dashboardGifts
 	err = h.db.WithContext(ctx).Model(&model.Gift{}).
 		Where("gathering_id = ?", g.ID).
 		Select("COUNT(*) AS gift_count, COUNT(amount) AS cash_gift_count, COALESCE(SUM(amount), 0) AS gift_total").
-		Scan(&gifts).Error
+		Scan(&stats.Gifts).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return stats, err
 	}
 
-	var prizes dashboardPrizes
 	err = h.db.WithContext(ctx).Model(&model.Prize{}).
 		Where("gathering_id = ?", g.ID).
 		Select("COUNT(*) AS prize_count, COALESCE(SUM(quantity), 0) AS prize_quantity").
-		Scan(&prizes).Error
+		Scan(&stats.Prizes).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return stats, err
 	}
 	err = h.db.WithContext(ctx).Model(&model.Winner{}).
 		Where("gathering_id = ?", g.ID).
-		Count(&prizes.WinnerCount).Error
+		Count(&stats.Prizes.WinnerCount).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return stats, err
 	}
 
 	// 入座人數合計超過座位數時僅提示，不視為無效安排。
-	var overfull int64
 	err = h.db.WithContext(ctx).Raw(`
 		SELECT COUNT(*) FROM (
 			SELECT t.id
@@ -120,81 +100,20 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) {
 			WHERE t.gathering_id = ?
 			GROUP BY t.id, t.seats
 			HAVING COALESCE(SUM(gu.person_count), 0) > t.seats
-		) AS overfull`, g.ID).Scan(&overfull).Error
+		) AS overfull`, g.ID).Scan(&stats.OverfullTables).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return stats, err
 	}
 
-	var recent []model.Guest
 	err = h.db.WithContext(ctx).
 		Where("gathering_id = ? AND checkin_at IS NOT NULL", g.ID).
 		Order("checkin_at DESC").
 		Limit(6).
-		Find(&recent).Error
+		Find(&stats.RecentCheckins).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return stats, err
 	}
 
-	view := web.DashboardView{
-		Nav:            h.navGathering(acc, g, "dashboard"),
-		Gathering:      *g,
-		GuestTotal:     guests.GuestTotal,
-		CheckedIn:      guests.CheckedIn,
-		NotCheckedIn:   guests.GuestTotal - guests.CheckedIn,
-		PersonTotal:    guests.PersonTotal,
-		Seated:         guests.Seated,
-		Unseated:       guests.PersonTotal - guests.Seated,
-		TableCount:     tables.TableCount,
-		TotalSeats:     tables.TotalSeats,
-		OverfullTables: overfull,
-		GiftCount:      gifts.GiftCount,
-		CashGiftCount:  gifts.CashGiftCount,
-		GiftTotal:      gifts.GiftTotal,
-		PrizeCount:     prizes.PrizeCount,
-		PrizeQuantity:  prizes.PrizeQuantity,
-		WinnerCount:    prizes.WinnerCount,
-		RecentCheckins: recent,
-		UpdatedAt:      time.Now(),
-	}
-	if guests.GuestTotal > 0 {
-		view.CheckinPercent = guests.CheckedIn * 100 / guests.GuestTotal
-	}
-	h.render.Render(w, http.StatusOK, "dashboard", view)
-}
-
-// dashboardPath is the dashboard page of one gathering.
-func dashboardPath(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/dashboard"
-}
-
-// updateStatus switches the gathering's lifecycle status from the
-// dashboard's status controls. The posted value must be one of the
-// model's statuses; anything else is tampering and gets a plain 404,
-// like the other select-driven routes. Transitions are unrestricted so
-// the host can correct a mistaken start or end.
-func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	status := model.GatheringStatus(r.FormValue("status"))
-	switch status {
-	case model.GatheringNotStarted, model.GatheringStarted, model.GatheringDrawing, model.GatheringEnded:
-	default:
-		http.NotFound(w, r)
-		return
-	}
-	if g.Status != status {
-		if err := h.db.WithContext(r.Context()).Model(g).Update("status", status).Error; err != nil {
-			h.serverError(w, r, acc)
-			return
-		}
-	}
-	http.Redirect(w, r, dashboardPath(g.ID), http.StatusSeeOther)
+	stats.UpdatedAt = time.Now()
+	return stats, nil
 }

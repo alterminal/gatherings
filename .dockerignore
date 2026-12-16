@@ -14,6 +14,11 @@ Dockerfile
 docker-compose.yml
 .dockerignore
 
+# Front end dependencies and local build output: the image installs and
+# builds them in its own node stage from package.json and pnpm-lock.yaml.
+frontend/node_modules
+frontend/dist
+
 # Local SQLite databases (DATABASE_DRIVER=sqlite)
 *.db
 *.db-shm

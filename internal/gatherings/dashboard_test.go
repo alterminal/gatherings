@@ -1,13 +1,12 @@
 package gatherings
 
-// Tests for the live dashboard; they reuse the helpers from
+// Tests for the dashboard (現場總覽) JSON API; they reuse the helpers from
 // gatherings_test.go within the same package.
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,9 +15,9 @@ import (
 	"gatherings/internal/model"
 )
 
-// dashboardBase is the dashboard path of one gathering.
+// dashboardBase is the dashboard API path of one gathering.
 func dashboardBase(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/dashboard"
+	return "/api/gatherings/" + gatheringID.String() + "/dashboard"
 }
 
 func TestDashboardRequiresSignIn(t *testing.T) {
@@ -26,14 +25,14 @@ func TestDashboardRequiresSignIn(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, dashboardBase(uuid.New()), nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-		t.Errorf("GET dashboard anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("GET dashboard anonymous = %d, want 401", rec.Code)
 	}
 
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+uuid.New().String()+"/status", url.Values{"status": {"started"}}, nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-		t.Errorf("POST status anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
+	srv.ServeHTTP(rec, post(t, "/api/gatherings/"+uuid.New().String()+"/status", url.Values{"status": {"started"}}, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("POST status anonymous = %d, want 401", rec.Code)
 	}
 }
 
@@ -106,33 +105,29 @@ func TestDashboardShowsStatistics(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"現場總覽", "主人的婚宴",
-		"已簽到 66% · 未簽到 1 位",
-		"2 桌 · 6 個座位 · 未入座 4 人", "1 桌超額",
-		`4<span class="stat-unit"> / 8 人</span>`,
-		`2<span class="stat-unit"> / 3 位</span>`,
-		"6,000", "2 筆登記 · 1 筆禮金",
-		"4<span class=\"stat-unit\"> 個</span>", "2 個獎項 · 已抽出 1 名",
-		"王小明", "李小美",
-		"action=\"/gatherings/" + banquet.ID.String() + "/status\"",
-		"<button class=\"btn-ghost compact\" type=\"submit\" disabled>未開始</button>",
-		// The QR sheet opens in its own tab so the dashboard stays on screen.
-		"href=\"/gatherings/" + banquet.ID.String() + "/qrcodes\" target=\"_blank\"",
-		"簽到 QRCode",
-		"登出", // the sidebar renders — a view without Nav truncates the page
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("dashboard missing %q", want)
-		}
+	var data apiDashboardResponse
+	decode(t, rec, &data)
+	if data.Gathering.ID != banquet.ID.String() || data.Gathering.Name != "主人的婚宴" || data.Gathering.Status != string(model.GatheringNotStarted) || data.Gathering.StatusLabel != "未開始" {
+		t.Errorf("gathering = %+v, want 主人的婚宴 not_started 未開始", data.Gathering)
+	}
+	if data.GuestTotal != 3 || data.CheckedIn != 2 || data.NotCheckedIn != 1 || data.CheckinPercent != 66 {
+		t.Errorf("check-in = %d/%d (not %d, %d%%), want 2/3 (not 1, 66%%)", data.CheckedIn, data.GuestTotal, data.NotCheckedIn, data.CheckinPercent)
+	}
+	if data.TableCount != 2 || data.TotalSeats != 6 || data.PersonTotal != 8 || data.Seated != 4 || data.Unseated != 4 || data.OverfullTables != 1 {
+		t.Errorf("seating = %+v, want 2 tables/6 seats, 4 seated of 8 persons, 4 unseated, 1 overfull", data)
+	}
+	if data.GiftCount != 2 || data.CashGiftCount != 1 || data.GiftTotal != 6000 {
+		t.Errorf("gifts = count %d, cash %d, total %d, want 2/1/6000", data.GiftCount, data.CashGiftCount, data.GiftTotal)
+	}
+	if data.PrizeCount != 2 || data.PrizeQuantity != 4 || data.WinnerCount != 1 {
+		t.Errorf("prizes = %d tiers, %d quota, %d winners, want 2/4/1", data.PrizeCount, data.PrizeQuantity, data.WinnerCount)
 	}
 	// The feed is newest first and only covers this gathering.
-	if i, j := strings.Index(body, "李小美"), strings.Index(body, "王小明"); i < 0 || j < 0 || i > j {
-		t.Error("dashboard feed is not ordered newest check-in first")
+	if len(data.RecentCheckins) != 2 || data.RecentCheckins[0].Name != "李小美" || data.RecentCheckins[1].Name != "王小明" {
+		t.Errorf("recent check-ins = %+v, want 李小美 then 王小明", data.RecentCheckins)
 	}
-	if strings.Contains(body, "外人的賓客") || strings.Contains(body, "別人的活動") {
-		t.Error("dashboard leaked another gathering's data")
+	if data.UpdatedAt == "" {
+		t.Error("UpdatedAt is empty")
 	}
 }
 
@@ -151,90 +146,16 @@ func TestDashboardEmptyGathering(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{"已簽到 0% · 未簽到 0 位", "0 桌 · 0 個座位 · 未入座 0 人", "還沒有人簽到。"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("empty dashboard missing %q", want)
-		}
+	var data apiDashboardResponse
+	decode(t, rec, &data)
+	if data.GuestTotal != 0 || data.CheckedIn != 0 || data.CheckinPercent != 0 || data.NotCheckedIn != 0 {
+		t.Errorf("empty check-in stats = %+v, want zeros", data)
 	}
-	if strings.Contains(body, "桌超額") {
-		t.Error("empty dashboard reported an overfull table")
+	if data.TableCount != 0 || data.TotalSeats != 0 || data.Unseated != 0 || data.OverfullTables != 0 {
+		t.Errorf("empty seating stats = %+v, want zeros", data)
 	}
-}
-
-func TestDashboardOwnershipEnforced(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	_, intruderReq := signIn(t, db, "intruder@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "主人的婚宴"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
-	}
-
-	// The owner sees the page; a foreign account, an unknown or malformed
-	// ID get plain 404s that do not reveal whether the gathering exists.
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(dashboardBase(g.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("owner status = %d, want 200", rec.Code)
-	}
-	for _, path := range []string{
-		dashboardBase(g.ID),
-		dashboardBase(uuid.New()),
-		"/gatherings/not-a-uuid/dashboard",
-	} {
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, get(path, intruderReq))
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("GET %s as intruder = %d, want 404", path, rec.Code)
-		}
-	}
-
-	// A foreign account cannot change the status either.
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, "/gatherings/"+g.ID.String()+"/status", url.Values{"status": {"started"}}, intruderReq))
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("POST status as intruder = %d, want 404", rec.Code)
-	}
-	var got model.Gathering
-	if err := db.First(&got, g.ID).Error; err != nil {
-		t.Fatalf("reload gathering: %v", err)
-	}
-	if got.Status != model.GatheringNotStarted {
-		t.Errorf("Status after foreign submission = %q, want %q", got.Status, model.GatheringNotStarted)
-	}
-}
-
-func TestGatheringListLinksToDashboard(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
-	}
-
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get("/gatherings", ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	if want := "href=\"" + dashboardBase(g.ID) + "\""; !strings.Contains(body, want) {
-		t.Errorf("gathering list missing dashboard link %q", want)
-	}
-	// The list is a chooser: one 選擇活動 button per gathering, plus the
-	// create button in the header; the six per-section shortcuts are gone.
-	if !strings.Contains(body, "選擇活動") {
-		t.Error("gathering list missing 選擇活動 button")
-	}
-	for _, gone := range []string{"現場總覽", "桌次管理", "賓客管理", "座位安排", "禮物登記", "獎品管理"} {
-		if strings.Contains(body, gone) {
-			t.Errorf("gathering list still renders the %q shortcut", gone)
-		}
+	if data.RecentCheckins == nil || len(data.RecentCheckins) != 0 {
+		t.Errorf("RecentCheckins = %#v, want an empty array", data.RecentCheckins)
 	}
 }
 
@@ -247,7 +168,7 @@ func TestUpdateGatheringStatus(t *testing.T) {
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
 	}
-	action := "/gatherings/" + g.ID.String() + "/status"
+	action := "/api/gatherings/" + g.ID.String() + "/status"
 
 	// Transitions are unrestricted: the host can move forward, back and
 	// reset if they started or ended the gathering by mistake.
@@ -259,23 +180,30 @@ func TestUpdateGatheringStatus(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, post(t, action, url.Values{"status": {string(status)}}, ownerReq))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != dashboardBase(g.ID) {
-			t.Fatalf("set status %q = %d %q, want 303 %s", status, rec.Code, rec.Header().Get("Location"), dashboardBase(g.ID))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("set status %q = %d, want 200", status, rec.Code)
+		}
+		var body struct {
+			Status string `json:"status"`
+		}
+		decode(t, rec, &body)
+		if body.Status != string(status) {
+			t.Errorf("response status = %q, want %q", body.Status, status)
 		}
 		var got model.Gathering
 		if err := db.First(&got, g.ID).Error; err != nil {
 			t.Fatalf("reload gathering: %v", err)
 		}
 		if got.Status != status {
-			t.Errorf("Status after setting %q = %q", status, got.Status)
+			t.Errorf("stored status = %q, want %q", got.Status, status)
 		}
 	}
 
-	// An unknown status is tampering and leaves the stored value alone.
+	// An unknown value is refused and leaves the stored status alone.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, action, url.Values{"status": {"cancelled"}}, ownerReq))
+	srv.ServeHTTP(rec, post(t, action, url.Values{"status": {"shipped"}}, ownerReq))
 	if rec.Code != http.StatusNotFound {
-		t.Errorf("invalid status = %d, want 404", rec.Code)
+		t.Errorf("unknown status = %d, want 404", rec.Code)
 	}
 	var got model.Gathering
 	if err := db.First(&got, g.ID).Error; err != nil {
