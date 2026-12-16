@@ -62,6 +62,44 @@ export interface DashboardData {
   recentCheckins: CheckinEntry[]
 }
 
+export interface GatheringPageInfo {
+  id: string
+  name: string
+}
+
+export interface ImageItem {
+  id: string
+  name: string
+  contentType: string
+  size: number
+  url: string
+}
+
+export interface ImageGroup {
+  type: string
+  label: string
+  images: ImageItem[]
+}
+
+export interface ImagesData {
+  gathering: GatheringPageInfo
+  count: number
+  groups: ImageGroup[]
+}
+
+export interface TableItem {
+  id: string
+  name: string
+  seats: number
+  position: number
+}
+
+export interface TablesData {
+  gathering: GatheringPageInfo
+  tables: TableItem[]
+  totalSeats: number
+}
+
 export class ApiError extends Error {
   status: number
 
@@ -141,5 +179,33 @@ export const api = {
       method: 'POST',
       headers: formHeaders,
       body: new URLSearchParams({ status }).toString(),
+    }),
+  images: (id: string) => request<ImagesData>(`/api/gatherings/${id}/images`),
+  uploadImage: (id: string, form: FormData) =>
+    request<void>(`/api/gatherings/${id}/images`, { method: 'POST', body: form }),
+  deleteImage: (id: string, imageId: string) =>
+    request<void>(`/api/gatherings/${id}/images/${imageId}`, { method: 'DELETE' }),
+  tables: (id: string) => request<TablesData>(`/api/gatherings/${id}/tables`),
+  getTable: (id: string, tableId: string) =>
+    request<TableItem>(`/api/gatherings/${id}/tables/${tableId}`),
+  createTable: (id: string, body: string) =>
+    request<TableItem>(`/api/gatherings/${id}/tables`, {
+      method: 'POST',
+      headers: formHeaders,
+      body,
+    }),
+  updateTable: (id: string, tableId: string, body: string) =>
+    request<TableItem>(`/api/gatherings/${id}/tables/${tableId}`, {
+      method: 'PUT',
+      headers: formHeaders,
+      body,
+    }),
+  deleteTable: (id: string, tableId: string) =>
+    request<void>(`/api/gatherings/${id}/tables/${tableId}`, { method: 'DELETE' }),
+  batchTables: (id: string, body: string) =>
+    request<{ created: number }>(`/api/gatherings/${id}/tables/batch`, {
+      method: 'POST',
+      headers: formHeaders,
+      body,
     }),
 }

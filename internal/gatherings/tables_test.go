@@ -1,6 +1,6 @@
 package gatherings
 
-// Tests for the table management pages; they reuse the helpers from
+// Tests for the table management JSON API; they reuse the helpers from
 // gatherings_test.go within the same package.
 
 import (
@@ -9,27 +9,34 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"gatherings/internal/model"
 )
 
-// tablesBase is the table management path of one gathering.
+// tablesBase is the table management API path of one gathering.
 func tablesBase(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/tables"
+	return "/api/gatherings/" + gatheringID.String() + "/tables"
 }
 
 func TestTablesRequireSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
 	base := tablesBase(uuid.New())
+	id := uuid.New().String()
 
-	for _, path := range []string{base, base + "/new", base + "/batch"} {
+	for _, r := range []*http.Request{
+		get(base, nil),
+		post(t, base, url.Values{"name": {"主桌"}, "seats": {"10"}}, nil),
+		post(t, base+"/batch", url.Values{"template": {"第{n}桌"}, "count": {"2"}, "seats": {"10"}}, nil),
+		get(base+"/"+id, nil),
+		put(t, base+"/"+id, url.Values{"name": {"主桌"}, "seats": {"10"}}, nil),
+		deleteReq(t, base+"/"+id, nil),
+	} {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-			t.Errorf("GET %s anonymous = %d %q, want 303 /landing", path, rec.Code, rec.Header().Get("Location"))
+		srv.ServeHTTP(rec, r)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous = %d, want 401", r.Method, r.URL.Path, rec.Code)
 		}
 	}
 }
@@ -69,23 +76,25 @@ func TestTablesListSortedAndIsolated(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{"主人的婚宴", "共 3 桌", "總座位數 32 座", tablesBase(banquet.ID) + "/new"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("table list missing %q", want)
+	var payload apiTablesResponse
+	decode(t, rec, &payload)
+	if payload.Gathering.Name != "主人的婚宴" {
+		t.Errorf("gathering name = %q, want 主人的婚宴", payload.Gathering.Name)
+	}
+	if payload.TotalSeats != 32 {
+		t.Errorf("totalSeats = %d, want 32", payload.TotalSeats)
+	}
+	if len(payload.Tables) != 3 {
+		t.Fatalf("tables = %d, want 3", len(payload.Tables))
+	}
+	for i, want := range []string{"主桌", "第二桌", "第三桌"} {
+		if payload.Tables[i].Name != want {
+			t.Errorf("table[%d] = %q, want %q", i, payload.Tables[i].Name, want)
 		}
 	}
-	last := 0
-	for _, name := range []string{"主桌", "第二桌", "第三桌"} {
-		i := strings.Index(body, name)
-		if i < 0 || i < last {
-			t.Errorf("table %q out of order or missing (index %d, previous %d)", name, i, last)
-		}
-		last = i
-	}
-	for _, leak := range []string{"尾牙的桌", "外人的桌"} {
-		if strings.Contains(body, leak) {
-			t.Errorf("table list leaked %q from another gathering", leak)
+	for _, tbl := range payload.Tables {
+		if tbl.Name == "尾牙的桌" || tbl.Name == "外人的桌" {
+			t.Errorf("table list leaked %q from another gathering", tbl.Name)
 		}
 	}
 }
@@ -115,15 +124,17 @@ func TestCreateTableAppendsPosition(t *testing.T) {
 	form := url.Values{"name": {"第二桌"}, "seats": {"10"}, "position": {""}}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, tablesBase(banquet.ID), form, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tablesBase(banquet.ID) {
-		t.Fatalf("create status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), tablesBase(banquet.ID))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d %q, want 201", rec.Code, rec.Body.String())
+	}
+	var created apiTable
+	decode(t, rec, &created)
+	if created.Name != "第二桌" || created.Seats != 10 || created.Position != 4 {
+		t.Errorf("created = %+v, want 第二桌 10 seats position 4", created)
 	}
 	var got model.Table
 	if err := db.First(&got, "gathering_id = ? AND name = ?", banquet.ID, "第二桌").Error; err != nil {
 		t.Fatalf("load created table: %v", err)
-	}
-	if got.Seats != 10 {
-		t.Errorf("Seats = %d, want 10", got.Seats)
 	}
 	if got.Position != 4 {
 		t.Errorf("Position = %d, want 4 (max + 1)", got.Position)
@@ -133,18 +144,12 @@ func TestCreateTableAppendsPosition(t *testing.T) {
 	form = url.Values{"name": {"第一桌"}, "seats": {"8"}, "position": {""}}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, tablesBase(fresh.ID), form, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("first-table create status = %d, want 303", rec.Code)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first-table create status = %d, want 201", rec.Code)
 	}
-	// A dest fresh from the banquet query above would carry that table's
-	// ID into the WHERE clause (GORM merges a set primary key on First),
-	// so query into a clean value.
-	var first model.Table
-	if err := db.First(&first, "gathering_id = ? AND name = ?", fresh.ID, "第一桌").Error; err != nil {
-		t.Fatalf("load first table: %v", err)
-	}
-	if first.Position != 1 {
-		t.Errorf("first table Position = %d, want 1", first.Position)
+	decode(t, rec, &created)
+	if created.Position != 1 {
+		t.Errorf("first table Position = %d, want 1", created.Position)
 	}
 }
 
@@ -210,13 +215,8 @@ func TestCreateTableValidation(t *testing.T) {
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
 		}
-		body := rec.Body.String()
-		if !strings.Contains(body, tc.error) {
-			t.Errorf("%s: body missing error %q", tc.name, tc.error)
-		}
-		// The submitted name is echoed back so the user does not retype it.
-		if name := tc.form.Get("name"); name != "" && utf8.RuneCountInString(name) <= 255 && !strings.Contains(body, name) {
-			t.Errorf("%s: body missing echoed name %q", tc.name, name)
+		if msg := apiError(t, rec); !strings.Contains(msg, tc.error) {
+			t.Errorf("%s: error %q, want it to contain %q", tc.name, msg, tc.error)
 		}
 	}
 
@@ -246,23 +246,20 @@ func TestBatchCreateTables(t *testing.T) {
 		t.Fatalf("seed head table: %v", err)
 	}
 
-	// The blank form prefills the common name template.
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(tablesBase(banquet.ID)+"/batch", ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("batch form status = %d, want 200", rec.Code)
-	}
-	if body := rec.Body.String(); !strings.Contains(body, `value="第{n}桌"`) {
-		t.Errorf("batch form missing prefilled template")
-	}
-
 	// A batch appends after the gathering's last position and renders {n}
 	// to consecutive ordinals from the start number.
 	form := url.Values{"template": {"第{n}桌"}, "start": {"2"}, "count": {"3"}, "seats": {"10"}}
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, tablesBase(banquet.ID)+"/batch", form, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tablesBase(banquet.ID) {
-		t.Fatalf("batch create status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), tablesBase(banquet.ID))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("batch create status = %d %q, want 201", rec.Code, rec.Body.String())
+	}
+	var batchResult struct {
+		Created int `json:"created"`
+	}
+	decode(t, rec, &batchResult)
+	if batchResult.Created != 3 {
+		t.Errorf("created = %d, want 3", batchResult.Created)
 	}
 	var tables []model.Table
 	if err := db.Where("gathering_id = ?", banquet.ID).Order("position ASC").Find(&tables).Error; err != nil {
@@ -293,8 +290,8 @@ func TestBatchCreateTables(t *testing.T) {
 	form = url.Values{"template": {"{n} 號桌"}, "start": {""}, "count": {"2"}, "seats": {"8"}}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, tablesBase(fresh.ID)+"/batch", form, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("fresh batch status = %d, want 303", rec.Code)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("fresh batch status = %d, want 201", rec.Code)
 	}
 	var freshTables []model.Table
 	if err := db.Where("gathering_id = ?", fresh.ID).Order("position ASC").Find(&freshTables).Error; err != nil {
@@ -397,13 +394,8 @@ func TestBatchCreateTableValidation(t *testing.T) {
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
 		}
-		body := rec.Body.String()
-		if !strings.Contains(body, tc.error) {
-			t.Errorf("%s: body missing error %q", tc.name, tc.error)
-		}
-		// The submitted template is echoed back so the user does not retype it.
-		if tmpl := tc.form.Get("template"); utf8.RuneCountInString(tmpl) <= 255 && !strings.Contains(body, tmpl) {
-			t.Errorf("%s: body missing echoed template %q", tc.name, tmpl)
+		if msg := apiError(t, rec); !strings.Contains(msg, tc.error) {
+			t.Errorf("%s: error %q, want it to contain %q", tc.name, msg, tc.error)
 		}
 	}
 
@@ -430,53 +422,48 @@ func TestEditAndUpdateTable(t *testing.T) {
 		t.Fatalf("create table: %v", err)
 	}
 
-	// The edit form is prefilled with the stored values.
+	// The edit API returns the stored values for the form.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(tablesBase(g.ID)+"/"+tbl.ID.String()+"/edit", ownerReq))
+	srv.ServeHTTP(rec, get(tablesBase(g.ID)+"/"+tbl.ID.String(), ownerReq))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("edit form status = %d, want 200", rec.Code)
+		t.Fatalf("get table status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"value=\"主桌\"", "value=\"12\"", "value=\"1\"",
-		"/tables/" + tbl.ID.String() + "/delete",
-		"刪除桌次", "登出",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("edit form missing %q", want)
-		}
+	var got apiTable
+	decode(t, rec, &got)
+	if got.Name != "主桌" || got.Seats != 12 || got.Position != 1 {
+		t.Errorf("get table = %+v, want 主桌 12 seats position 1", got)
 	}
 
 	// A blank position keeps the stored one.
 	form := url.Values{"name": {"貴賓桌"}, "seats": {"14"}, "position": {""}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, tablesBase(g.ID)+"/"+tbl.ID.String(), form, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tablesBase(g.ID) {
-		t.Fatalf("update status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), tablesBase(g.ID))
+	srv.ServeHTTP(rec, put(t, tablesBase(g.ID)+"/"+tbl.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d %q, want 200", rec.Code, rec.Body.String())
 	}
-	var got model.Table
-	if err := db.First(&got, tbl.ID).Error; err != nil {
+	var stored model.Table
+	if err := db.First(&stored, tbl.ID).Error; err != nil {
 		t.Fatalf("reload table: %v", err)
 	}
-	if got.Name != "貴賓桌" || got.Seats != 14 {
-		t.Errorf("after update = %q %d seats, want 貴賓桌 14", got.Name, got.Seats)
+	if stored.Name != "貴賓桌" || stored.Seats != 14 {
+		t.Errorf("after update = %q %d seats, want 貴賓桌 14", stored.Name, stored.Seats)
 	}
-	if got.Position != 1 {
-		t.Errorf("blank-position update Position = %d, want kept 1", got.Position)
+	if stored.Position != 1 {
+		t.Errorf("blank-position update Position = %d, want kept 1", stored.Position)
 	}
 
 	// An explicit position is saved.
 	form = url.Values{"name": {"貴賓桌"}, "seats": {"14"}, "position": {"5"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, tablesBase(g.ID)+"/"+tbl.ID.String(), form, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("reorder status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, tablesBase(g.ID)+"/"+tbl.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder status = %d, want 200", rec.Code)
 	}
-	if err := db.First(&got, tbl.ID).Error; err != nil {
+	if err := db.First(&stored, tbl.ID).Error; err != nil {
 		t.Fatalf("reload table: %v", err)
 	}
-	if got.Position != 5 {
-		t.Errorf("Position = %d, want 5", got.Position)
+	if stored.Position != 5 {
+		t.Errorf("Position = %d, want 5", stored.Position)
 	}
 }
 
@@ -502,18 +489,16 @@ func TestTableOwnershipEnforced(t *testing.T) {
 	}
 	base := tablesBase(banquet.ID)
 
-	// A foreign account gets plain 404s on every table route, including
+	// A foreign account gets plain 404 JSON on every table API, including
 	// the whole gathering being unknown to it.
 	requests := []*http.Request{
 		get(base, intruderReq),
-		get(base+"/new", intruderReq),
 		post(t, base, url.Values{"name": {"搶來的"}, "seats": {"10"}}, intruderReq),
-		get(base+"/batch", intruderReq),
 		post(t, base+"/batch", url.Values{"template": {"第{n}桌"}, "count": {"3"}, "seats": {"10"}}, intruderReq),
-		get(base+"/"+tbl.ID.String()+"/edit", intruderReq),
-		post(t, base+"/"+tbl.ID.String(), url.Values{"name": {"搶來的"}, "seats": {"10"}}, intruderReq),
-		post(t, base+"/"+tbl.ID.String()+"/delete", url.Values{}, intruderReq),
-		get(tablesBase(uuid.New())+"/new", intruderReq),
+		get(base+"/"+tbl.ID.String(), intruderReq),
+		put(t, base+"/"+tbl.ID.String(), url.Values{"name": {"搶來的"}, "seats": {"10"}}, intruderReq),
+		deleteReq(t, base+"/"+tbl.ID.String(), intruderReq),
+		get(tablesBase(uuid.New()), intruderReq),
 	}
 	for i, r := range requests {
 		rec := httptest.NewRecorder()
@@ -526,9 +511,10 @@ func TestTableOwnershipEnforced(t *testing.T) {
 	// Even the owner cannot address another gathering's table through
 	// this gathering's path, and a malformed table ID is a 404.
 	for _, r := range []*http.Request{
-		get(base+"/"+elsewhere.ID.String()+"/edit", ownerReq),
-		post(t, base+"/"+elsewhere.ID.String()+"/delete", url.Values{}, ownerReq),
-		get(base+"/not-a-uuid/edit", ownerReq),
+		get(base+"/"+elsewhere.ID.String(), ownerReq),
+		put(t, base+"/"+elsewhere.ID.String(), url.Values{"name": {"搶來的"}, "seats": {"10"}}, ownerReq),
+		deleteReq(t, base+"/"+elsewhere.ID.String(), ownerReq),
+		get(base+"/not-a-uuid", ownerReq),
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, r)
@@ -543,37 +529,6 @@ func TestTableOwnershipEnforced(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("banquet tables after foreign access = %d rows, want 1", count)
-	}
-}
-
-func TestTablesListHasDeleteButtons(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "婚宴"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
-	}
-	tbl := model.Table{GatheringID: g.ID, Name: "主桌", Seats: 12, Position: 1}
-	if err := db.Create(&tbl).Error; err != nil {
-		t.Fatalf("create table: %v", err)
-	}
-
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(tablesBase(g.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"action=\"" + tablesBase(g.ID) + "/" + tbl.ID.String() + "/delete\"",
-		">刪除</button>",
-		"確定要刪除「主桌」嗎",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("table list missing %q", want)
-		}
 	}
 }
 
@@ -595,9 +550,9 @@ func TestDeleteTable(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, tablesBase(g.ID)+"/"+doomed.ID.String()+"/delete", url.Values{}, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tablesBase(g.ID) {
-		t.Fatalf("delete status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), tablesBase(g.ID))
+	srv.ServeHTTP(rec, deleteReq(t, tablesBase(g.ID)+"/"+doomed.ID.String(), ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d %q, want 204", rec.Code, rec.Body.String())
 	}
 
 	var count int64

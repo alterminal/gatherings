@@ -210,7 +210,15 @@ func apiError(t *testing.T, rec *httptest.ResponseRecorder) string {
 func TestSPARoutesServeTheAppShell(t *testing.T) {
 	srv := newServer(t, testDB(t))
 
-	paths := []string{"/", "/gatherings", "/landing", "/gatherings/new", "/gatherings/" + uuid.New().String() + "/edit"}
+	paths := []string{
+		"/", "/gatherings", "/landing", "/gatherings/new",
+		"/gatherings/" + uuid.New().String() + "/edit",
+		"/gatherings/" + uuid.New().String() + "/images",
+		"/gatherings/" + uuid.New().String() + "/tables",
+		"/gatherings/" + uuid.New().String() + "/tables/new",
+		"/gatherings/" + uuid.New().String() + "/tables/batch",
+		"/gatherings/" + uuid.New().String() + "/tables/" + uuid.New().String() + "/edit",
+	}
 	for _, path := range paths {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

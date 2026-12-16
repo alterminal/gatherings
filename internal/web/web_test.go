@@ -123,48 +123,6 @@ func TestRenderNav(t *testing.T) {
 			want: []string{"已入座 3 / 5 人", "3/2 座", "一家三口（3 人）", "兩人同行（2 人）", "未入座（2）", `class="table-card over"`, `action="/gatherings/` + gid.String() + `/seating/` + tid.String() + `"`, `name="table_id"`},
 		},
 		{
-			page: "tables",
-			data: TablesView{
-				Nav:        Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙", Active: "tables"},
-				Gathering:  model.Gathering{ID: gid, Name: "年終尾牙"},
-				Tables:     []model.Table{{ID: tid, Name: "主桌", Seats: 12, Position: 1}},
-				TotalSeats: 12,
-			},
-			want: []string{`<aside class="sidebar">`, "年終尾牙", "主桌", "12 座", "總座位數 12 座", `class="side-link active"`, `href="/gatherings/` + gid.String() + `/tables"`, `/gatherings/` + gid.String() + `/tables/new`, `/gatherings/` + gid.String() + `/tables/` + tid.String() + `/delete`, ">刪除</button>"},
-		},
-		{
-			page: "tables",
-			data: TablesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
-			want: []string{`<aside class="sidebar">`, "還沒有任何桌次", `/gatherings/` + gid.String() + `/tables/new`},
-		},
-		{
-			page: "table_form",
-			data: TableFormView{
-				Nav:         Nav{SignedIn: true, Label: "王小明"},
-				GatheringID: gid,
-				Form:        TableForm{Name: "主桌", Seats: "12", Position: "1"},
-				Action:      "/gatherings/" + gid.String() + "/tables",
-				Title:       "新增桌次",
-				SubmitLabel: "新增桌次",
-			},
-			want: []string{`<aside class="sidebar">`, "新增桌次", `action="/gatherings/` + gid.String() + `/tables"`, `value="主桌"`, `value="12"`, `type="number"`},
-			// Delete is only rendered when editing.
-			notWant: []string{"刪除桌次"},
-		},
-		{
-			page: "table_form",
-			data: TableFormView{
-				Nav:          Nav{SignedIn: true, Label: "王小明"},
-				GatheringID:  gid,
-				Action:       "/gatherings/" + gid.String() + "/tables/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b",
-				Title:        "編輯桌次",
-				SubmitLabel:  "儲存變更",
-				DeleteAction: "/gatherings/" + gid.String() + "/tables/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b/delete",
-				Error:        "座位數必須是 1 以上的整數。",
-			},
-			want: []string{"編輯桌次", "儲存變更", "刪除桌次", "/delete", "座位數必須是 1 以上的整數。"},
-		},
-		{
 			page: "checkin",
 			data: CheckinView{
 				Key:       "8XQ2M7KT",
@@ -1449,14 +1407,10 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 	}
 
 	nav := Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙"}
-	for _, page := range []string{"images", "tables", "guests", "groups", "seating", "gifts", "prizes", "testdata"} {
+	for _, page := range []string{"guests", "groups", "seating", "gifts", "prizes", "testdata"} {
 		nav.Active = page
 		var data any
 		switch page {
-		case "images":
-			data = GatheringImagesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
-		case "tables":
-			data = TablesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "guests":
 			data = GuestsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "groups":
@@ -1555,7 +1509,7 @@ func TestLayoutDarkMode(t *testing.T) {
 		data any
 	}{
 		{"login", LoginView{}},
-		{"tables", TablesView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
+		{"guests", GuestsView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
 		{"draw", DrawControlView{Nav: Nav{Hidden: true}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing}}},
 	}
 	for _, tc := range cases {
@@ -1655,7 +1609,7 @@ func TestThemeSwitchScript(t *testing.T) {
 		t.Fatalf("NewRenderer: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	r.Render(rec, http.StatusOK, "tables", TablesView{Nav: Nav{SignedIn: true, Label: "王小明"}})
+	r.Render(rec, http.StatusOK, "guests", GuestsView{Nav: Nav{SignedIn: true, Label: "王小明"}})
 
 	const script = `
 const assert = require("node:assert/strict");

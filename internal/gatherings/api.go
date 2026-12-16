@@ -30,6 +30,7 @@ func (h *Handler) registerAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/gatherings/{id}", h.apiDeleteGathering)
 	mux.HandleFunc("GET /api/gatherings/{id}/dashboard", h.apiDashboard)
 	mux.HandleFunc("POST /api/gatherings/{id}/status", h.apiUpdateStatus)
+	h.registerManageAPIRoutes(mux)
 }
 
 type apiSessionResponse struct {

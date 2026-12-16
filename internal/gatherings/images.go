@@ -1,10 +1,9 @@
 package gatherings
 
-// This file serves the image page nested under one of the account's
-// gatherings: uploading an image for a purpose (cover, check-in page
-// background, big-screen background), listing what has been uploaded so
-// far, streaming the bytes back for the page's thumbnails, and deleting
-// an image together with the file behind it.
+// This file serves the image route nested under one of the account's
+// gatherings: streaming an uploaded image's bytes back for thumbnails.
+// The image management page itself is part of the React front end; its
+// JSON API lives in api_manage.go.
 
 import (
 	"context"
@@ -20,7 +19,6 @@ import (
 	"gorm.io/gorm"
 
 	"gatherings/internal/model"
-	"gatherings/internal/web"
 )
 
 const (
@@ -32,7 +30,7 @@ const (
 )
 
 // imageTypes are the purposes the upload form offers, in form order. The
-// template's select and the page's groups both follow it, so the type the
+// upload select and the page's groups both follow it, so the type the
 // select default-selects (the first) always has a group below it.
 var imageTypes = []model.GatheringImageType{
 	model.GatheringImageCover,
@@ -51,63 +49,11 @@ var imageContentTypes = map[string]bool{
 	"image/gif":  true,
 }
 
-// registerImageRoutes mounts the image routes on mux. They nest under
-// /gatherings/{id} and reuse the {id} segment name; the image's own
+// registerImageRoutes mounts the image byte route on mux. It nests under
+// /gatherings/{id} and reuses the {id} segment name; the image's own
 // segment is {imageID}.
 func (h *Handler) registerImageRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /gatherings/{id}/images", h.listImages)
-	mux.HandleFunc("POST /gatherings/{id}/images", h.uploadImage)
 	mux.HandleFunc("GET /gatherings/{id}/images/{imageID}", h.serveImage)
-	mux.HandleFunc("POST /gatherings/{id}/images/{imageID}/delete", h.deleteImage)
-}
-
-// listImages renders the uploading form and the gathering's images
-// grouped by purpose.
-func (h *Handler) listImages(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	view, ok := h.imagesView(w, r, acc, g)
-	if !ok {
-		return
-	}
-	h.render.Render(w, http.StatusOK, "images", view)
-}
-
-// uploadImage stores one uploaded image for the chosen purpose. The
-// purpose decides whether the new image is added or replaces what is
-// there: a gathering has one cover, so a new cover replaces the old one
-// (and its file), while backgrounds accumulate in upload order.
-func (h *Handler) uploadImage(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageUploadBytes)
-	name, contentType, data, msg := readImageUpload(r)
-	typ := model.GatheringImageType(strings.TrimSpace(r.FormValue("type")))
-	if msg == "" && !validImageType(typ) {
-		msg = "請選擇圖片的用途。"
-	}
-	if msg != "" {
-		h.renderImageError(w, r, acc, g, typ, msg)
-		return
-	}
-	if err := h.storeImage(r.Context(), g, typ, name, contentType, data); err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	http.Redirect(w, r, imagesPath(g.ID), http.StatusSeeOther)
 }
 
 // serveImage streams an image's bytes back. The gathering ownership check
@@ -154,32 +100,6 @@ func (h *Handler) serveImage(w http.ResponseWriter, r *http.Request) {
 		// The response has started; nothing to do but fail silently.
 		_ = err
 	}
-}
-
-// deleteImage removes one image and the file behind it. The link alone
-// would leave the bytes in the database with nothing pointing at them,
-// so both go in one transaction (deleting the file cascades the link).
-func (h *Handler) deleteImage(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	img, ok := h.ownedImage(w, r, acc, g)
-	if !ok {
-		return
-	}
-	err := h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
-		return tx.Delete(&model.File{}, "id = ?", img.FileID).Error
-	})
-	if err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	http.Redirect(w, r, imagesPath(g.ID), http.StatusSeeOther)
 }
 
 // ownedImage loads the image addressed by the route, provided it belongs
@@ -251,79 +171,6 @@ func (h *Handler) storeImage(ctx context.Context, g *model.Gathering, typ model.
 		}
 		return tx.Create(&img).Error
 	})
-}
-
-// imagesView builds the page's data: every purpose in form order with
-// its images, each paired with the file's metadata for the tile. File
-// bytes are not loaded — the thumbnails fetch them through their own
-// URLs.
-func (h *Handler) imagesView(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering) (web.GatheringImagesView, bool) {
-	view := web.GatheringImagesView{
-		Nav:       h.navGathering(acc, g, "images"),
-		Gathering: *g,
-		Action:    imagesPath(g.ID),
-		Types:     imageTypes,
-	}
-
-	var imgs []model.GatheringImage
-	if err := h.db.WithContext(r.Context()).
-		Where("gathering_id = ?", g.ID).
-		Order("type ASC, position ASC, created_at ASC").
-		Find(&imgs).Error; err != nil {
-		h.serverError(w, r, acc)
-		return view, false
-	}
-
-	files := make(map[uuid.UUID]model.File, len(imgs))
-	if len(imgs) > 0 {
-		ids := make([]uuid.UUID, len(imgs))
-		for i, img := range imgs {
-			ids[i] = img.FileID
-		}
-		var stored []model.File
-		if err := h.db.WithContext(r.Context()).
-			Select("id", "name", "content_type", "size").
-			Where("id IN ?", ids).
-			Find(&stored).Error; err != nil {
-			h.serverError(w, r, acc)
-			return view, false
-		}
-		for _, f := range stored {
-			files[f.ID] = f
-		}
-	}
-
-	byType := make(map[model.GatheringImageType][]web.GatheringImageItem, len(imageTypes))
-	for _, img := range imgs {
-		file, ok := files[img.FileID]
-		if !ok {
-			continue // a file without a row renders nothing
-		}
-		url := imagesPath(g.ID) + "/" + img.ID.String()
-		byType[img.Type] = append(byType[img.Type], web.GatheringImageItem{
-			Image:        img,
-			File:         file,
-			URL:          url,
-			DeleteAction: url + "/delete",
-		})
-		view.Count++
-	}
-	for _, typ := range imageTypes {
-		view.Groups = append(view.Groups, web.GatheringImageGroup{Type: typ, Images: byType[typ]})
-	}
-	return view, true
-}
-
-// renderImageError re-renders the image page with a validation message
-// above the form, keeping the chosen purpose selected.
-func (h *Handler) renderImageError(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, typ model.GatheringImageType, msg string) {
-	view, ok := h.imagesView(w, r, acc, g)
-	if !ok {
-		return
-	}
-	view.SelectedType = typ
-	view.Error = msg
-	h.render.Render(w, http.StatusUnprocessableEntity, "images", view)
 }
 
 // readImageUpload reads the upload's file part and validates it on its

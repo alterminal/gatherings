@@ -67,6 +67,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /landing", h.spaPage)
 	mux.HandleFunc("GET /gatherings/new", h.spaPage)
 	mux.HandleFunc("GET /gatherings/{id}/edit", h.spaPage)
+	// Image and table management moved to the React front end; their GET
+	// page routes serve the SPA shell and talk to the /api routes below.
+	mux.HandleFunc("GET /gatherings/{id}/images", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/tables", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/tables/new", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/tables/batch", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/tables/{tid}/edit", h.spaPage)
 	h.registerAPIRoutes(mux)
 	// Import creates a new gathering from an exported JSON file; it sits
 	// beside /gatherings/new, before the {id} wildcard routes.
@@ -74,7 +81,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /gatherings/import", h.importActivity)
 	mux.HandleFunc("GET /gatherings/{id}/export", h.exportActivity)
 	h.registerImageRoutes(mux)
-	h.registerTableRoutes(mux)
 	h.registerGuestRoutes(mux)
 	h.registerGuestGroupRoutes(mux)
 	h.registerSeatingRoutes(mux)
