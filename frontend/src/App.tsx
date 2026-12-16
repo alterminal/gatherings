@@ -9,9 +9,15 @@ import { LandingPage } from './pages/LandingPage'
 import { GatheringsPage } from './pages/GatheringsPage'
 import { GatheringFormPage } from './pages/GatheringFormPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { ImagesPage } from './pages/ImagesPage'
+import { TablesPage } from './pages/TablesPage'
+import { TableFormPage } from './pages/TableFormPage'
+import { TableBatchPage } from './pages/TableBatchPage'
 import { cardClass, subClass } from './ui'
 
-const gatheringPath = /^\/gatherings\/([0-9a-fA-F-]+)\/(edit|dashboard)$/
+const gatheringPath =
+  /^\/gatherings\/([0-9a-fA-F-]+)\/(edit|dashboard|images|tables|tables\/new|tables\/batch)$/
+const tableEditPath = /^\/gatherings\/([0-9a-fA-F-]+)\/tables\/([0-9a-fA-F-]+)\/edit$/
 
 type SessionState =
   | { status: 'loading' }
@@ -107,11 +113,29 @@ function App() {
     return <GatheringFormPage session={session} gatheringId={null} />
   }
 
+  const tableEdit = tableEditPath.exec(path)
+  if (tableEdit) {
+    const [, id, tableId] = tableEdit
+    return <TableFormPage session={session} gatheringId={id} tableId={tableId} />
+  }
+
   const match = gatheringPath.exec(path)
   if (match) {
     const [, id, page] = match
     if (page === 'edit') {
       return <GatheringFormPage session={session} gatheringId={id} />
+    }
+    if (page === 'images') {
+      return <ImagesPage session={session} gatheringId={id} />
+    }
+    if (page === 'tables') {
+      return <TablesPage session={session} gatheringId={id} />
+    }
+    if (page === 'tables/new') {
+      return <TableFormPage session={session} gatheringId={id} tableId={null} />
+    }
+    if (page === 'tables/batch') {
+      return <TableBatchPage session={session} gatheringId={id} />
     }
     return <DashboardPage session={session} gatheringId={id} />
   }

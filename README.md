@@ -34,7 +34,7 @@
 - **資料庫**：PostgreSQL 或 SQLite（`DATABASE_DRIVER` 切換）+ GORM（啟動時 AutoMigrate）；SQLite 使用純 Go 驅動 [glebarez/sqlite](https://github.com/glebarez/sqlite)，不需 CGO
 - **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入；另有本機帳號密碼登入（`/local-login`，bcrypt）供無網路的在地啟動使用
 - **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
-- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS）。目前登入首頁、我的活動、活動建立／編輯與現場總覽由 React 以 `/api/...` JSON API 實作，其餘頁面仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
+- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS）。目前登入首頁、我的活動、活動建立／編輯、現場總覽、活動圖片與桌次管理由 React 以 `/api/...` JSON API 實作，其餘頁面仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
 - **QR Code**：[go-qrcode](https://github.com/skip2/go-qrcode)（產生簽到連結的 QR PNG）
 
 ## 快速開始
@@ -140,11 +140,12 @@ kubectl -n gatherings rollout status deploy/gatherings
 | `GET /api/gatherings/{id}` 、 `PUT ...` 、 `DELETE ...` | 單一活動的讀取／更新／刪除（非本人或不存在回 404；刪除一併刪除其圖片與圖片檔案） |
 | `GET /api/gatherings/{id}/dashboard` | 現場總覽 JSON：活動狀態、簽到進度、座位入座與超額桌次、禮金合計、獎項名額與最新簽到名單 |
 | `POST /api/gatherings/{id}/status` | 切換活動狀態為未開始／已開始／抽獎中／已結束；非法值回 404 |
-| `GET /gatherings/{id}/images` | 活動圖片頁：上傳封面／簽到頁背景／大屏背景，依用途分區列出已上傳圖片與縮圖（非本人或不存在回 404） |
-| `POST /gatherings/{id}/images` | 上傳一張圖片：用途必填，檔案需為 PNG／JPEG／WebP／GIF（以內容偵測，不信任瀏覽器宣告）且不大於 10 MB；封面重新上傳會取代舊封面（非本人或不存在回 404） |
+| `GET /gatherings/{id}/images` | 活動圖片頁（React SPA，資料來自 `GET /api/gatherings/{id}/images`） |
+| `GET /api/gatherings/{id}/images`　`POST` | 圖片列表（依用途分組、含縮圖網址與檔案資訊）與上傳：用途必填，檔案需為 PNG／JPEG／WebP／GIF（以內容偵測，不信任瀏覽器宣告）且不大於 10 MB；封面重新上傳會取代舊封面；驗證失敗回 422 `{"error":"..."}` |
 | `GET /gatherings/{id}/images/{imageID}` | 讀取圖片位元組供縮圖顯示（非本人、非該活動的圖片或不存在回 404；回應帶 `X-Content-Type-Options: nosniff`） |
-| `POST /gatherings/{id}/images/{imageID}/delete` | 刪除一張圖片及其檔案（非本人或不存在回 404） |
-| `GET /gatherings/{id}/tables` 等 | 桌次管理：列表、新增（單筆與批量）、編輯、刪除（非本人或不存在回 404） |
+| `DELETE /api/gatherings/{id}/images/{imageID}` | 刪除一張圖片及其檔案（非本人或不存在回 404） |
+| `GET /gatherings/{id}/tables`　`/new`　`/batch`　`/{tid}/edit` | 桌次管理頁面（React SPA，含列表、新增、批量新增與編輯表單） |
+| `GET/POST /api/gatherings/{id}/tables`　`GET/PUT/DELETE /api/gatherings/{id}/tables/{tid}`　`POST /api/gatherings/{id}/tables/batch` | 桌次 JSON API：列表（依順序列出、總座位數）、新增（順序留空時排最後）、讀取、更新（順序留空保留原值）、刪除、批量新增（名稱範本含 `{n}`，單次最多 100 桌）；驗證失敗回 422 `{"error":"..."}` |
 | `GET /gatherings/{id}/groups` 等 | 賓客群組管理：列表（依主辦方排定的順序）、新增、編輯、刪除（同名群組回 422；刪除時獎品的限定群組一併改回所有人）、勾選成員、以 ↑ ↓ 調整順序（`POST .../groups/{groupID}/move`，方向 `up`／`down`，推到兩端時不變動；非本人或不存在回 404） |
 | `GET /gatherings/{id}/dashboard`（React SPA ↗ `GET /api/gatherings/{id}/dashboard`） | 現場總覽（已遷移至 React，見上方 API 列） |
 | `GET /gatherings/{id}/guests` 等 | 賓客管理：列表（含簽到帳號與明文簽到密碼；可用 `q` 以簽到帳號關鍵字不分大小寫部分比對，`status` 取 `checked-in` 或 `not-checked-in` 篩選簽到狀態，兩者可並用）、新增（帳號與密碼可留空自動產生）、編輯、刪除（非本人或不存在回 404） |

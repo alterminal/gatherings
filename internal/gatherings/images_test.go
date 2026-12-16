@@ -1,6 +1,6 @@
 package gatherings
 
-// Tests for the gathering image page; they reuse the helpers from
+// Tests for the gathering image API; they reuse the helpers from
 // gatherings_test.go within the same package.
 
 import (
@@ -53,19 +53,24 @@ func postImageUpload(t *testing.T, path, typ, filename string, data []byte, with
 	return r
 }
 
-// imagesBase is the image page path of one gathering.
+// imagesBase is the image byte path prefix of one gathering.
 func imagesBase(gatheringID uuid.UUID) string {
 	return "/gatherings/" + gatheringID.String() + "/images"
 }
 
-// uploadImage posts one image through the handler, checks the redirect
-// back to the page, and returns the newest stored image of the gathering.
+// apiImagesBase is the JSON API path of one gathering's images.
+func apiImagesBase(gatheringID uuid.UUID) string {
+	return "/api/gatherings/" + gatheringID.String() + "/images"
+}
+
+// uploadImage posts one image through the API, checks the 204, and
+// returns the newest stored image of the gathering.
 func uploadImage(t *testing.T, db *gorm.DB, srv http.Handler, g model.Gathering, typ, filename string, data []byte, base *http.Request) model.GatheringImage {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, postImageUpload(t, imagesBase(g.ID), typ, filename, data, true, base))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != imagesBase(g.ID) {
-		t.Fatalf("upload status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), imagesBase(g.ID))
+	srv.ServeHTTP(rec, postImageUpload(t, apiImagesBase(g.ID), typ, filename, data, true, base))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload status = %d %q, want 204", rec.Code, rec.Body.String())
 	}
 	var img model.GatheringImage
 	if err := db.Where("gathering_id = ? AND type = ?", g.ID, typ).
@@ -89,14 +94,25 @@ func imageFixture(t *testing.T, db *gorm.DB) (model.Gathering, *http.Request) {
 
 func TestImagesRequireSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
-	base := imagesBase(uuid.New())
+	apiBase := apiImagesBase(uuid.New())
 
-	for _, path := range []string{base, base + "/" + uuid.New().String()} {
+	for _, r := range []*http.Request{
+		get(apiBase, nil),
+		postImageUpload(t, apiBase, string(model.GatheringImageCover), "a.png", pngBytes, true, nil),
+		deleteReq(t, apiBase+"/"+uuid.New().String(), nil),
+	} {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-			t.Errorf("GET %s anonymous = %d %q, want 303 /landing", path, rec.Code, rec.Header().Get("Location"))
+		srv.ServeHTTP(rec, r)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous = %d, want 401", r.Method, r.URL.Path, rec.Code)
 		}
+	}
+
+	// The image byte route still answers with the sign-in redirect.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(imagesBase(uuid.New())+"/"+uuid.New().String(), nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("GET image bytes anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 }
 
@@ -132,23 +148,43 @@ func TestUploadImage(t *testing.T) {
 		t.Errorf("Content = %v, want the uploaded bytes", file.Content)
 	}
 
-	// The page lists the uploaded image with its thumbnails and a way to
-	// delete it.
+	// The API lists the uploaded image grouped by purpose, including the
+	// purposes still empty so the upload form can show.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(imagesBase(g.ID), ownerReq))
+	srv.ServeHTTP(rec, get(apiImagesBase(g.ID), ownerReq))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("page status = %d, want 200", rec.Code)
+		t.Fatalf("list status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"活動圖片", "婚宴", "共 1 張", "簽到頁背景", "簽到背景.png",
-		`src="` + imagesBase(g.ID) + `/` + img.ID.String() + `"`,
-		imagesBase(g.ID) + "/" + img.ID.String() + "/delete",
-		"封面", "大屏背景",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("image page missing %q", want)
+	var payload apiImagesResponse
+	decode(t, rec, &payload)
+	if payload.Gathering.Name != "婚宴" || payload.Count != 1 {
+		t.Errorf("gathering = %+v, count = %d; want 婚宴, 1", payload.Gathering, payload.Count)
+	}
+	if len(payload.Groups) != len(imageTypes) {
+		t.Fatalf("groups = %d, want %d", len(payload.Groups), len(imageTypes))
+	}
+	var found bool
+	for _, group := range payload.Groups {
+		if group.Type != string(model.GatheringImageCheckinBackground) {
+			if len(group.Images) != 0 {
+				t.Errorf("group %s has %d images, want 0", group.Type, len(group.Images))
+			}
+			continue
 		}
+		if group.Label != "簽到頁背景" || len(group.Images) != 1 {
+			t.Fatalf("group = %+v, want label 簽到頁背景 with 1 image", group)
+		}
+		item := group.Images[0]
+		found = true
+		if item.ID != img.ID.String() || item.Name != "簽到背景.png" || item.Size != int64(len(pngBytes)) {
+			t.Errorf("item = %+v, want id/name/size of the uploaded image", item)
+		}
+		if item.URL != imagesBase(g.ID)+"/"+img.ID.String() {
+			t.Errorf("item URL = %q, want the byte route", item.URL)
+		}
+	}
+	if !found {
+		t.Error("uploaded image missing from its group")
 	}
 }
 
@@ -197,12 +233,12 @@ func TestUploadImageValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, postImageUpload(t, imagesBase(g.ID), tc.typ, tc.filename, tc.data, tc.withFile, ownerReq))
+		srv.ServeHTTP(rec, postImageUpload(t, apiImagesBase(g.ID), tc.typ, tc.filename, tc.data, tc.withFile, ownerReq))
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
 		}
-		if body := rec.Body.String(); !strings.Contains(body, tc.error) {
-			t.Errorf("%s: body missing error %q", tc.name, tc.error)
+		if msg := apiError(t, rec); !strings.Contains(msg, tc.error) {
+			t.Errorf("%s: error %q, want it to contain %q", tc.name, msg, tc.error)
 		}
 	}
 
@@ -310,9 +346,9 @@ func TestDeleteImage(t *testing.T) {
 	img := uploadImage(t, db, srv, g, string(model.GatheringImageDrawBackground), "大屏.png", pngBytes, ownerReq)
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, imagesBase(g.ID)+"/"+img.ID.String()+"/delete", nil, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != imagesBase(g.ID) {
-		t.Fatalf("delete status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), imagesBase(g.ID))
+	srv.ServeHTTP(rec, deleteReq(t, apiImagesBase(g.ID)+"/"+img.ID.String(), ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d %q, want 204", rec.Code, rec.Body.String())
 	}
 
 	var count int64
@@ -337,15 +373,13 @@ func TestDeleteImageOwnershipEnforced(t *testing.T) {
 	g, ownerReq := imageFixture(t, db)
 	img := uploadImage(t, db, srv, g, string(model.GatheringImageCover), "封面.png", pngBytes, ownerReq)
 	_, intruderReq := signIn(t, db, "intruder@example.com")
-	base := imagesBase(g.ID)
+	base := apiImagesBase(g.ID)
 
-	// A foreign account gets plain 404s on every image route: the page,
-	// the bytes and the delete.
+	// A foreign account gets plain 404 JSON on every API route.
 	for _, r := range []*http.Request{
 		get(base, intruderReq),
-		post(t, base, nil, intruderReq),
-		get(base+"/"+img.ID.String(), intruderReq),
-		post(t, base+"/"+img.ID.String()+"/delete", nil, intruderReq),
+		postImageUpload(t, base, string(model.GatheringImageCover), "a.png", pngBytes, true, intruderReq),
+		deleteReq(t, base+"/"+img.ID.String(), intruderReq),
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, r)

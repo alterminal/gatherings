@@ -1,21 +1,14 @@
 package gatherings
 
-// This file serves the table (桌) management pages nested under one of
-// the account's gatherings: listing, creating, editing and deleting the
-// gathering's tables.
+// Table (桌) management helpers: parsing and validating the single and
+// batch forms. The pages themselves are part of the React front end; the
+// JSON API lives in api_manage.go.
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/google/uuid"
-	"gorm.io/gorm"
-
-	"gatherings/internal/model"
-	"gatherings/internal/web"
 )
 
 // maxSeats is the upper bound on a table's seat count. It stays well
@@ -34,271 +27,13 @@ const defaultTableTemplate = "第{n}桌"
 // mint thousands of rows in a single request.
 const maxBatchTables = 100
 
-// registerTableRoutes mounts the table routes on mux. They nest under
-// /gatherings/{id} and reuse the {id} segment name the gathering routes
-// already registered; the table's own segment is {tid}.
-func (h *Handler) registerTableRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /gatherings/{id}/tables", h.listTables)
-	mux.HandleFunc("GET /gatherings/{id}/tables/new", h.newTableForm)
-	mux.HandleFunc("POST /gatherings/{id}/tables", h.createTable)
-	// The literal "batch" segment outranks the {tid} wildcard of the
-	// update/delete routes, so these two take precedence for it.
-	mux.HandleFunc("GET /gatherings/{id}/tables/batch", h.batchTablesForm)
-	mux.HandleFunc("POST /gatherings/{id}/tables/batch", h.createTables)
-	mux.HandleFunc("GET /gatherings/{id}/tables/{tid}/edit", h.editTableForm)
-	mux.HandleFunc("POST /gatherings/{id}/tables/{tid}", h.updateTable)
-	mux.HandleFunc("POST /gatherings/{id}/tables/{tid}/delete", h.deleteTable)
-}
-
-// listTables renders the gathering's tables in seating order.
-func (h *Handler) listTables(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	var tables []model.Table
-	err := h.db.WithContext(r.Context()).
-		Where("gathering_id = ?", g.ID).
-		Order("position ASC, created_at ASC").
-		Find(&tables).Error
-	if err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	total := 0
-	for _, tbl := range tables {
-		total += tbl.Seats
-	}
-	h.render.Render(w, http.StatusOK, "tables", web.TablesView{
-		Nav:        h.navGathering(acc, g, "tables"),
-		Gathering:  *g,
-		Tables:     tables,
-		TotalSeats: total,
-	})
-}
-
-// newTableForm renders the blank create form.
-func (h *Handler) newTableForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	view := createTableView(g.ID, web.TableForm{})
-	view.Nav = h.navGathering(acc, g, "tables")
-	h.render.Render(w, http.StatusOK, "table_form", view)
-}
-
-// createTable stores a table submitted from the create form. A blank
-// position appends the table after the gathering's current last one.
-func (h *Handler) createTable(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	f, msg := parseTableForm(r)
-	if msg != "" {
-		h.renderTableFormError(w, acc, g, createTableView(g.ID, f.TableForm), msg)
-		return
-	}
-	position := f.position
-	if position == nil {
-		var maxPos int
-		err := h.db.WithContext(r.Context()).Model(&model.Table{}).
-			Where("gathering_id = ?", g.ID).
-			Select("COALESCE(MAX(position), 0)").
-			Scan(&maxPos).Error
-		if err != nil {
-			h.serverError(w, r, acc)
-			return
-		}
-		next := maxPos + 1
-		position = &next
-	}
-	tbl := model.Table{
-		GatheringID: g.ID,
-		Name:        f.Name,
-		Seats:       f.seats,
-		Position:    *position,
-	}
-	if err := h.db.WithContext(r.Context()).Create(&tbl).Error; err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	http.Redirect(w, r, tablesPath(g.ID), http.StatusSeeOther)
-}
-
-// batchTablesForm renders the blank batch create form, prefilled with
-// the common 第{n}桌 name template.
-func (h *Handler) batchTablesForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	view := batchTableView(g.ID, web.TableBatchForm{Template: defaultTableTemplate})
-	view.Nav = h.navGathering(acc, g, "tables")
-	h.render.Render(w, http.StatusOK, "table_batch", view)
-}
-
-// createTables stores the batch submitted from the batch form. Positions
-// run consecutively after the gathering's current last table, like a
-// blank position on the single-create form.
-func (h *Handler) createTables(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	f, msg := parseBatchTableForm(r)
-	if msg != "" {
-		h.renderTableBatchFormError(w, acc, g, batchTableView(g.ID, f.TableBatchForm), msg)
-		return
-	}
-	var maxPos int
-	err := h.db.WithContext(r.Context()).Model(&model.Table{}).
-		Where("gathering_id = ?", g.ID).
-		Select("COALESCE(MAX(position), 0)").
-		Scan(&maxPos).Error
-	if err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	tables := make([]model.Table, f.count)
-	for i := range tables {
-		tables[i] = model.Table{
-			GatheringID: g.ID,
-			Name:        batchTableName(f.Template, f.start+i),
-			Seats:       f.seats,
-			Position:    maxPos + 1 + i,
-		}
-	}
-	// One Create call inserts the whole batch atomically; a failure
-	// leaves none of it behind.
-	if err := h.db.WithContext(r.Context()).Create(&tables).Error; err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	http.Redirect(w, r, tablesPath(g.ID), http.StatusSeeOther)
-}
-
-// editTableForm renders the edit form pre-filled with the table.
-func (h *Handler) editTableForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	tbl, ok := h.ownedTable(w, r, acc, g)
-	if !ok {
-		return
-	}
-	view := editTableView(g.ID, tbl.ID, formFromTable(tbl))
-	view.Nav = h.navGathering(acc, g, "tables")
-	h.render.Render(w, http.StatusOK, "table_form", view)
-}
-
-// updateTable saves the edit form over an existing table. A blank
-// position keeps the stored one.
-func (h *Handler) updateTable(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	tbl, ok := h.ownedTable(w, r, acc, g)
-	if !ok {
-		return
-	}
-	f, msg := parseTableForm(r)
-	if msg != "" {
-		h.renderTableFormError(w, acc, g, editTableView(g.ID, tbl.ID, f.TableForm), msg)
-		return
-	}
-	tbl.Name = f.Name
-	tbl.Seats = f.seats
-	if f.position != nil {
-		tbl.Position = *f.position
-	}
-	if err := h.db.WithContext(r.Context()).Save(tbl).Error; err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	http.Redirect(w, r, tablesPath(g.ID), http.StatusSeeOther)
-}
-
-// deleteTable removes one of the gathering's tables.
-func (h *Handler) deleteTable(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	tbl, ok := h.ownedTable(w, r, acc, g)
-	if !ok {
-		return
-	}
-	if err := h.db.WithContext(r.Context()).Delete(&model.Table{}, tbl.ID).Error; err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	http.Redirect(w, r, tablesPath(g.ID), http.StatusSeeOther)
-}
-
-// ownedTable loads the table addressed by the route, provided it belongs
-// to the given gathering. A missing or foreign ID is a plain 404 so the
-// response does not reveal whether the table exists.
-func (h *Handler) ownedTable(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering) (*model.Table, bool) {
-	id, err := uuid.Parse(r.PathValue("tid"))
-	if err != nil {
-		http.NotFound(w, r)
-		return nil, false
-	}
-	var tbl model.Table
-	err = h.db.WithContext(r.Context()).First(&tbl, "id = ? AND gathering_id = ?", id, g.ID).Error
-	switch {
-	case err == nil:
-		return &tbl, true
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		http.NotFound(w, r)
-		return nil, false
-	default:
-		h.serverError(w, r, acc)
-		return nil, false
-	}
-}
-
 // tableForm is one parsed table submission. Invalid submissions keep
 // their raw field strings so the form can be re-rendered with the user's
 // input.
 type tableForm struct {
-	web.TableForm
+	Name     string
+	Seats    string
+	Position string
 	seats    int
 	position *int
 }
@@ -344,10 +79,13 @@ func parseTableForm(r *http.Request) (tableForm, string) {
 // submissions keep their raw field strings so the form can be re-rendered
 // with the user's input.
 type batchTableForm struct {
-	web.TableBatchForm
-	count int
-	seats int
-	start int
+	Template string
+	Count    string
+	Seats    string
+	Start    string
+	count    int
+	seats    int
+	start    int
 }
 
 // parseBatchTableForm reads and validates the batch create form. It
@@ -410,66 +148,4 @@ func parseBatchTableForm(r *http.Request) (batchTableForm, string) {
 // batchTableName renders the batch name template for one ordinal.
 func batchTableName(template string, n int) string {
 	return strings.ReplaceAll(template, numberToken, strconv.Itoa(n))
-}
-
-// tablesPath is the table management page of one gathering.
-func tablesPath(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/tables"
-}
-
-// createTableView builds the view for the create form.
-func createTableView(gatheringID uuid.UUID, f web.TableForm) web.TableFormView {
-	return web.TableFormView{
-		GatheringID: gatheringID,
-		Form:        f,
-		Action:      tablesPath(gatheringID),
-		Title:       "新增桌次",
-		SubmitLabel: "新增桌次",
-	}
-}
-
-// editTableView builds the view for the edit form of one table.
-func editTableView(gatheringID, tableID uuid.UUID, f web.TableForm) web.TableFormView {
-	action := tablesPath(gatheringID) + "/" + tableID.String()
-	return web.TableFormView{
-		GatheringID:  gatheringID,
-		Form:         f,
-		Action:       action,
-		Title:        "編輯桌次",
-		SubmitLabel:  "儲存變更",
-		DeleteAction: action + "/delete",
-	}
-}
-
-// formFromTable prefills the edit form's raw field values.
-func formFromTable(tbl *model.Table) web.TableForm {
-	return web.TableForm{
-		Name:     tbl.Name,
-		Seats:    strconv.Itoa(tbl.Seats),
-		Position: strconv.Itoa(tbl.Position),
-	}
-}
-
-// renderTableFormError re-renders the form with a validation message.
-func (h *Handler) renderTableFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.TableFormView, msg string) {
-	view.Nav = h.navGathering(acc, g, "tables")
-	view.Error = msg
-	h.render.Render(w, http.StatusUnprocessableEntity, "table_form", view)
-}
-
-// batchTableView builds the view for the batch create form.
-func batchTableView(gatheringID uuid.UUID, f web.TableBatchForm) web.TableBatchFormView {
-	return web.TableBatchFormView{
-		GatheringID: gatheringID,
-		Form:        f,
-		Action:      tablesPath(gatheringID) + "/batch",
-	}
-}
-
-// renderTableBatchFormError re-renders the batch form with a validation
-// message.
-func (h *Handler) renderTableBatchFormError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.TableBatchFormView, msg string) {
-	view.Nav = h.navGathering(acc, g, "tables")
-	view.Error = msg
-	h.render.Render(w, http.StatusUnprocessableEntity, "table_batch", view)
 }

@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "local_login", "gathering_import", "images", "tables", "table_form", "table_batch", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "local_login", "gathering_import", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -206,75 +206,6 @@ type GatheringImportView struct {
 	// Problems are per-item validation messages, e.g. "第 3 位賓客：…".
 	Problems []string
 }
-type TablesView struct {
-	Nav
-
-	Gathering model.Gathering
-	Tables    []model.Table
-
-	// TotalSeats sums the tables' Seats for the header summary.
-	TotalSeats int
-}
-
-// TableForm carries the raw form values as strings so invalid input can
-// be echoed back into the form untouched. Seats and Position are numeric
-// but arrive as free-form text and are parsed server-side.
-type TableForm struct {
-	Name     string
-	Seats    string
-	Position string
-}
-
-// TableFormView drives the shared create/edit table form template.
-type TableFormView struct {
-	Nav
-
-	// GatheringID scopes the form; the cancel link returns to the
-	// gathering's table list.
-	GatheringID uuid.UUID
-	Form        TableForm
-
-	// Action is where the form posts to: /gatherings/{gid}/tables or
-	// /gatherings/{gid}/tables/{tid}.
-	Action string
-	// Title and SubmitLabel differentiate create from edit.
-	Title       string
-	SubmitLabel string
-
-	// DeleteAction is set only when editing; the template renders a
-	// delete button posting there.
-	DeleteAction string
-
-	// Error is an optional validation message shown above the fields.
-	Error string
-}
-
-// TableBatchForm carries the raw batch-create form values as strings so
-// invalid input can be echoed back untouched. Count, Seats and Start are
-// numeric but arrive as free-form text and are parsed server-side.
-type TableBatchForm struct {
-	Template string
-	Count    string
-	Seats    string
-	Start    string
-}
-
-// TableBatchFormView drives the batch table create form template.
-type TableBatchFormView struct {
-	Nav
-
-	// GatheringID scopes the form; the cancel link returns to the
-	// gathering's table list.
-	GatheringID uuid.UUID
-	Form        TableBatchForm
-
-	// Action is where the form posts: /gatherings/{gid}/tables/batch.
-	Action string
-
-	// Error is an optional validation message shown above the fields.
-	Error string
-}
-
 // GuestGroupsView 提供群組列表與各群組的成員人數。
 type GuestGroupsView struct {
 	Nav
@@ -681,56 +612,6 @@ type PrizeImportView struct {
 	Error string
 	// RowErrors are per-row validation messages, e.g. "第 5 列：…".
 	RowErrors []string
-}
-
-// GatheringImagesView is the data for one gathering's image page: the
-// upload form and the images already stored, grouped by purpose.
-type GatheringImagesView struct {
-	Nav
-
-	Gathering model.Gathering
-
-	// Groups holds one group per purpose, in the order the upload form
-	// offers them — a purpose with no image included, so the page always
-	// says what can be uploaded instead of hiding the section.
-	Groups []GatheringImageGroup
-
-	// Count is the total number of images across the groups, for the
-	// header summary.
-	Count int
-
-	// Action is where the upload form posts: /gatherings/{id}/images.
-	Action string
-
-	// Types fill the purpose select, in form order.
-	Types []model.GatheringImageType
-
-	// SelectedType echoes the chosen purpose after a failed upload so
-	// the select keeps the host's choice; blank selects the first type.
-	SelectedType model.GatheringImageType
-
-	// Error is an optional validation message shown above the form.
-	Error string
-}
-
-// GatheringImageGroup is the images of one purpose, in display order.
-type GatheringImageGroup struct {
-	Type   model.GatheringImageType
-	Images []GatheringImageItem
-}
-
-// GatheringImageItem is one stored image paired with its file's
-// metadata — never its bytes, which the page fetches through the image's
-// own URL per thumbnail.
-type GatheringImageItem struct {
-	Image model.GatheringImage
-	File  model.File
-
-	// URL serves the bytes; the page uses it as the thumbnail's src.
-	URL string
-
-	// DeleteAction is where the tile's delete button posts.
-	DeleteAction string
 }
 
 // SeatedTable is one table on the seating page together with the guests
