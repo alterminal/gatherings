@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { GatheringSummary, Session } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
+import { Link } from 'react-router'
 import { alertClass, btnGhost, btnInline, cardClass, listHeadClass, subClass } from '../ui'
 
 type LoadState =
@@ -51,7 +51,7 @@ export function GatheringsPage({ session }: { session: Session }) {
             <a className={btnGhost} href="/gatherings/import">
               匯入活動
             </a>
-            <Link href="/gatherings/new" className={btnInline}>
+            <Link to="/gatherings/new" className={btnInline}>
               + 建立活動
             </Link>
           </div>
@@ -72,7 +72,7 @@ export function GatheringsPage({ session }: { session: Session }) {
             {state.gatherings.map((gathering) => (
               <li key={gathering.id}>
                 <Link
-                  href={`/gatherings/${gathering.id}/dashboard`}
+                  to={`/gatherings/${gathering.id}/dashboard`}
                   className="flex items-center gap-4 rounded-xl px-3 py-4 transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
                 >
                   <span className="min-w-0 flex-1">
@@ -97,7 +97,7 @@ export function GatheringsPage({ session }: { session: Session }) {
           <div className="py-8 text-center">
             <p className="text-base font-semibold">還沒有任何活動</p>
             <p className={`${subClass} mb-5`}>建立第一場活動，之後就能開放賓客簽到與抽獎。</p>
-            <Link href="/gatherings/new" className={btnInline}>
+            <Link to="/gatherings/new" className={btnInline}>
               建立第一場活動
             </Link>
           </div>

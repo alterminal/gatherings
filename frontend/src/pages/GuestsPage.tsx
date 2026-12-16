@@ -6,8 +6,7 @@ import type { FormEvent } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { GuestsData, Session } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
-import { useRouter } from '../navigation'
+import { Link, useNavigate } from 'react-router'
 import {
   alertClass,
   btnDangerCompact,
@@ -39,7 +38,7 @@ export function GuestsPage({
   session: Session
   gatheringId: string
 }) {
-  const { navigate } = useRouter()
+  const navigate = useNavigate()
   const [data, setData] = useState<GuestsData | null>(null)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
@@ -251,7 +250,7 @@ export function GuestsPage({
               群組管理
             </a>
             <Link
-              href={`/gatherings/${gatheringId}/guests/import`}
+              to={`/gatherings/${gatheringId}/guests/import`}
               className={btnGhostCompact}
             >
               匯入賓客
@@ -264,7 +263,7 @@ export function GuestsPage({
             >
               重新整理
             </button>
-            <Link href={`/gatherings/${gatheringId}/guests/new`} className={btnInline}>
+            <Link to={`/gatherings/${gatheringId}/guests/new`} className={btnInline}>
               + 新增賓客
             </Link>
           </div>
@@ -372,7 +371,7 @@ export function GuestsPage({
                     aria-label={`選擇 ${guest.name}`}
                   />
                   <Link
-                    href={`/gatherings/${gatheringId}/guests/${guest.id}/edit`}
+                    to={`/gatherings/${gatheringId}/guests/${guest.id}/edit`}
                     className="flex min-w-0 flex-1 items-center rounded-xl px-2 py-1.5 transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
                   >
                     <span className="min-w-0">

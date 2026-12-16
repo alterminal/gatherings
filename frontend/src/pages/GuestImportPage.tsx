@@ -6,8 +6,7 @@ import type { FormEvent } from 'react'
 import { ApiError, api, errorMessage } from '../api'
 import type { Session } from '../api'
 import { AppShell } from '../components/AppShell'
-import { Link } from '../router'
-import { useRouter } from '../navigation'
+import { Link, useNavigate } from 'react-router'
 import {
   alertClass,
   btnGhost,
@@ -25,7 +24,7 @@ export function GuestImportPage({
   session: Session
   gatheringId: string
 }) {
-  const { navigate } = useRouter()
+  const navigate = useNavigate()
   const [gatheringName, setGatheringName] = useState('…')
   const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState('')
@@ -131,7 +130,7 @@ export function GuestImportPage({
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <span className="flex-1" />
-            <Link href={`/gatherings/${gatheringId}/guests`} className={btnGhost}>
+            <Link to={`/gatherings/${gatheringId}/guests`} className={btnGhost}>
               取消
             </Link>
             <button className={btnInline} type="submit" disabled={busy}>
