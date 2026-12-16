@@ -24,6 +24,6 @@ pnpm preview     # 預覽建置結果
 pnpm lint        # 執行程式碼檢查（Oxlint）
 ```
 
-目前由 React 實作的頁面：登入首頁 `/landing`、我的活動 `/` 與 `/gatherings`、活動建立／編輯表單 `/gatherings/new` 與 `/gatherings/{id}/edit`、現場總覽 `/gatherings/{id}/dashboard`、活動圖片 `/gatherings/{id}/images`、桌次管理（列表、新增、批量新增與編輯 `/gatherings/{id}/tables...`）、賓客管理（列表、新增／編輯與匯入 `/gatherings/{id}/guests...`），資料來自 Go 後端的 `/api/...` JSON。其餘頁面（群組、座位、禮物、獎品、測試數據、大屏、抽獎控制、簽到 QR、匯入）仍由 Go 後端以 server-rendered HTML 提供，從 React 連過去時是一般整頁導覽。
+目前由 React 實作的頁面：登入首頁 `/landing`、我的活動 `/` 與 `/gatherings`、活動建立／編輯表單 `/gatherings/new` 與 `/gatherings/{id}/edit`、現場總覽 `/gatherings/{id}/dashboard`、活動圖片 `/gatherings/{id}/images`、桌次管理（列表、新增、批量新增與編輯 `/gatherings/{id}/tables...`）、賓客管理（列表、新增／編輯與匯入 `/gatherings/{id}/guests...`）、賓客群組（列表、新增／編輯、管理成員 `/gatherings/{id}/groups...`）、座位安排 `/gatherings/{id}/seating` 與禮物登記（列表、新增／編輯 `/gatherings/{id}/gifts...`），資料來自 Go 後端的 `/api/...` JSON。其餘頁面（獎品管理與匯入、測試數據、大屏、抽獎控制、簽到 QR、活動匯入、登入頁與賓客自助簽到頁）仍由 Go 後端以 server-rendered HTML 提供，從 React 連過去時是一般整頁導覽。
 
 `pnpm build` 輸出到 `frontend/dist`，Go 伺服器以 `go:embed` 內嵌（`frontend/embed.go`）並直接提供：`index.html` 走 SPA 路由、`/assets/` 是帶雜湊檔名的靜態檔。`dist/.gitkeep` 讓尚未建置前端的環境也能 `go build`（此時頁面顯示請先建置的提示）。本機開發流程：`pnpm build` 後回倉庫根目錄 `go run ./cmd/server`，開啟 `http://localhost:3000`；`vite.config.ts` 設 `emptyOutDir: false` 以保留 `.gitkeep`。Dockerfile 有獨立的 node 建置階段產生 `dist` 再交給 Go 編譯。

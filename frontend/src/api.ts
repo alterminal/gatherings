@@ -120,6 +120,71 @@ export interface GuestsData {
   filtered: boolean
 }
 
+export interface GuestGroupItem {
+  id: string
+  name: string
+  memberCount: number
+  canMoveUp: boolean
+  canMoveDown: boolean
+}
+
+export interface GroupsData {
+  gathering: GatheringPageInfo
+  groups: GuestGroupItem[]
+}
+
+export interface GroupMemberChoice {
+  id: string
+  name: string
+  account: string
+  selected: boolean
+}
+
+export interface GroupMembersData {
+  gathering: GatheringPageInfo
+  group: { id: string; name: string }
+  guests: GroupMemberChoice[]
+  memberCount: number
+}
+
+export interface SeatingGuest {
+  id: string
+  name: string
+  personCount: number
+}
+
+export interface SeatedTable {
+  id: string
+  name: string
+  seats: number
+  guests: SeatingGuest[]
+  personCount: number
+  overfull: boolean
+}
+
+export interface SeatingData {
+  gathering: GatheringPageInfo
+  tables: SeatedTable[]
+  unseated: SeatingGuest[]
+  unseatedCount: number
+  seatedCount: number
+  guestTotal: number
+}
+
+export interface GiftItem {
+  id: string
+  name: string
+  guestId: string
+  amount: number | null
+  description: string
+}
+
+export interface GiftsData {
+  gathering: GatheringPageInfo
+  gifts: GiftItem[]
+  totalAmount: number
+}
+
 export class ApiError extends Error {
   status: number
   rowErrors: string[]
@@ -291,4 +356,69 @@ export const api = {
       method: 'POST',
       body: form,
     }),
+  groups: (id: string) => request<GroupsData>(`/api/gatherings/${id}/groups`),
+  getGroup: (id: string, groupId: string) =>
+    request<{ id: string; name: string; memberCount: number }>(
+      `/api/gatherings/${id}/groups/${groupId}`,
+    ),
+  createGroup: (id: string, body: string) =>
+    request<{ id: string; name: string }>(`/api/gatherings/${id}/groups`, {
+      method: 'POST',
+      headers: formHeaders,
+      body,
+    }),
+  updateGroup: (id: string, groupId: string, body: string) =>
+    request<{ id: string; name: string }>(`/api/gatherings/${id}/groups/${groupId}`, {
+      method: 'PUT',
+      headers: formHeaders,
+      body,
+    }),
+  deleteGroup: (id: string, groupId: string) =>
+    request<void>(`/api/gatherings/${id}/groups/${groupId}`, { method: 'DELETE' }),
+  moveGroup: (id: string, groupId: string, direction: 'up' | 'down') =>
+    request<GroupsData>(`/api/gatherings/${id}/groups/${groupId}/move`, {
+      method: 'POST',
+      headers: formHeaders,
+      body: new URLSearchParams({ direction }).toString(),
+    }),
+  groupMembers: (id: string, groupId: string) =>
+    request<GroupMembersData>(`/api/gatherings/${id}/groups/${groupId}/members`),
+  saveGroupMembers: (id: string, groupId: string, guestIds: string[]) => {
+    const body = new URLSearchParams()
+    for (const guestId of guestIds) {
+      body.append('guest_ids', guestId)
+    }
+    return request<{ memberCount: number }>(
+      `/api/gatherings/${id}/groups/${groupId}/members`,
+      {
+        method: 'PUT',
+        headers: formHeaders,
+        body: body.toString(),
+      },
+    )
+  },
+  seating: (id: string) => request<SeatingData>(`/api/gatherings/${id}/seating`),
+  seatGuest: (id: string, guestId: string, tableId: string) =>
+    request<void>(`/api/gatherings/${id}/seating/${guestId}`, {
+      method: 'PUT',
+      headers: formHeaders,
+      body: new URLSearchParams({ table_id: tableId }).toString(),
+    }),
+  gifts: (id: string) => request<GiftsData>(`/api/gatherings/${id}/gifts`),
+  getGift: (id: string, giftId: string) =>
+    request<GiftItem>(`/api/gatherings/${id}/gifts/${giftId}`),
+  createGift: (id: string, body: string) =>
+    request<GiftItem>(`/api/gatherings/${id}/gifts`, {
+      method: 'POST',
+      headers: formHeaders,
+      body,
+    }),
+  updateGift: (id: string, giftId: string, body: string) =>
+    request<GiftItem>(`/api/gatherings/${id}/gifts/${giftId}`, {
+      method: 'PUT',
+      headers: formHeaders,
+      body,
+    }),
+  deleteGift: (id: string, giftId: string) =>
+    request<void>(`/api/gatherings/${id}/gifts/${giftId}`, { method: 'DELETE' }),
 }

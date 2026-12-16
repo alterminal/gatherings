@@ -1,7 +1,6 @@
 package gatherings
 
-// Tests for the gift ledger pages; they reuse the helpers from
-// gatherings_test.go within the same package.
+// 禮物登記 JSON API 的測試；共用 gatherings_test.go 的輔助函式。
 
 import (
 	"net/http"
@@ -10,16 +9,15 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"gatherings/internal/model"
 )
 
-// giftsBase is the gift ledger path of one gathering.
+// giftsBase is the gift ledger API path of one gathering.
 func giftsBase(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/gifts"
+	return "/api/gatherings/" + gatheringID.String() + "/gifts"
 }
 
 // strptr seeds a gift's optional description column.
@@ -28,12 +26,18 @@ func strptr(s string) *string { return &s }
 func TestGiftsRequireSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
 	base := giftsBase(uuid.New())
-
-	for _, path := range []string{base, base + "/new"} {
+	id := uuid.NewString()
+	for _, req := range []*http.Request{
+		get(base, nil),
+		post(t, base, url.Values{"name": {"王小明"}, "amount": {"6000"}}, nil),
+		get(base+"/"+id, nil),
+		put(t, base+"/"+id, url.Values{"name": {"王小明"}, "amount": {"6000"}}, nil),
+		deleteReq(t, base+"/"+id, nil),
+	} {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-			t.Errorf("GET %s anonymous = %d %q, want 303 /landing", path, rec.Code, rec.Header().Get("Location"))
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous = %d, want 401", req.Method, req.URL.Path, rec.Code)
 		}
 	}
 }
@@ -79,24 +83,31 @@ func TestGiftsListSortedAndIsolated(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	// 6,000 + 3,600 with the comma the ledger header formats.
-	for _, want := range []string{"主人的婚宴", "共 3 筆", "禮金合計 9,600 元", "禮金 6,000 元", "花瓶一對", giftsBase(banquet.ID) + "/new"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("gift list missing %q", want)
+	var payload apiGiftsResponse
+	decode(t, rec, &payload)
+	if payload.Gathering.Name != "主人的婚宴" {
+		t.Errorf("gathering name = %q, want 主人的婚宴", payload.Gathering.Name)
+	}
+	if payload.TotalAmount != 9600 {
+		t.Errorf("total = %d, want 9600", payload.TotalAmount)
+	}
+	if len(payload.Gifts) != 3 {
+		t.Fatalf("gifts = %d, want 3", len(payload.Gifts))
+	}
+	for i, want := range []string{"最早的", "中間的", "後來的"} {
+		if payload.Gifts[i].Name != want {
+			t.Errorf("gifts[%d] = %q, want %q", i, payload.Gifts[i].Name, want)
 		}
 	}
-	last := 0
-	for _, name := range []string{"最早的", "中間的", "後來的"} {
-		i := strings.Index(body, name)
-		if i < 0 || i < last {
-			t.Errorf("gift %q out of order or missing (index %d, previous %d)", name, i, last)
-		}
-		last = i
+	if payload.Gifts[0].Amount == nil || *payload.Gifts[0].Amount != 6000 {
+		t.Errorf("gifts[0].amount = %v, want 6000", payload.Gifts[0].Amount)
 	}
-	for _, leak := range []string{"尾牙的禮", "外人的禮"} {
-		if strings.Contains(body, leak) {
-			t.Errorf("gift list leaked %q from another gathering", leak)
+	if payload.Gifts[1].Description != "花瓶一對" || payload.Gifts[1].Amount != nil {
+		t.Errorf("gifts[1] = %+v, want description only", payload.Gifts[1])
+	}
+	for _, gift := range payload.Gifts {
+		if gift.Name == "尾牙的禮" || gift.Name == "外人的禮" {
+			t.Errorf("gift list leaked %q from another gathering", gift.Name)
 		}
 	}
 }
@@ -119,8 +130,13 @@ func TestCreateGift(t *testing.T) {
 	form := url.Values{"name": {"王小明"}, "guest_id": {guest.ID.String()}, "amount": {"6000"}}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, giftsBase(g.ID), form, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != giftsBase(g.ID) {
-		t.Fatalf("create status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), giftsBase(g.ID))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	var created apiGift
+	decode(t, rec, &created)
+	if created.Name != "王小明" || created.GuestID != guest.ID.String() || created.Amount == nil || *created.Amount != 6000 {
+		t.Errorf("created = %+v", created)
 	}
 	var got model.Gift
 	if err := db.First(&got, "gathering_id = ? AND name = ?", g.ID, "王小明").Error; err != nil {
@@ -141,8 +157,8 @@ func TestCreateGift(t *testing.T) {
 	form = url.Values{"name": {"陳大同"}, "guest_id": {""}, "amount": {""}, "description": {"花瓶一對"}}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, post(t, giftsBase(g.ID), form, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("second create status = %d, want 303", rec.Code)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("second create status = %d, want 201", rec.Code)
 	}
 	// A dest carrying the first query's primary key would poison First's
 	// conditions; query into a clean value.
@@ -220,13 +236,8 @@ func TestCreateGiftValidation(t *testing.T) {
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
 		}
-		body := rec.Body.String()
-		if !strings.Contains(body, tc.error) {
+		if !strings.Contains(rec.Body.String(), tc.error) {
 			t.Errorf("%s: body missing error %q", tc.name, tc.error)
-		}
-		// The submitted name is echoed back so the user does not retype it.
-		if name := tc.form.Get("name"); name != "" && utf8.RuneCountInString(name) <= 255 && !strings.Contains(body, name) {
-			t.Errorf("%s: body missing echoed name %q", tc.name, name)
 		}
 	}
 
@@ -296,32 +307,25 @@ func TestEditAndUpdateGift(t *testing.T) {
 		t.Fatalf("create gift: %v", err)
 	}
 
-	// The edit form is prefilled with the stored values, the giver
-	// select marking the linked guest.
+	// The edit form reads the stored values.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(giftsBase(g.ID)+"/"+gift.ID.String()+"/edit", ownerReq))
+	srv.ServeHTTP(rec, get(giftsBase(g.ID)+"/"+gift.ID.String(), ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("edit form status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"value=\"王小明\"", "value=\"6000\"",
-		`value="` + guest.ID.String() + `" selected`,
-		"/gifts/" + gift.ID.String() + "/delete",
-		"刪除禮物", "登出",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("edit form missing %q", want)
-		}
+	var detail apiGift
+	decode(t, rec, &detail)
+	if detail.Name != "王小明" || detail.Amount == nil || *detail.Amount != 6000 || detail.GuestID != guest.ID.String() {
+		t.Errorf("edit form = %+v", detail)
 	}
 
 	// Blanking the amount and filling the description switches the entry
 	// from cash to a present, and blanking the guest select unlinks it.
 	form := url.Values{"name": {"王小明"}, "guest_id": {""}, "amount": {""}, "description": {"花瓶一對"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, giftsBase(g.ID)+"/"+gift.ID.String(), form, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != giftsBase(g.ID) {
-		t.Fatalf("update status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), giftsBase(g.ID))
+	srv.ServeHTTP(rec, put(t, giftsBase(g.ID)+"/"+gift.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 	var got model.Gift
 	if err := db.First(&got, gift.ID).Error; err != nil {
@@ -340,9 +344,9 @@ func TestEditAndUpdateGift(t *testing.T) {
 	// Explicit values are saved, both cash and description at once.
 	form = url.Values{"name": {"王小明全家"}, "guest_id": {guest.ID.String()}, "amount": {"12000"}, "description": {"另送花瓶"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, giftsBase(g.ID)+"/"+gift.ID.String(), form, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("second update status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, giftsBase(g.ID)+"/"+gift.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second update status = %d, want 200", rec.Code)
 	}
 	if err := db.First(&got, gift.ID).Error; err != nil {
 		t.Fatalf("reload gift: %v", err)
@@ -379,12 +383,11 @@ func TestGiftOwnershipEnforced(t *testing.T) {
 	// the whole gathering being unknown to it.
 	requests := []*http.Request{
 		get(base, intruderReq),
-		get(base+"/new", intruderReq),
 		post(t, base, url.Values{"name": {"搶來的"}, "amount": {"6000"}}, intruderReq),
-		get(base+"/"+gift.ID.String()+"/edit", intruderReq),
-		post(t, base+"/"+gift.ID.String(), url.Values{"name": {"搶來的"}, "amount": {"6000"}}, intruderReq),
-		post(t, base+"/"+gift.ID.String()+"/delete", url.Values{}, intruderReq),
-		get(giftsBase(uuid.New())+"/new", intruderReq),
+		get(base+"/"+gift.ID.String(), intruderReq),
+		put(t, base+"/"+gift.ID.String(), url.Values{"name": {"搶來的"}, "amount": {"6000"}}, intruderReq),
+		deleteReq(t, base+"/"+gift.ID.String(), intruderReq),
+		get(giftsBase(uuid.New()), intruderReq),
 	}
 	for i, r := range requests {
 		rec := httptest.NewRecorder()
@@ -397,9 +400,9 @@ func TestGiftOwnershipEnforced(t *testing.T) {
 	// Even the owner cannot address another gathering's gift through
 	// this gathering's path, and a malformed gift ID is a 404.
 	for _, r := range []*http.Request{
-		get(base+"/"+elsewhere.ID.String()+"/edit", ownerReq),
-		post(t, base+"/"+elsewhere.ID.String()+"/delete", url.Values{}, ownerReq),
-		get(base+"/not-a-uuid/edit", ownerReq),
+		get(base+"/"+elsewhere.ID.String(), ownerReq),
+		deleteReq(t, base+"/"+elsewhere.ID.String(), ownerReq),
+		get(base+"/not-a-uuid", ownerReq),
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, r)
@@ -435,9 +438,9 @@ func TestDeleteGift(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, giftsBase(g.ID)+"/"+doomed.ID.String()+"/delete", url.Values{}, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != giftsBase(g.ID) {
-		t.Fatalf("delete status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), giftsBase(g.ID))
+	srv.ServeHTTP(rec, deleteReq(t, giftsBase(g.ID)+"/"+doomed.ID.String(), ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d, want 204", rec.Code)
 	}
 
 	var count int64

@@ -1,13 +1,11 @@
 package gatherings
 
-// Tests for the seating page; they reuse the helpers from
-// gatherings_test.go within the same package.
+// 座位安排 JSON API 的測試；共用 gatherings_test.go 的輔助函式。
 
 import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -15,18 +13,23 @@ import (
 	"gatherings/internal/model"
 )
 
-// seatingBase is the seating page path of one gathering.
+// seatingBase is the seating API path of one gathering.
 func seatingBase(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/seating"
+	return "/api/gatherings/" + gatheringID.String() + "/seating"
 }
 
 func TestSeatingRequireSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
-
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, seatingBase(uuid.New()), nil))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-		t.Errorf("GET seating anonymous = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
+	base := seatingBase(uuid.New())
+	for _, req := range []*http.Request{
+		get(base, nil),
+		put(t, base+"/"+uuid.NewString(), url.Values{"table_id": {""}}, nil),
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous = %d, want 401", req.Method, req.URL.Path, rec.Code)
+		}
 	}
 }
 
@@ -69,25 +72,35 @@ func TestSeatingPageShowsTablesAndGuests(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"主人的婚宴", "已入座 1 / 2 人",
-		"主桌", "1/12 座", "王小明",
-		"第二桌", "0/10 座",
-		"未入座（1）", "李小美",
-		"action=\"" + seatingBase(banquet.ID) + "/", // per-guest seat forms
-		"登出", // the nav bar renders — a view without Nav truncates the page
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("seating page missing %q", want)
+	var payload apiSeatingResponse
+	decode(t, rec, &payload)
+	if payload.Gathering.Name != "主人的婚宴" {
+		t.Errorf("gathering name = %q, want 主人的婚宴", payload.Gathering.Name)
+	}
+	if payload.SeatedCount != 1 || payload.UnseatedCount != 1 || payload.GuestTotal != 2 {
+		t.Errorf("counts = seated %d / unseated %d / total %d, want 1/1/2", payload.SeatedCount, payload.UnseatedCount, payload.GuestTotal)
+	}
+	if len(payload.Tables) != 2 {
+		t.Fatalf("tables = %d, want 2", len(payload.Tables))
+	}
+	if payload.Tables[0].Name != "第二桌" || payload.Tables[0].PersonCount != 0 || payload.Tables[0].Overfull || len(payload.Tables[0].Guests) != 0 {
+		t.Errorf("tables[0] = %+v", payload.Tables[0])
+	}
+	if payload.Tables[1].Name != "主桌" || payload.Tables[1].PersonCount != 1 || payload.Tables[1].Seats != 12 || len(payload.Tables[1].Guests) != 1 || payload.Tables[1].Guests[0].Name != "王小明" {
+		t.Errorf("tables[1] = %+v", payload.Tables[1])
+	}
+	if len(payload.Unseated) != 1 || payload.Unseated[0].Name != "李小美" {
+		t.Errorf("unseated = %+v", payload.Unseated)
+	}
+	for _, tbl := range payload.Tables {
+		if tbl.Name == "外人的桌" {
+			t.Error("seating leaked another gathering's table")
 		}
 	}
-	// The head table has position 2, so it must render after 第二桌.
-	if i, j := strings.Index(body, "第二桌"), strings.Index(body, "主桌"); i > j {
-		t.Error("seating page does not order tables by position")
-	}
-	if strings.Contains(body, "外人的桌") || strings.Contains(body, "外人的賓客") {
-		t.Error("seating page leaked another gathering's table or guest")
+	for _, guest := range payload.Unseated {
+		if guest.Name == "外人的賓客" {
+			t.Error("seating leaked another gathering's guest")
+		}
 	}
 }
 
@@ -115,9 +128,9 @@ func TestSeatMoveAndUnseatGuest(t *testing.T) {
 
 	// Seat the guest at the head table.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, base+"/"+guest.ID.String(), url.Values{"table_id": {head.ID.String()}}, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != base {
-		t.Fatalf("seat status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), base)
+	srv.ServeHTTP(rec, put(t, base+"/"+guest.ID.String(), url.Values{"table_id": {head.ID.String()}}, ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("seat status = %d %s, want 204", rec.Code, rec.Body.String())
 	}
 	var seated model.Guest
 	if err := db.First(&seated, guest.ID).Error; err != nil {
@@ -129,9 +142,9 @@ func TestSeatMoveAndUnseatGuest(t *testing.T) {
 
 	// Move them to the second table.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, base+"/"+guest.ID.String(), url.Values{"table_id": {second.ID.String()}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("move status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, base+"/"+guest.ID.String(), url.Values{"table_id": {second.ID.String()}}, ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("move status = %d, want 204", rec.Code)
 	}
 	var moved model.Guest
 	if err := db.First(&moved, guest.ID).Error; err != nil {
@@ -145,9 +158,9 @@ func TestSeatMoveAndUnseatGuest(t *testing.T) {
 	// a fresh struct: scanning a NULL column leaves a pre-filled pointer
 	// field untouched.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, base+"/"+guest.ID.String(), url.Values{"table_id": {""}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("unseat status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, base+"/"+guest.ID.String(), url.Values{"table_id": {""}}, ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("unseat status = %d, want 204", rec.Code)
 	}
 	var unseated model.Guest
 	if err := db.First(&unseated, guest.ID).Error; err != nil {
@@ -182,9 +195,9 @@ func TestSeatGuestOverfullAllowed(t *testing.T) {
 	// Seats are advisory: seating a second guest at a one-seat table is
 	// stored, and the page flags the table rather than refusing.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, seatingBase(g.ID)+"/"+second.ID.String(), url.Values{"table_id": {small.ID.String()}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("overfull seat status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, seatingBase(g.ID)+"/"+second.ID.String(), url.Values{"table_id": {small.ID.String()}}, ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("overfull seat status = %d, want 204", rec.Code)
 	}
 	var got model.Guest
 	if err := db.First(&got, second.ID).Error; err != nil {
@@ -199,11 +212,10 @@ func TestSeatGuestOverfullAllowed(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("page status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{"2/1 座", "超額", "table-card over"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("overfull table missing %q", want)
-		}
+	var payload apiSeatingResponse
+	decode(t, rec, &payload)
+	if len(payload.Tables) != 1 || payload.Tables[0].PersonCount != 2 || !payload.Tables[0].Overfull {
+		t.Errorf("overfull table = %+v, want 2/1 overfull", payload.Tables)
 	}
 }
 
@@ -228,16 +240,18 @@ func TestSeatingCountsPeople(t *testing.T) {
 	}
 	base := seatingBase(g.ID)
 	for _, tc := range []struct {
-		tableID, summary, capacity, pool string
-		over                             bool
+		tableID          string
+		seated, unseated int
+		total, cap       int
+		overfull         bool
 	}{
-		{"", "已入座 3 / 5 人", "3/4 座", "未入座（2）", false},
-		{table.ID.String(), "已入座 5 / 5 人", "5/4 座", "", true},
-		{"", "已入座 3 / 5 人", "3/4 座", "未入座（2）", false},
+		{"", 3, 2, 5, 3, false},
+		{table.ID.String(), 5, 0, 5, 5, true},
+		{"", 3, 2, 5, 3, false},
 	} {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, post(t, base+"/"+other.ID.String(), url.Values{"table_id": {tc.tableID}}, ownerReq))
-		if rec.Code != http.StatusSeeOther {
+		srv.ServeHTTP(rec, put(t, base+"/"+other.ID.String(), url.Values{"table_id": {tc.tableID}}, ownerReq))
+		if rec.Code != http.StatusNoContent {
 			t.Fatalf("安排座位：%d", rec.Code)
 		}
 		rec = httptest.NewRecorder()
@@ -245,14 +259,16 @@ func TestSeatingCountsPeople(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("座位頁：%d", rec.Code)
 		}
-		body := rec.Body.String()
-		for _, want := range []string{tc.summary, tc.capacity, tc.pool, "一家三口（3 人）", "一家兩口（2 人）"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("座位頁缺少 %q", want)
-			}
+		var payload apiSeatingResponse
+		decode(t, rec, &payload)
+		if payload.SeatedCount != tc.seated || payload.UnseatedCount != tc.unseated || payload.GuestTotal != tc.total {
+			t.Errorf("統計 = 已入座 %d / 未入座 %d / 總計 %d，預期 %d/%d/%d", payload.SeatedCount, payload.UnseatedCount, payload.GuestTotal, tc.seated, tc.unseated, tc.total)
 		}
-		if strings.Contains(body, `class="table-card over"`) != tc.over {
-			t.Errorf("超額提示不符：%t", tc.over)
+		if len(payload.Tables) != 1 || payload.Tables[0].PersonCount != tc.cap || payload.Tables[0].Overfull != tc.overfull {
+			t.Errorf("桌次 = %+v，預期 %d 人 overfull=%t", payload.Tables, tc.cap, tc.overfull)
+		}
+		if len(payload.Tables[0].Guests) == 0 || payload.Tables[0].Guests[0].Name != "一家三口" || payload.Tables[0].Guests[0].PersonCount != 3 {
+			t.Errorf("入座賓客 = %+v", payload.Tables[0].Guests)
 		}
 	}
 	// 編輯已入座賓客的人數後，容量統計即跟著改變。
@@ -264,8 +280,10 @@ func TestSeatingCountsPeople(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, get(base, ownerReq))
-	if !strings.Contains(rec.Body.String(), "已入座 4 / 6 人") || !strings.Contains(rec.Body.String(), "4/4 座") || strings.Contains(rec.Body.String(), `class="table-card over"`) {
-		t.Error("編輯人數後未正確更新座位統計，或滿桌被誤判超額")
+	var payload apiSeatingResponse
+	decode(t, rec, &payload)
+	if payload.SeatedCount != 4 || payload.GuestTotal != 6 || payload.Tables[0].PersonCount != 4 || payload.Tables[0].Overfull {
+		t.Errorf("編輯人數後統計 = %+v，預期已入座 4/6、滿桌不超額", payload)
 	}
 }
 
@@ -302,11 +320,11 @@ func TestSeatGuestOwnershipEnforced(t *testing.T) {
 	// ID and another gathering's guest all get plain 404s.
 	requests := []*http.Request{
 		get(base, intruderReq),
-		post(t, base+"/"+guest.ID.String(), url.Values{"table_id": {elsewhere.ID.String()}}, intruderReq),
-		post(t, base+"/"+guest.ID.String(), url.Values{"table_id": {elsewhere.ID.String()}}, ownerReq),
-		post(t, base+"/"+guest.ID.String(), url.Values{"table_id": {"not-a-uuid"}}, ownerReq),
-		post(t, base+"/"+stranger.ID.String(), url.Values{"table_id": {head.ID.String()}}, ownerReq),
-		post(t, base+"/"+uuid.New().String(), url.Values{"table_id": {head.ID.String()}}, ownerReq),
+		put(t, base+"/"+guest.ID.String(), url.Values{"table_id": {elsewhere.ID.String()}}, intruderReq),
+		put(t, base+"/"+guest.ID.String(), url.Values{"table_id": {elsewhere.ID.String()}}, ownerReq),
+		put(t, base+"/"+guest.ID.String(), url.Values{"table_id": {"not-a-uuid"}}, ownerReq),
+		put(t, base+"/"+stranger.ID.String(), url.Values{"table_id": {head.ID.String()}}, ownerReq),
+		put(t, base+"/"+uuid.New().String(), url.Values{"table_id": {head.ID.String()}}, ownerReq),
 	}
 	for i, r := range requests {
 		rec := httptest.NewRecorder()

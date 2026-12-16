@@ -72,17 +72,6 @@ func TestRenderNav(t *testing.T) {
 			},
 		},
 		{
-			page: "seating",
-			data: SeatingView{
-				Nav:         Nav{SignedIn: true, Label: "王小明"},
-				Gathering:   model.Gathering{ID: gid, Name: "年終尾牙"},
-				Tables:      []SeatedTable{{Table: model.Table{ID: tid, Name: "家庭桌", Seats: 2}, Guests: []model.Guest{{ID: tid, Name: "一家三口", PersonCount: 3}}, PersonCount: 3, Overfull: true}},
-				Unseated:    []model.Guest{{ID: tid, Name: "兩人同行", PersonCount: 2}},
-				SeatedCount: 3, UnseatedCount: 2, GuestTotal: 5,
-			},
-			want: []string{"已入座 3 / 5 人", "3/2 座", "一家三口（3 人）", "兩人同行（2 人）", "未入座（2）", `class="table-card over"`, `action="/gatherings/` + gid.String() + `/seating/` + tid.String() + `"`, `name="table_id"`},
-		},
-		{
 			page: "checkin",
 			data: CheckinView{
 				Key:       "8XQ2M7KT",
@@ -152,49 +141,6 @@ func TestRenderNav(t *testing.T) {
 			data:    ErrorView{},
 			want:    []string{`<header class="nav">`, "發生錯誤"},
 			notWant: []string{"登出"},
-		},
-		{
-			page: "gifts",
-			data: GiftsView{
-				Nav:         Nav{SignedIn: true, Label: "王小明"},
-				Gathering:   model.Gathering{ID: gid, Name: "年終尾牙"},
-				Gifts:       []model.Gift{{ID: tid, Name: "王小明", Amount: int64ptr(6000)}, {ID: uuid.New(), Name: "陳大同", Description: strptr("花瓶一對")}},
-				TotalAmount: 6000,
-			},
-			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 筆", "禮金合計 6,000 元", "禮金 6,000 元", "花瓶一對", `/gatherings/` + gid.String() + `/gifts/new`, `/gatherings/` + gid.String() + `/gifts/` + tid.String() + `/delete`, ">刪除</button>"},
-		},
-		{
-			page: "gifts",
-			data: GiftsView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
-			want: []string{`<aside class="sidebar">`, "還沒有任何禮物", `/gatherings/` + gid.String() + `/gifts/new`},
-		},
-		{
-			page: "gift_form",
-			data: GiftFormView{
-				Nav:         Nav{SignedIn: true, Label: "王小明"},
-				GatheringID: gid,
-				Guests:      []model.Guest{{ID: tid, Name: "王小明"}},
-				Form:        GiftForm{Name: "王小明", GuestID: tid.String(), Amount: "6000"},
-				Action:      "/gatherings/" + gid.String() + "/gifts",
-				Title:       "新增禮物",
-				SubmitLabel: "新增禮物",
-			},
-			want: []string{`<aside class="sidebar">`, "新增禮物", `action="/gatherings/` + gid.String() + `/gifts"`, `value="王小明"`, `value="6000"`, `value="` + tid.String() + `" selected`, "不連結賓客", `type="number"`},
-			// Delete is only rendered when editing.
-			notWant: []string{"刪除禮物"},
-		},
-		{
-			page: "gift_form",
-			data: GiftFormView{
-				Nav:          Nav{SignedIn: true, Label: "王小明"},
-				GatheringID:  gid,
-				Action:       "/gatherings/" + gid.String() + "/gifts/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b",
-				Title:        "編輯禮物",
-				SubmitLabel:  "儲存變更",
-				DeleteAction: "/gatherings/" + gid.String() + "/gifts/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b/delete",
-				Error:        "請輸入禮金金額或禮物描述。",
-			},
-			want: []string{"編輯禮物", "儲存變更", "刪除禮物", "/delete", "請輸入禮金金額或禮物描述。"},
 		},
 		{
 			page: "prizes",
@@ -1303,59 +1249,6 @@ func TestCommaInt(t *testing.T) {
 	}
 }
 
-// 群組頁面直接執行完整模板，避免 Render 忽略模板錯誤造成截斷。
-func TestGuestGroupTemplates(t *testing.T) {
-	r, err := NewRenderer()
-	if err != nil {
-		t.Fatal(err)
-	}
-	nav := Nav{SignedIn: true, Label: "主辦方", GatheringID: gid, GatheringName: "婚宴", Active: "groups"}
-	base := "/gatherings/" + gid.String() + "/groups"
-	item := base + "/" + tid.String()
-	guestID := uuid.New()
-	cases := []struct {
-		page string
-		data any
-		want []string
-		omit []string
-	}{
-		{"groups", GuestGroupsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "婚宴"}},
-			[]string{"還沒有任何群組", base + "/new"}, nil},
-		{"groups", GuestGroupsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "婚宴"},
-			Groups: []GuestGroupSummary{{Group: model.GuestGroup{ID: tid, Name: "公司同事"}, MemberCount: 2}}},
-			[]string{"共 1 個群組", "2 位成員", item + "/members", item + "/delete"}, nil},
-		{"group_form", GuestGroupFormView{Nav: nav, GatheringID: gid, Title: "新增群組", SubmitLabel: "新增群組", Action: base},
-			[]string{"新增群組", `action="` + base + `"`, `maxlength="255"`}, []string{"刪除群組"}},
-		{"group_form", GuestGroupFormView{Nav: nav, GatheringID: gid, Title: "編輯群組", SubmitLabel: "儲存變更", Action: item,
-			Name: `<script>alert("x")</script>`, DeleteAction: item + "/delete", MembersAction: item + "/members", Error: "這場活動已有同名群組。"},
-			[]string{"編輯群組", "儲存變更", "刪除群組", item + "/members", "這場活動已有同名群組。", "&lt;script&gt;"}, []string{`<script>alert("x")</script>`}},
-		{"group_members", GuestGroupMembersView{Nav: nav, Gathering: model.Gathering{ID: gid}, Group: model.GuestGroup{ID: tid, Name: "同事"}, Action: item + "/members", Saved: true, MemberCount: 1,
-			Guests: []GuestGroupChoice{{Guest: model.Guest{ID: guestID, Name: "王小明", Account: "WANG", Password: "secret"}, Selected: true},
-				{Guest: model.Guest{ID: uuid.New(), Name: "李小美", Account: "LEE"}}}},
-			[]string{`value="` + guestID.String() + `" checked`, "李小美", `name="guest_ids"`, "成員名單已儲存", "儲存成員", "帳號 WANG"}, []string{"secret"}},
-		{"group_members", GuestGroupMembersView{Nav: nav, Gathering: model.Gathering{ID: gid}, Group: model.GuestGroup{ID: tid}},
-			[]string{"還沒有任何賓客", "/guests/new", "返回群組列表"}, []string{`name="guest_ids"`}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.page, func(t *testing.T) {
-			var body strings.Builder
-			if err := r.templates[tc.page].ExecuteTemplate(&body, "layout.html", tc.data); err != nil {
-				t.Fatal(err)
-			}
-			for _, want := range append(tc.want, `class="side-link active" href="`+base+`"`, "</html>") {
-				if !strings.Contains(body.String(), want) {
-					t.Errorf("模板缺少 %q", want)
-				}
-			}
-			for _, omit := range tc.omit {
-				if strings.Contains(body.String(), omit) {
-					t.Errorf("模板不應包含 %q", omit)
-				}
-			}
-		})
-	}
-}
-
 // TestFeaturePagesSidebarLinks renders every feature page with the
 // gathering's sidebar context and checks the sidebar links to every
 // section, so each page can reach the whole feature set without
@@ -1367,16 +1260,10 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 	}
 
 	nav := Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙"}
-	for _, page := range []string{"groups", "seating", "gifts", "prizes", "testdata"} {
+	for _, page := range []string{"prizes", "testdata"} {
 		nav.Active = page
 		var data any
 		switch page {
-		case "groups":
-			data = GuestGroupsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
-		case "seating":
-			data = SeatingView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
-		case "gifts":
-			data = GiftsView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "prizes":
 			data = PrizesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
 		case "testdata":
@@ -1467,7 +1354,7 @@ func TestLayoutDarkMode(t *testing.T) {
 		data any
 	}{
 		{"login", LoginView{}},
-		{"groups", GuestGroupsView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
+		{"testdata", TestDataView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
 		{"draw", DrawControlView{Nav: Nav{Hidden: true}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing}}},
 	}
 	for _, tc := range cases {
@@ -1567,7 +1454,7 @@ func TestThemeSwitchScript(t *testing.T) {
 		t.Fatalf("NewRenderer: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	r.Render(rec, http.StatusOK, "groups", GuestGroupsView{Nav: Nav{SignedIn: true, Label: "王小明"}})
+	r.Render(rec, http.StatusOK, "testdata", TestDataView{Nav: Nav{SignedIn: true, Label: "王小明"}})
 
 	const script = `
 const assert = require("node:assert/strict");

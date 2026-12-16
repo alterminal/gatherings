@@ -1,11 +1,11 @@
 package gatherings
 
-// This file serves the gift ledger (禮物登記) pages nested under one of
-// the account's gatherings: listing the gifts in arrival order, creating,
-// editing and deleting entries. Blank form fields mean "none" rather than
-// "keep the stored value": a ledger line records what was handed over,
-// and clearing the amount or description on edit switches the entry
-// between a cash gift and a physical one.
+// JSON API for the gift ledger (禮物登記) migrated to the React front end:
+// listing the gifts in arrival order, creating, editing and deleting
+// entries. Blank form fields mean "none" rather than "keep the stored
+// value": a ledger line records what was handed over, and clearing the
+// amount or description on edit switches the entry between a cash gift
+// and a physical one.
 
 import (
 	"errors"
@@ -18,91 +18,118 @@ import (
 	"gorm.io/gorm"
 
 	"gatherings/internal/model"
-	"gatherings/internal/web"
 )
 
-// registerGiftRoutes mounts the gift routes on mux. They nest under
-// /gatherings/{id} and reuse the {id} segment name the gathering routes
-// already registered; the gift's own segment is {giftID}.
 func (h *Handler) registerGiftRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /gatherings/{id}/gifts", h.listGifts)
-	mux.HandleFunc("GET /gatherings/{id}/gifts/new", h.newGiftForm)
-	mux.HandleFunc("POST /gatherings/{id}/gifts", h.createGift)
-	mux.HandleFunc("GET /gatherings/{id}/gifts/{giftID}/edit", h.editGiftForm)
-	mux.HandleFunc("POST /gatherings/{id}/gifts/{giftID}", h.updateGift)
-	mux.HandleFunc("POST /gatherings/{id}/gifts/{giftID}/delete", h.deleteGift)
+	mux.HandleFunc("GET /api/gatherings/{id}/gifts", h.apiListGifts)
+	mux.HandleFunc("POST /api/gatherings/{id}/gifts", h.apiCreateGift)
+	mux.HandleFunc("GET /api/gatherings/{id}/gifts/{giftID}", h.apiGetGift)
+	mux.HandleFunc("PUT /api/gatherings/{id}/gifts/{giftID}", h.apiUpdateGift)
+	mux.HandleFunc("DELETE /api/gatherings/{id}/gifts/{giftID}", h.apiDeleteGift)
 }
 
-// listGifts renders the gathering's ledger in arrival order, cash gifts
-// summed up in the header.
-func (h *Handler) listGifts(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
+type apiGift struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	GuestID     string `json:"guestId"`
+	Amount      *int64 `json:"amount"`
+	Description string `json:"description"`
+}
+
+type apiGiftsResponse struct {
+	Gathering   apiPageGathering `json:"gathering"`
+	Gifts       []apiGift        `json:"gifts"`
+	TotalAmount int64            `json:"totalAmount"`
+}
+
+func giftPayload(gift *model.Gift) apiGift {
+	guestID := ""
+	if gift.GuestID != nil {
+		guestID = gift.GuestID.String()
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
+	description := ""
+	if gift.Description != nil {
+		description = *gift.Description
 	}
+	return apiGift{
+		ID:          gift.ID.String(),
+		Name:        gift.Name,
+		GuestID:     guestID,
+		Amount:      gift.Amount,
+		Description: description,
+	}
+}
+
+func (h *Handler) loadGifts(r *http.Request, g *model.Gathering) (apiGiftsResponse, error) {
+	resp := apiGiftsResponse{Gathering: pageGathering(g), Gifts: []apiGift{}}
 	var gifts []model.Gift
 	err := h.db.WithContext(r.Context()).
 		Where("gathering_id = ?", g.ID).
 		Order("created_at ASC, id ASC").
 		Find(&gifts).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return resp, err
 	}
 	var total int64
-	for _, gift := range gifts {
+	for i := range gifts {
+		gift := &gifts[i]
 		if gift.Amount != nil {
 			total += *gift.Amount
 		}
+		resp.Gifts = append(resp.Gifts, giftPayload(gift))
 	}
-	h.render.Render(w, http.StatusOK, "gifts", web.GiftsView{
-		Nav:         h.navGathering(acc, g, "gifts"),
-		Gathering:   *g,
-		Gifts:       gifts,
-		TotalAmount: total,
-	})
+	resp.TotalAmount = total
+	return resp, nil
 }
 
-// newGiftForm renders the blank create form, the giver select filled
-// with the gathering's guests.
-func (h *Handler) newGiftForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiListGifts(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	guests, ok := h.loadGuestOptions(w, r, acc, g)
-	if !ok {
+	resp, err := h.loadGifts(r, g)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	view := createGiftView(g.ID, guests, web.GiftForm{})
-	view.Nav = h.navGathering(acc, g, "gifts")
-	h.render.Render(w, http.StatusOK, "gift_form", view)
+	writeJSON(w, http.StatusOK, resp)
 }
 
-// createGift stores a ledger entry submitted from the create form.
-func (h *Handler) createGift(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiGetGift(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
+		return
+	}
+	gift, ok := h.apiOwnedGift(w, r, g)
 	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, giftPayload(gift))
+}
+
+func (h *Handler) apiCreateGift(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
 	f, msg := parseGiftForm(r)
 	if msg != "" {
-		h.renderGiftFormError(w, r, acc, g, createGiftView(g.ID, nil, f.GiftForm), msg)
+		writeAPIError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
-	guestID, ok := h.giftGuestID(w, r, acc, g, f.GuestID)
+	guestID, ok := h.apiGiftGuestID(w, r, g, f.GuestID)
 	if !ok {
 		return
 	}
@@ -114,58 +141,31 @@ func (h *Handler) createGift(w http.ResponseWriter, r *http.Request) {
 		Description: descPtr(f.Description),
 	}
 	if err := h.db.WithContext(r.Context()).Create(&gift).Error; err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	http.Redirect(w, r, giftsPath(g.ID), http.StatusSeeOther)
+	writeJSON(w, http.StatusCreated, giftPayload(&gift))
 }
 
-// editGiftForm renders the edit form pre-filled with the entry, the
-// giver select filled with the gathering's guests.
-func (h *Handler) editGiftForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiUpdateGift(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	gift, ok := h.ownedGift(w, r, acc, g)
-	if !ok {
-		return
-	}
-	guests, ok := h.loadGuestOptions(w, r, acc, g)
-	if !ok {
-		return
-	}
-	view := editGiftView(g.ID, gift.ID, guests, formFromGift(gift))
-	view.Nav = h.navGathering(acc, g, "gifts")
-	h.render.Render(w, http.StatusOK, "gift_form", view)
-}
-
-// updateGift saves the edit form over an existing entry. Blank amount,
-// description or guest clears that part of the entry — the opposite of
-// the table and guest forms, where blank keeps the stored value.
-func (h *Handler) updateGift(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	gift, ok := h.ownedGift(w, r, acc, g)
+	gift, ok := h.apiOwnedGift(w, r, g)
 	if !ok {
 		return
 	}
 	f, msg := parseGiftForm(r)
 	if msg != "" {
-		h.renderGiftFormError(w, r, acc, g, editGiftView(g.ID, gift.ID, nil, f.GiftForm), msg)
+		writeAPIError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
-	guestID, ok := h.giftGuestID(w, r, acc, g, f.GuestID)
+	guestID, ok := h.apiGiftGuestID(w, r, g, f.GuestID)
 	if !ok {
 		return
 	}
@@ -174,40 +174,38 @@ func (h *Handler) updateGift(w http.ResponseWriter, r *http.Request) {
 	gift.Amount = f.amount
 	gift.Description = descPtr(f.Description)
 	if err := h.db.WithContext(r.Context()).Save(gift).Error; err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	http.Redirect(w, r, giftsPath(g.ID), http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, giftPayload(gift))
 }
 
-// deleteGift removes one of the gathering's ledger entries.
-func (h *Handler) deleteGift(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiDeleteGift(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	gift, ok := h.ownedGift(w, r, acc, g)
+	gift, ok := h.apiOwnedGift(w, r, g)
 	if !ok {
 		return
 	}
 	if err := h.db.WithContext(r.Context()).Delete(&model.Gift{}, gift.ID).Error; err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	http.Redirect(w, r, giftsPath(g.ID), http.StatusSeeOther)
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// ownedGift loads the gift addressed by the route, provided it belongs
-// to the given gathering. A missing or foreign ID is a plain 404 so the
-// response does not reveal whether the gift exists.
-func (h *Handler) ownedGift(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering) (*model.Gift, bool) {
+// apiOwnedGift loads the gift addressed by the route, provided it belongs
+// to the gathering, answering 404 JSON otherwise.
+func (h *Handler) apiOwnedGift(w http.ResponseWriter, r *http.Request, g *model.Gathering) (*model.Gift, bool) {
 	id, err := uuid.Parse(r.PathValue("giftID"))
 	if err != nil {
-		http.NotFound(w, r)
+		writeAPIError(w, http.StatusNotFound, "找不到禮物。")
 		return nil, false
 	}
 	var gift model.Gift
@@ -216,27 +214,22 @@ func (h *Handler) ownedGift(w http.ResponseWriter, r *http.Request, acc *model.A
 	case err == nil:
 		return &gift, true
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		http.NotFound(w, r)
-		return nil, false
+		writeAPIError(w, http.StatusNotFound, "找不到禮物。")
 	default:
-		h.serverError(w, r, acc)
-		return nil, false
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 	}
+	return nil, false
 }
 
-// giftGuestID resolves the form's giver select value: blank stays nil
-// (no roster link), anything else must be one of this gathering's
-// guests — the form is that select, so anything else is tampering or a
-// guest deleted since the form was rendered; a plain 404 keeps with the
-// seating route. This is the cross-gathering guard a database constraint
-// cannot express (see model.Gift.GuestID).
-func (h *Handler) giftGuestID(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, raw string) (*uuid.UUID, bool) {
+// apiGiftGuestID resolves the form's giver select value: blank stays nil
+// (no roster link), anything else must be one of this gathering's guests.
+func (h *Handler) apiGiftGuestID(w http.ResponseWriter, r *http.Request, g *model.Gathering, raw string) (*uuid.UUID, bool) {
 	if raw == "" {
 		return nil, true
 	}
 	id, err := uuid.Parse(raw)
 	if err != nil {
-		http.NotFound(w, r)
+		writeAPIError(w, http.StatusNotFound, "找不到賓客。")
 		return nil, false
 	}
 	var guest model.Guest
@@ -246,43 +239,26 @@ func (h *Handler) giftGuestID(w http.ResponseWriter, r *http.Request, acc *model
 	case err == nil:
 		return &guest.ID, true
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		http.NotFound(w, r)
-		return nil, false
+		writeAPIError(w, http.StatusNotFound, "找不到賓客。")
 	default:
-		h.serverError(w, r, acc)
-		return nil, false
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 	}
+	return nil, false
 }
 
-// loadGuestOptions loads the gathering's guest list for the form's
-// giver select, in entry order like the guest management page.
-func (h *Handler) loadGuestOptions(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering) ([]model.Guest, bool) {
-	var guests []model.Guest
-	err := h.db.WithContext(r.Context()).
-		Where("gathering_id = ?", g.ID).
-		Order("created_at ASC").
-		Find(&guests).Error
-	if err != nil {
-		h.serverError(w, r, acc)
-		return nil, false
-	}
-	return guests, true
-}
-
-// giftForm is one parsed gift submission. Invalid submissions keep their
-// raw field strings so the form can be re-rendered with the user's
-// input.
+// giftForm is one parsed gift submission.
 type giftForm struct {
-	web.GiftForm
-	amount *int64
+	Name        string
+	GuestID     string
+	Amount      string
+	Description string
+	amount      *int64
 }
 
 // parseGiftForm reads and validates the create/edit form. It returns the
-// form (always, for re-rendering) and a user-facing error message, empty
-// when the submission is valid. A blank amount or description is valid —
-// blank means none, not "keep the stored value" — but at least one of
-// the two must record something. Amount needs no upper cap: it parses as
-// int64 or is rejected, and int64 is exactly the column's range.
+// form and a user-facing error message, empty when the submission is valid.
+// A blank amount or description is valid — blank means none, not "keep the
+// stored value" — but at least one of the two must record something.
 func parseGiftForm(r *http.Request) (giftForm, string) {
 	var f giftForm
 	f.Name = strings.TrimSpace(r.FormValue("name"))
@@ -310,71 +286,4 @@ func parseGiftForm(r *http.Request) (giftForm, string) {
 		return f, "請輸入禮金金額或禮物描述。"
 	}
 	return f, ""
-}
-
-// giftsPath is the gift ledger page of one gathering.
-func giftsPath(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/gifts"
-}
-
-// createGiftView builds the view for the create form.
-func createGiftView(gatheringID uuid.UUID, guests []model.Guest, f web.GiftForm) web.GiftFormView {
-	return web.GiftFormView{
-		GatheringID: gatheringID,
-		Guests:      guests,
-		Form:        f,
-		Action:      giftsPath(gatheringID),
-		Title:       "新增禮物",
-		SubmitLabel: "新增禮物",
-	}
-}
-
-// editGiftView builds the view for the edit form of one gift.
-func editGiftView(gatheringID, giftID uuid.UUID, guests []model.Guest, f web.GiftForm) web.GiftFormView {
-	action := giftsPath(gatheringID) + "/" + giftID.String()
-	return web.GiftFormView{
-		GatheringID:  gatheringID,
-		Guests:       guests,
-		Form:         f,
-		Action:       action,
-		Title:        "編輯禮物",
-		SubmitLabel:  "儲存變更",
-		DeleteAction: action + "/delete",
-	}
-}
-
-// formFromGift prefills the edit form's raw field values; nil pointers
-// prefill as blank, which the select and inputs show as "none".
-func formFromGift(gift *model.Gift) web.GiftForm {
-	amount := ""
-	if gift.Amount != nil {
-		amount = strconv.FormatInt(*gift.Amount, 10)
-	}
-	guestID := ""
-	if gift.GuestID != nil {
-		guestID = gift.GuestID.String()
-	}
-	description := ""
-	if gift.Description != nil {
-		description = *gift.Description
-	}
-	return web.GiftForm{
-		Name:        gift.Name,
-		GuestID:     guestID,
-		Amount:      amount,
-		Description: description,
-	}
-}
-
-// renderGiftFormError re-renders the form with a validation message,
-// reloading the giver select the form re-render needs.
-func (h *Handler) renderGiftFormError(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, view web.GiftFormView, msg string) {
-	guests, ok := h.loadGuestOptions(w, r, acc, g)
-	if !ok {
-		return
-	}
-	view.Guests = guests
-	view.Nav = h.navGathering(acc, g, "gifts")
-	view.Error = msg
-	h.render.Render(w, http.StatusUnprocessableEntity, "gift_form", view)
 }

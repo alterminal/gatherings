@@ -1,5 +1,7 @@
 package gatherings
 
+// 群組管理 JSON API 的測試；共用 gatherings_test.go 的輔助函式。
+
 import (
 	"errors"
 	"net/http"
@@ -14,6 +16,14 @@ import (
 
 	"gatherings/internal/model"
 )
+
+func guestGroupsPath(gatheringID uuid.UUID) string {
+	return "/api/gatherings/" + gatheringID.String() + "/groups"
+}
+
+func guestGroupPath(gatheringID, groupID uuid.UUID) string {
+	return guestGroupsPath(gatheringID) + "/" + groupID.String()
+}
 
 type guestGroupsFixture struct {
 	db                   *gorm.DB
@@ -85,56 +95,59 @@ func TestGuestGroupsAccessControl(t *testing.T) {
 	base := guestGroupsPath(f.g.ID)
 	item := guestGroupPath(f.g.ID, f.group.ID)
 	routes := []struct{ method, path string }{
-		{"GET", base}, {"GET", base + "/new"}, {"POST", base},
-		{"GET", item + "/edit"}, {"POST", item}, {"POST", item + "/delete"},
+		{"GET", base}, {"POST", base},
+		{"GET", item}, {"PUT", item}, {"DELETE", item},
 		{"POST", item + "/move"},
-		{"GET", item + "/members"}, {"POST", item + "/members"},
+		{"GET", item + "/members"}, {"PUT", item + "/members"},
 	}
 	for _, route := range routes {
 		for _, auth := range []struct {
 			name string
 			req  *http.Request
 			code int
-		}{{"未登入", nil, http.StatusSeeOther}, {"其他主辦方", f.foreignReq, http.StatusNotFound}} {
+		}{{"未登入", nil, http.StatusUnauthorized}, {"其他主辦方", f.foreignReq, http.StatusNotFound}} {
 			t.Run(route.method+route.path+auth.name, func(t *testing.T) {
-				req := get(route.path, auth.req)
-				if route.method == "POST" {
-					req = post(t, route.path, url.Values{"name": {"不應修改"}, "guest_ids": {f.mei.ID.String()}}, auth.req)
+				body := url.Values{"name": {"不應修改"}, "guest_ids": {f.mei.ID.String()}}
+				var req *http.Request
+				switch route.method {
+				case "GET":
+					req = get(route.path, auth.req)
+				case "PUT":
+					req = put(t, route.path, body, auth.req)
+				case "DELETE":
+					req = deleteReq(t, route.path, auth.req)
+				default:
+					req = post(t, route.path, body, auth.req)
 				}
 				rec := httptest.NewRecorder()
 				f.srv.ServeHTTP(rec, req)
 				if rec.Code != auth.code {
 					t.Fatalf("狀態 = %d，預期 %d", rec.Code, auth.code)
 				}
-				if auth.req == nil && rec.Header().Get("Location") != "/landing" {
-					t.Error("未登入未導向登入頁")
-				}
 			})
 		}
 	}
 	// 同一位主辦方的其他活動也不能透過錯誤的活動路徑管理這個群組。
 	for _, badID := range []string{"bad-id", uuid.NewString(), f.group.ID.String()} {
-		for _, suffix := range []string{"/edit", "/members", "", "/delete", "/move"} {
-			path := guestGroupsPath(f.other.ID) + "/" + badID + suffix
-			req := get(path, f.ownerReq)
-			if suffix == "" || suffix == "/delete" || suffix == "/move" {
-				req = post(t, path, url.Values{"name": {"不應修改"}, "direction": {"up"}}, f.ownerReq)
-			}
+		base := guestGroupsPath(f.other.ID) + "/" + badID
+		for _, req := range []*http.Request{
+			get(base, f.ownerReq),
+			put(t, base, url.Values{"name": {"不應修改"}}, f.ownerReq),
+			deleteReq(t, base, f.ownerReq),
+			post(t, base+"/move", url.Values{"direction": {"up"}}, f.ownerReq),
+			get(base+"/members", f.ownerReq),
+			put(t, base+"/members", nil, f.ownerReq),
+		} {
 			rec := httptest.NewRecorder()
 			f.srv.ServeHTTP(rec, req)
 			if rec.Code != http.StatusNotFound {
-				t.Errorf("%s = %d，預期 404", path, rec.Code)
+				t.Errorf("%s %s = %d，預期 404", req.Method, req.URL.Path, rec.Code)
 			}
-		}
-		rec := httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, post(t, guestGroupsPath(f.other.ID)+"/"+badID+"/members", nil, f.ownerReq))
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("錯誤群組成員 POST = %d，預期 404", rec.Code)
 		}
 	}
 	for _, badID := range []string{"bad-id", uuid.NewString()} {
 		rec := httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, get("/gatherings/"+badID+"/groups", f.ownerReq))
+		f.srv.ServeHTTP(rec, get("/api/gatherings/"+badID+"/groups", f.ownerReq))
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("不存在的活動 = %d，預期 404", rec.Code)
 		}
@@ -153,27 +166,40 @@ func TestGuestGroupsListAndForms(t *testing.T) {
 	if err := f.db.Create(&other).Error; err != nil {
 		t.Fatal(err)
 	}
-	base := guestGroupsPath(f.g.ID)
 	rec := httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, get(base, f.ownerReq))
-	body := rec.Body.String()
-	for _, want := range []string{"共 2 個群組", "1 位成員", "0 位成員", f.group.Name, f.peers.Name, base + "/new", "管理成員", "</html>"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("群組列表缺少 %q", want)
+	f.srv.ServeHTTP(rec, get(guestGroupsPath(f.g.ID), f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("列表狀態 = %d，預期 200", rec.Code)
+	}
+	var payload apiGuestGroupsResponse
+	decode(t, rec, &payload)
+	if payload.Gathering.Name != "婚宴" {
+		t.Errorf("活動名稱 = %q，預期 婚宴", payload.Gathering.Name)
+	}
+	if len(payload.Groups) != 2 {
+		t.Fatalf("群組數 = %d，預期 2", len(payload.Groups))
+	}
+	if payload.Groups[0].Name != f.group.Name || payload.Groups[0].MemberCount != 1 || !payload.Groups[0].CanMoveDown || payload.Groups[0].CanMoveUp {
+		t.Errorf("groups[0] = %+v", payload.Groups[0])
+	}
+	if payload.Groups[1].Name != f.peers.Name || payload.Groups[1].MemberCount != 0 || !payload.Groups[1].CanMoveUp || payload.Groups[1].CanMoveDown {
+		t.Errorf("groups[1] = %+v", payload.Groups[1])
+	}
+	for _, group := range payload.Groups {
+		if group.Name == "別場群組" {
+			t.Error("列表洩漏別場活動的群組")
 		}
 	}
-	if rec.Code != http.StatusOK || strings.Contains(body, "別場群組") || strings.Index(body, f.group.Name) > strings.Index(body, f.peers.Name) {
-		t.Errorf("列表狀態、排序或隔離不正確：%d", rec.Code)
+	// 單一讀取（編輯表單載入用）。
+	rec = httptest.NewRecorder()
+	f.srv.ServeHTTP(rec, get(guestGroupPath(f.g.ID, f.group.ID), f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("讀取群組狀態 = %d，預期 200", rec.Code)
 	}
-	for _, tc := range []struct{ path, want string }{
-		{base + "/new", "新增群組"},
-		{guestGroupPath(f.g.ID, f.group.ID) + "/edit", `value="新郎親友"`},
-	} {
-		rec := httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, get(tc.path, f.ownerReq))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
-			t.Errorf("表單 %s 未正確顯示", tc.path)
-		}
+	var detail apiGuestGroup
+	decode(t, rec, &detail)
+	if detail.Name != f.group.Name || detail.MemberCount != 1 {
+		t.Errorf("單一讀取 = %+v", detail)
 	}
 }
 
@@ -182,8 +208,8 @@ func TestGuestGroupCreateUpdateValidation(t *testing.T) {
 	base := guestGroupsPath(f.g.ID)
 	rec := httptest.NewRecorder()
 	f.srv.ServeHTTP(rec, post(t, base, url.Values{"name": {"  大學同學  "}}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != base {
-		t.Fatalf("新增狀態 = %d", rec.Code)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("新增狀態 = %d，預期 201", rec.Code)
 	}
 	var created model.GuestGroup
 	if err := f.db.First(&created, "gathering_id = ? AND name = ?", f.g.ID, "大學同學").Error; err != nil {
@@ -195,22 +221,25 @@ func TestGuestGroupCreateUpdateValidation(t *testing.T) {
 			{"  ", "請輸入群組名稱"}, {strings.Repeat("群", 256), "群組名稱不得超過 255 字"},
 			{f.group.Name, "這場活動已有同名群組"},
 		} {
-			rec := httptest.NewRecorder()
-			f.srv.ServeHTTP(rec, post(t, path, url.Values{"name": {tc.name}}, f.ownerReq))
-			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), tc.msg) {
-				t.Errorf("%s 驗證 = %d，預期 422 %s", path, rec.Code, tc.msg)
+			var req *http.Request
+			if path == base {
+				req = post(t, path, url.Values{"name": {tc.name}}, f.ownerReq)
+			} else {
+				req = put(t, path, url.Values{"name": {tc.name}}, f.ownerReq)
 			}
-			if !strings.Contains(rec.Body.String(), `action="`+path+`"`) {
-				t.Error("驗證失敗未保留正確的表單 action")
+			rec := httptest.NewRecorder()
+			f.srv.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), tc.msg) {
+				t.Errorf("%s 驗證 = %d %s，預期 422 %s", path, rec.Code, rec.Body.String(), tc.msg)
 			}
 		}
 	}
 	f.seedMember(t, created.ID, f.ming.ID)
 	rec = httptest.NewRecorder()
 	name := strings.Repeat("群", 255)
-	f.srv.ServeHTTP(rec, post(t, item, url.Values{"name": {name}}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("編輯狀態 = %d", rec.Code)
+	f.srv.ServeHTTP(rec, put(t, item, url.Values{"name": {name}}, f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("編輯狀態 = %d，預期 200", rec.Code)
 	}
 	var updated model.GuestGroup
 	if err := f.db.First(&updated, created.ID).Error; err != nil || updated.Name != name {
@@ -220,8 +249,8 @@ func TestGuestGroupCreateUpdateValidation(t *testing.T) {
 	// 不同場活動可以使用相同群組名稱。
 	rec = httptest.NewRecorder()
 	f.srv.ServeHTTP(rec, post(t, guestGroupsPath(f.other.ID), url.Values{"name": {f.group.Name}}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Errorf("跨活動同名群組狀態 = %d", rec.Code)
+	if rec.Code != http.StatusCreated {
+		t.Errorf("跨活動同名群組狀態 = %d，預期 201", rec.Code)
 	}
 }
 
@@ -232,23 +261,31 @@ func TestGuestGroupMembersSaveManyToMany(t *testing.T) {
 	path := guestGroupPath(f.g.ID, f.group.ID) + "/members"
 	rec := httptest.NewRecorder()
 	f.srv.ServeHTTP(rec, get(path, f.ownerReq))
-	body := rec.Body.String()
-	for _, want := range []string{`value="` + f.ming.ID.String() + `" checked`, `value="` + f.mei.ID.String() + `">`, "目前 1 位成員", "儲存成員", "</html>"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("成員頁面缺少 %q", want)
-		}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("成員讀取狀態 = %d，預期 200", rec.Code)
+	}
+	var payload apiGroupMembersResponse
+	decode(t, rec, &payload)
+	if payload.MemberCount != 1 || len(payload.Guests) != 2 {
+		t.Fatalf("成員頁面 = %+v", payload)
+	}
+	if !payload.Guests[0].Selected || payload.Guests[1].Selected {
+		t.Errorf("勾選狀態不正確：%+v", payload.Guests)
+	}
+	if payload.Guests[0].Name != f.ming.Name || payload.Guests[0].Account != f.ming.Account {
+		t.Errorf("成員欄位不正確：%+v", payload.Guests[0])
 	}
 	for _, leak := range []string{f.outsider.Name, f.outsider.ID.String(), f.ming.Password, f.mei.Password} {
-		if strings.Contains(body, leak) {
+		if strings.Contains(rec.Body.String(), leak) {
 			t.Errorf("成員頁面洩漏 %q", leak)
 		}
 	}
 	// 重複勾選值去重，保留既有加入時間，且不修改其他群組。
 	for i := 0; i < 2; i++ {
 		rec = httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, post(t, path, url.Values{"guest_ids": {f.ming.ID.String(), f.mei.ID.String(), f.ming.ID.String()}}, f.ownerReq))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != path+"?saved=1" {
-			t.Fatalf("成員保存狀態 = %d", rec.Code)
+		f.srv.ServeHTTP(rec, put(t, path, url.Values{"guest_ids": {f.ming.ID.String(), f.mei.ID.String(), f.ming.ID.String()}}, f.ownerReq))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("成員保存狀態 = %d，預期 200", rec.Code)
 		}
 		f.assertMembers(t, f.group.ID, f.ming.ID, f.mei.ID)
 		f.assertMembers(t, f.peers.ID, f.ming.ID)
@@ -258,20 +295,21 @@ func TestGuestGroupMembersSaveManyToMany(t *testing.T) {
 		t.Fatalf("既有加入時間未保留：%v", err)
 	}
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, get(path+"?saved=1", f.ownerReq))
-	if !strings.Contains(rec.Body.String(), "成員名單已儲存") || !strings.Contains(rec.Body.String(), "目前 2 位成員") {
-		t.Error("儲存成功提示或成員人數不正確")
+	f.srv.ServeHTTP(rec, get(path, f.ownerReq))
+	decode(t, rec, &payload)
+	if payload.MemberCount != 2 {
+		t.Errorf("成員人數 = %d，預期 2", payload.MemberCount)
 	}
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, post(t, path, url.Values{"guest_ids": {f.mei.ID.String()}}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
+	f.srv.ServeHTTP(rec, put(t, path, url.Values{"guest_ids": {f.mei.ID.String()}}, f.ownerReq))
+	if rec.Code != http.StatusOK {
 		t.Fatalf("移出成員狀態 = %d", rec.Code)
 	}
 	f.assertMembers(t, f.group.ID, f.mei.ID)
 	f.assertMembers(t, f.peers.ID, f.ming.ID)
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, post(t, path, nil, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
+	f.srv.ServeHTTP(rec, put(t, path, nil, f.ownerReq))
+	if rec.Code != http.StatusOK {
 		t.Fatalf("清空群組狀態 = %d", rec.Code)
 	}
 	f.assertMembers(t, f.group.ID)
@@ -284,13 +322,13 @@ func TestGuestGroupMembersRejectInvalidAndRollback(t *testing.T) {
 	path := guestGroupPath(f.g.ID, f.group.ID) + "/members"
 	for _, id := range []string{"bad-id", uuid.Nil.String(), uuid.NewString(), f.outsider.ID.String()} {
 		rec := httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, post(t, path, url.Values{"guest_ids": {f.mei.ID.String(), id}}, f.ownerReq))
+		f.srv.ServeHTTP(rec, put(t, path, url.Values{"guest_ids": {f.mei.ID.String(), id}}, f.ownerReq))
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("非法成員 %q = %d，預期 404", id, rec.Code)
 		}
 		f.assertMembers(t, f.group.ID, f.ming.ID)
 	}
-	req := httptest.NewRequest("POST", path, strings.NewReader("guest_ids=%zz"))
+	req := httptest.NewRequest("PUT", path, strings.NewReader("guest_ids=%zz"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Cookie", f.ownerReq.Header.Get("Cookie"))
 	rec := httptest.NewRecorder()
@@ -311,7 +349,7 @@ func TestGuestGroupMembersRejectInvalidAndRollback(t *testing.T) {
 	}
 	t.Cleanup(func() { f.db.Callback().Create().Remove(callback) })
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, post(t, path, url.Values{"guest_ids": {f.mei.ID.String()}}, f.ownerReq))
+	f.srv.ServeHTTP(rec, put(t, path, url.Values{"guest_ids": {f.mei.ID.String()}}, f.ownerReq))
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("模擬寫入失敗 = %d，預期 500", rec.Code)
 	}
@@ -324,9 +362,9 @@ func TestGuestGroupDeleteKeepsGuestsAndOtherMemberships(t *testing.T) {
 	f.seedMember(t, f.group.ID, f.mei.ID)
 	f.seedMember(t, f.peers.ID, f.ming.ID)
 	rec := httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, post(t, guestGroupPath(f.g.ID, f.group.ID)+"/delete", nil, f.ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestGroupsPath(f.g.ID) {
-		t.Fatalf("刪除狀態 = %d", rec.Code)
+	f.srv.ServeHTTP(rec, deleteReq(t, guestGroupPath(f.g.ID, f.group.ID), f.ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("刪除狀態 = %d，預期 204", rec.Code)
 	}
 	if err := f.db.First(&model.GuestGroup{}, f.group.ID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Errorf("群組未刪除：%v", err)
@@ -354,9 +392,9 @@ func TestGuestGroupMembersLargeBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, post(t, guestGroupPath(f.g.ID, f.group.ID)+"/members", url.Values{"guest_ids": raw}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("跨批次儲存狀態 = %d", rec.Code)
+	f.srv.ServeHTTP(rec, put(t, guestGroupPath(f.g.ID, f.group.ID)+"/members", url.Values{"guest_ids": raw}, f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("跨批次儲存狀態 = %d，預期 200", rec.Code)
 	}
 	f.assertMembers(t, f.group.ID, ids...)
 }
@@ -366,8 +404,8 @@ func TestGuestGroupMembersConcurrentSaves(t *testing.T) {
 	path := guestGroupPath(f.g.ID, f.group.ID) + "/members"
 	for i := 0; i < 5; i++ {
 		requests := []*http.Request{
-			post(t, path, url.Values{"guest_ids": {f.ming.ID.String()}}, f.ownerReq),
-			post(t, path, url.Values{"guest_ids": {f.mei.ID.String()}}, f.ownerReq),
+			put(t, path, url.Values{"guest_ids": {f.ming.ID.String()}}, f.ownerReq),
+			put(t, path, url.Values{"guest_ids": {f.mei.ID.String()}}, f.ownerReq),
 		}
 		start := make(chan struct{})
 		codes := make(chan int, 2)
@@ -381,8 +419,8 @@ func TestGuestGroupMembersConcurrentSaves(t *testing.T) {
 		}
 		close(start)
 		for j := 0; j < 2; j++ {
-			if code := <-codes; code != http.StatusSeeOther {
-				t.Fatalf("並行儲存狀態 = %d", code)
+			if code := <-codes; code != http.StatusOK {
+				t.Fatalf("並行儲存狀態 = %d，預期 200", code)
 			}
 		}
 		var members []model.GuestGroupMember
@@ -399,16 +437,26 @@ func TestGuestGroupsEmptyStates(t *testing.T) {
 	f := guestGroupsSetup(t)
 	rec := httptest.NewRecorder()
 	f.srv.ServeHTTP(rec, get(guestGroupsPath(f.other.ID), f.ownerReq))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "還沒有任何群組") {
-		t.Error("群組空列表未正確渲染")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("群組空列表狀態 = %d，預期 200", rec.Code)
+	}
+	var groups apiGuestGroupsResponse
+	decode(t, rec, &groups)
+	if len(groups.Groups) != 0 {
+		t.Errorf("群組空列表 = %+v，預期 0 個", groups.Groups)
 	}
 	if err := f.db.Where("gathering_id = ?", f.g.ID).Delete(&model.Guest{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()
 	f.srv.ServeHTTP(rec, get(guestGroupPath(f.g.ID, f.group.ID)+"/members", f.ownerReq))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "還沒有任何賓客") || strings.Contains(rec.Body.String(), `name="guest_ids"`) {
-		t.Error("成員空列表未正確渲染")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("成員空列表狀態 = %d，預期 200", rec.Code)
+	}
+	var members apiGroupMembersResponse
+	decode(t, rec, &members)
+	if len(members.Guests) != 0 {
+		t.Errorf("成員空列表 = %+v，預期 0 位", members.Guests)
 	}
 }
 
@@ -444,14 +492,16 @@ func TestGuestGroupOrderAndMove(t *testing.T) {
 		}
 		return names, positions
 	}
-	list := func(t *testing.T) string {
+	list := func(t *testing.T) apiGuestGroupsResponse {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		f.srv.ServeHTTP(rec, get(base, f.ownerReq))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("群組列表狀態 = %d", rec.Code)
 		}
-		return rec.Body.String()
+		var payload apiGuestGroupsResponse
+		decode(t, rec, &payload)
+		return payload
 	}
 	move := func(groupID uuid.UUID, direction string) int {
 		rec := httptest.NewRecorder()
@@ -459,21 +509,20 @@ func TestGuestGroupOrderAndMove(t *testing.T) {
 			url.Values{"direction": {direction}}, f.ownerReq))
 		return rec.Code
 	}
-	// listed 斷言目前順序，清單頁也照同一順序列出。
+	// listed 斷言目前順序，清單 API 也照同一順序列出。
 	listed := func(t *testing.T, want ...string) {
 		t.Helper()
 		names, _ := order(t)
 		if got := strings.Join(names, ","); got != strings.Join(want, ",") {
 			t.Fatalf("順序 = %s，預期 %s", got, strings.Join(want, ","))
 		}
-		body := list(t)
-		at := -1
-		for _, name := range want {
-			next := strings.Index(body, name)
-			if next <= at {
-				t.Fatalf("清單頁未照 %v 排序（%s 位置 %d）", want, name, next)
-			}
-			at = next
+		payload := list(t)
+		got := make([]string, len(payload.Groups))
+		for i, group := range payload.Groups {
+			got[i] = group.Name
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("清單 API 順序 = %v，預期 %v", got, want)
 		}
 	}
 	// moved 另外斷言整串已重新編號成 1..n。
@@ -489,46 +538,32 @@ func TestGuestGroupOrderAndMove(t *testing.T) {
 	}
 
 	listed(t, "新郎親友", "公司同事", "大學同學")
-	body := list(t)
-	for _, want := range []string{
-		`aria-label="「新郎親友」上移" disabled`,
-		`aria-label="「大學同學」下移" disabled`,
-		`name="direction" value="up"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("列表缺少 %q", want)
-		}
-	}
-	for _, unwanted := range []string{
-		`aria-label="「新郎親友」下移" disabled`,
-		`aria-label="「公司同事」上移" disabled`,
-		`aria-label="「公司同事」下移" disabled`,
-		`aria-label="「大學同學」上移" disabled`,
-	} {
-		if strings.Contains(body, unwanted) {
-			t.Errorf("列表不應有 %q", unwanted)
-		}
+	payload := list(t)
+	if payload.Groups[0].CanMoveUp || !payload.Groups[0].CanMoveDown ||
+		!payload.Groups[1].CanMoveUp || !payload.Groups[1].CanMoveDown ||
+		!payload.Groups[2].CanMoveUp || payload.Groups[2].CanMoveDown {
+		t.Errorf("箭頭可用狀態不正確：%+v", payload.Groups)
 	}
 
-	if code := move(f.peers.ID, "up"); code != http.StatusSeeOther {
-		t.Fatalf("上移狀態 = %d", code)
+	if code := move(f.peers.ID, "up"); code != http.StatusOK {
+		t.Fatalf("上移狀態 = %d，預期 200", code)
 	}
 	moved(t, "公司同事", "新郎親友", "大學同學")
 	// 兩端再推一次不會動，順序也不會被重排成別的樣子。
-	if code := move(f.peers.ID, "up"); code != http.StatusSeeOther {
+	if code := move(f.peers.ID, "up"); code != http.StatusOK {
 		t.Fatalf("頂端上移狀態 = %d", code)
 	}
 	moved(t, "公司同事", "新郎親友", "大學同學")
-	if code := move(third.ID, "down"); code != http.StatusSeeOther {
+	if code := move(third.ID, "down"); code != http.StatusOK {
 		t.Fatalf("底端下移狀態 = %d", code)
 	}
 	moved(t, "公司同事", "新郎親友", "大學同學")
 
-	if code := move(f.peers.ID, "down"); code != http.StatusSeeOther {
+	if code := move(f.peers.ID, "down"); code != http.StatusOK {
 		t.Fatalf("下移狀態 = %d", code)
 	}
 	moved(t, "新郎親友", "公司同事", "大學同學")
-	if code := move(third.ID, "up"); code != http.StatusSeeOther {
+	if code := move(third.ID, "up"); code != http.StatusOK {
 		t.Fatalf("上移狀態 = %d", code)
 	}
 	moved(t, "新郎親友", "大學同學", "公司同事")
@@ -557,8 +592,8 @@ func TestGuestGroupOrderAndMove(t *testing.T) {
 	// 新群組接在最後。
 	rec = httptest.NewRecorder()
 	f.srv.ServeHTTP(rec, post(t, base, url.Values{"name": {"新群組"}}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("新增群組狀態 = %d", rec.Code)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("新增群組狀態 = %d，預期 201", rec.Code)
 	}
 	moved(t, "新郎親友", "大學同學", "公司同事", "新群組")
 }

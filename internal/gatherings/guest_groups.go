@@ -1,5 +1,9 @@
 package gatherings
 
+// JSON API for the guest group pages (群組管理) migrated to the React front
+// end: group list with member counts and ordering arrows, create/edit/
+// delete, move up/down and the member checklist.
+
 import (
 	"errors"
 	"net/http"
@@ -12,7 +16,6 @@ import (
 
 	"gatherings/internal/database"
 	"gatherings/internal/model"
-	"gatherings/internal/web"
 )
 
 const groupNameUniqueIndex = "uq_gathering_guest_groups_gathering_id_name"
@@ -24,34 +27,53 @@ const groupNameUniqueIndex = "uq_gathering_guest_groups_gathering_id_name"
 const guestGroupOrder = "position ASC, created_at ASC, id ASC"
 
 func (h *Handler) registerGuestGroupRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /gatherings/{id}/groups", h.listGuestGroups)
-	mux.HandleFunc("GET /gatherings/{id}/groups/new", h.newGuestGroupForm)
-	mux.HandleFunc("POST /gatherings/{id}/groups", h.createGuestGroup)
-	mux.HandleFunc("GET /gatherings/{id}/groups/{groupID}/edit", h.editGuestGroupForm)
-	mux.HandleFunc("POST /gatherings/{id}/groups/{groupID}", h.updateGuestGroup)
-	mux.HandleFunc("POST /gatherings/{id}/groups/{groupID}/delete", h.deleteGuestGroup)
-	mux.HandleFunc("POST /gatherings/{id}/groups/{groupID}/move", h.moveGuestGroup)
-	mux.HandleFunc("GET /gatherings/{id}/groups/{groupID}/members", h.guestGroupMembers)
-	mux.HandleFunc("POST /gatherings/{id}/groups/{groupID}/members", h.saveGuestGroupMembers)
+	mux.HandleFunc("GET /api/gatherings/{id}/groups", h.apiListGuestGroups)
+	mux.HandleFunc("POST /api/gatherings/{id}/groups", h.apiCreateGuestGroup)
+	mux.HandleFunc("GET /api/gatherings/{id}/groups/{groupID}", h.apiGetGuestGroup)
+	mux.HandleFunc("PUT /api/gatherings/{id}/groups/{groupID}", h.apiUpdateGuestGroup)
+	mux.HandleFunc("DELETE /api/gatherings/{id}/groups/{groupID}", h.apiDeleteGuestGroup)
+	mux.HandleFunc("POST /api/gatherings/{id}/groups/{groupID}/move", h.apiMoveGuestGroup)
+	mux.HandleFunc("GET /api/gatherings/{id}/groups/{groupID}/members", h.apiGuestGroupMembers)
+	mux.HandleFunc("PUT /api/gatherings/{id}/groups/{groupID}/members", h.apiSaveGuestGroupMembers)
 }
 
-func (h *Handler) listGuestGroups(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	var groups []model.GuestGroup
-	if err := h.db.WithContext(r.Context()).Where("gathering_id = ?", g.ID).
-		Order(guestGroupOrder).Find(&groups).Error; err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
+// apiGuestGroup is one group row of the list: its member count and whether
+// the ↑ ↓ arrows can move it in either direction.
+type apiGuestGroup struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	MemberCount int64  `json:"memberCount"`
+	CanMoveUp   bool   `json:"canMoveUp"`
+	CanMoveDown bool   `json:"canMoveDown"`
+}
 
-	// 一次統計整場活動，不為每個群組另查成員；兩端均限定於同場活動。
+type apiGuestGroupsResponse struct {
+	Gathering apiPageGathering `json:"gathering"`
+	Groups    []apiGuestGroup  `json:"groups"`
+}
+
+type apiGuestGroupName struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type apiGroupMemberChoice struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Account  string `json:"account"`
+	Selected bool   `json:"selected"`
+}
+
+type apiGroupMembersResponse struct {
+	Gathering   apiPageGathering       `json:"gathering"`
+	Group       apiGuestGroupName      `json:"group"`
+	Guests      []apiGroupMemberChoice `json:"guests"`
+	MemberCount int                    `json:"memberCount"`
+}
+
+// groupMemberCounts counts every group's members in one query, limited to
+// both the group and the guest belonging to the gathering.
+func (h *Handler) groupMemberCounts(r *http.Request, g *model.Gathering) (map[uuid.UUID]int64, error) {
 	var counts []struct {
 		GroupID uuid.UUID
 		Count   int64
@@ -63,49 +85,95 @@ func (h *Handler) listGuestGroups(w http.ResponseWriter, r *http.Request) {
 		Where("grp.gathering_id = ? AND guest.gathering_id = ?", g.ID, g.ID).
 		Group("gathering_guest_group_members.group_id").Scan(&counts).Error
 	if err != nil {
-		h.serverError(w, r, acc)
-		return
+		return nil, err
 	}
 	byGroup := make(map[uuid.UUID]int64, len(counts))
 	for _, count := range counts {
 		byGroup[count.GroupID] = count.Count
 	}
-	view := web.GuestGroupsView{Nav: h.navGathering(acc, g, "groups"), Gathering: *g}
+	return byGroup, nil
+}
+
+func (h *Handler) loadGuestGroups(r *http.Request, g *model.Gathering) (apiGuestGroupsResponse, error) {
+	resp := apiGuestGroupsResponse{
+		Gathering: pageGathering(g),
+		Groups:    []apiGuestGroup{},
+	}
+	var groups []model.GuestGroup
+	if err := h.db.WithContext(r.Context()).Where("gathering_id = ?", g.ID).
+		Order(guestGroupOrder).Find(&groups).Error; err != nil {
+		return resp, err
+	}
+	byGroup, err := h.groupMemberCounts(r, g)
+	if err != nil {
+		return resp, err
+	}
 	for i, group := range groups {
-		view.Groups = append(view.Groups, web.GuestGroupSummary{
-			Group:       group,
+		resp.Groups = append(resp.Groups, apiGuestGroup{
+			ID:          group.ID.String(),
+			Name:        group.Name,
 			MemberCount: byGroup[group.ID],
 			CanMoveUp:   i > 0,
 			CanMoveDown: i < len(groups)-1,
 		})
 	}
-	h.render.Render(w, http.StatusOK, "groups", view)
+	return resp, nil
 }
 
-func (h *Handler) newGuestGroupForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiListGuestGroups(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	h.renderGuestGroupForm(w, http.StatusOK, acc, g, nil, "", "")
+	resp, err := h.loadGuestGroups(r, g)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) createGuestGroup(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiGetGuestGroup(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
+		return
+	}
+	group, ok := h.apiOwnedGuestGroup(w, r, g)
 	if !ok {
+		return
+	}
+	byGroup, err := h.groupMemberCounts(r, g)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
+		return
+	}
+	writeJSON(w, http.StatusOK, apiGuestGroup{
+		ID:          group.ID.String(),
+		Name:        group.Name,
+		MemberCount: byGroup[group.ID],
+	})
+}
+
+func (h *Handler) apiCreateGuestGroup(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
+	if acc == nil {
+		return
+	}
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
 	name, msg := parseGuestGroupName(r)
 	if msg != "" {
-		h.renderGuestGroupForm(w, http.StatusUnprocessableEntity, acc, g, nil, name, msg)
+		writeAPIError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
 	group := model.GuestGroup{GatheringID: g.ID, Name: name}
@@ -116,73 +184,57 @@ func (h *Handler) createGuestGroup(w http.ResponseWriter, r *http.Request) {
 		Where("gathering_id = ?", g.ID).
 		Select("COALESCE(MAX(position), 0)").
 		Scan(&maxPos).Error; err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
 	group.Position = maxPos + 1
 	if err := h.db.WithContext(r.Context()).Create(&group).Error; err != nil {
-		h.guestGroupWriteError(w, r, acc, g, nil, name, err)
+		h.writeGuestGroupError(w, err)
 		return
 	}
-	http.Redirect(w, r, guestGroupsPath(g.ID), http.StatusSeeOther)
+	writeJSON(w, http.StatusCreated, apiGuestGroup{ID: group.ID.String(), Name: group.Name})
 }
 
-func (h *Handler) editGuestGroupForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiUpdateGuestGroup(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	group, ok := h.ownedGuestGroup(w, r, acc, g)
-	if !ok {
-		return
-	}
-	h.renderGuestGroupForm(w, http.StatusOK, acc, g, group, group.Name, "")
-}
-
-func (h *Handler) updateGuestGroup(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	group, ok := h.ownedGuestGroup(w, r, acc, g)
+	group, ok := h.apiOwnedGuestGroup(w, r, g)
 	if !ok {
 		return
 	}
 	name, msg := parseGuestGroupName(r)
 	if msg != "" {
-		h.renderGuestGroupForm(w, http.StatusUnprocessableEntity, acc, g, group, name, msg)
+		writeAPIError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
 	result := h.db.WithContext(r.Context()).Model(group).Where("gathering_id = ?", g.ID).Update("name", name)
 	if result.Error != nil {
-		h.guestGroupWriteError(w, r, acc, g, group, name, result.Error)
+		h.writeGuestGroupError(w, result.Error)
 		return
 	}
 	if result.RowsAffected == 0 {
-		http.NotFound(w, r)
+		writeAPIError(w, http.StatusNotFound, "找不到群組。")
 		return
 	}
-	http.Redirect(w, r, guestGroupsPath(g.ID), http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, apiGuestGroup{ID: group.ID.String(), Name: name})
 }
 
-func (h *Handler) deleteGuestGroup(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiDeleteGuestGroup(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	group, ok := h.ownedGuestGroup(w, r, acc, g)
+	group, ok := h.apiOwnedGuestGroup(w, r, g)
 	if !ok {
 		return
 	}
@@ -198,30 +250,29 @@ func (h *Handler) deleteGuestGroup(w http.ResponseWriter, r *http.Request) {
 			Update("group_id", nil).Error
 	})
 	if err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	http.Redirect(w, r, guestGroupsPath(g.ID), http.StatusSeeOther)
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// moveGuestGroup moves one group one step up or down the host's order and
-// renumbers the whole list. The move form posts direction=up|down from the
-// group list's arrow buttons; a move past either end changes nothing.
-func (h *Handler) moveGuestGroup(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+// apiMoveGuestGroup moves one group one step up or down the host's order and
+// renumbers the whole list. A move past either end changes nothing.
+func (h *Handler) apiMoveGuestGroup(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	group, ok := h.ownedGuestGroup(w, r, acc, g)
+	group, ok := h.apiOwnedGuestGroup(w, r, g)
 	if !ok {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.NotFound(w, r)
+		writeAPIError(w, http.StatusNotFound, "找不到群組。")
 		return
 	}
 	offset := 0
@@ -231,7 +282,7 @@ func (h *Handler) moveGuestGroup(w http.ResponseWriter, r *http.Request) {
 	case "down":
 		offset = 1
 	default:
-		http.NotFound(w, r)
+		writeAPIError(w, http.StatusNotFound, "找不到群組。")
 		return
 	}
 	err := h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
@@ -275,56 +326,99 @@ func (h *Handler) moveGuestGroup(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		http.NotFound(w, r)
+		writeAPIError(w, http.StatusNotFound, "找不到群組。")
 		return
 	}
 	if err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	http.Redirect(w, r, guestGroupsPath(g.ID), http.StatusSeeOther)
+	resp, err := h.loadGuestGroups(r, g)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) guestGroupMembers(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) apiGuestGroupMembers(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
+		return
+	}
+	group, ok := h.apiOwnedGuestGroup(w, r, g)
 	if !ok {
 		return
 	}
-	group, ok := h.ownedGuestGroup(w, r, acc, g)
-	if !ok {
+	resp, err := h.loadGuestGroupMembers(r, g, group)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	h.renderGuestGroupMembers(w, r, http.StatusOK, acc, g, group, "")
+	writeJSON(w, http.StatusOK, resp)
 }
 
-func (h *Handler) saveGuestGroupMembers(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+func (h *Handler) loadGuestGroupMembers(r *http.Request, g *model.Gathering, group *model.GuestGroup) (apiGroupMembersResponse, error) {
+	resp := apiGroupMembersResponse{
+		Gathering: pageGathering(g),
+		Group:     apiGuestGroupName{ID: group.ID.String(), Name: group.Name},
+		Guests:    []apiGroupMemberChoice{},
+	}
+	var guests []model.Guest
+	if err := h.db.WithContext(r.Context()).Where("gathering_id = ?", g.ID).
+		Order("created_at ASC, id ASC").Find(&guests).Error; err != nil {
+		return resp, err
+	}
+	var members []model.GuestGroupMember
+	if err := h.db.WithContext(r.Context()).Where("group_id = ?", group.ID).Find(&members).Error; err != nil {
+		return resp, err
+	}
+	selected := make(map[uuid.UUID]bool, len(members))
+	for _, member := range members {
+		selected[member.GuestID] = true
+	}
+	for _, guest := range guests {
+		resp.Guests = append(resp.Guests, apiGroupMemberChoice{
+			ID:       guest.ID.String(),
+			Name:     guest.Name,
+			Account:  guest.Account,
+			Selected: selected[guest.ID],
+		})
+		if selected[guest.ID] {
+			resp.MemberCount++
+		}
+	}
+	return resp, nil
+}
+
+func (h *Handler) apiSaveGuestGroupMembers(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
-	group, ok := h.ownedGuestGroup(w, r, acc, g)
+	group, ok := h.apiOwnedGuestGroup(w, r, g)
 	if !ok {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := r.ParseForm(); err != nil {
-		h.renderGuestGroupMembers(w, r, http.StatusUnprocessableEntity, acc, g, group, "無法讀取成員名單，請重新提交。")
+		writeAPIError(w, http.StatusUnprocessableEntity, "無法讀取成員名單，請重新提交。")
 		return
 	}
 	ids := make([]uuid.UUID, 0, len(r.PostForm["guest_ids"]))
 	seen := make(map[uuid.UUID]bool)
 	for _, raw := range r.PostForm["guest_ids"] {
-		id, err := uuid.Parse(raw)
+		id, err := uuid.Parse(strings.TrimSpace(raw))
 		if err != nil || id == uuid.Nil {
-			http.NotFound(w, r)
+			writeAPIError(w, http.StatusNotFound, "找不到賓客。")
 			return
 		}
 		if !seen[id] {
@@ -373,20 +467,22 @@ func (h *Handler) saveGuestGroupMembers(w http.ResponseWriter, r *http.Request) 
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&members, 100).Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		http.NotFound(w, r)
+		writeAPIError(w, http.StatusNotFound, "找不到賓客。")
 		return
 	}
 	if err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	http.Redirect(w, r, guestGroupPath(g.ID, group.ID)+"/members?saved=1", http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]int{"memberCount": len(ids)})
 }
 
-func (h *Handler) ownedGuestGroup(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering) (*model.GuestGroup, bool) {
+// apiOwnedGuestGroup loads the group addressed by the route, provided it
+// belongs to the gathering, answering 404 JSON otherwise.
+func (h *Handler) apiOwnedGuestGroup(w http.ResponseWriter, r *http.Request, g *model.Gathering) (*model.GuestGroup, bool) {
 	id, err := uuid.Parse(r.PathValue("groupID"))
 	if err != nil {
-		http.NotFound(w, r)
+		writeAPIError(w, http.StatusNotFound, "找不到群組。")
 		return nil, false
 	}
 	var group model.GuestGroup
@@ -395,12 +491,11 @@ func (h *Handler) ownedGuestGroup(w http.ResponseWriter, r *http.Request, acc *m
 	case err == nil:
 		return &group, true
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		http.NotFound(w, r)
-		return nil, false
+		writeAPIError(w, http.StatusNotFound, "找不到群組。")
 	default:
-		h.serverError(w, r, acc)
-		return nil, false
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 	}
+	return nil, false
 }
 
 func parseGuestGroupName(r *http.Request) (string, string) {
@@ -417,63 +512,10 @@ func parseGuestGroupName(r *http.Request) (string, string) {
 	return name, ""
 }
 
-func guestGroupsPath(gatheringID uuid.UUID) string {
-	return "/gatherings/" + gatheringID.String() + "/groups"
-}
-
-func guestGroupPath(gatheringID, groupID uuid.UUID) string {
-	return guestGroupsPath(gatheringID) + "/" + groupID.String()
-}
-
-func (h *Handler) renderGuestGroupForm(w http.ResponseWriter, status int, acc *model.Account, g *model.Gathering, group *model.GuestGroup, name, msg string) {
-	view := web.GuestGroupFormView{
-		Nav: h.navGathering(acc, g, "groups"), GatheringID: g.ID,
-		Name: name, Error: msg, Action: guestGroupsPath(g.ID),
-		Title: "新增群組", SubmitLabel: "新增群組",
-	}
-	if group != nil {
-		view.Action = guestGroupPath(g.ID, group.ID)
-		view.Title, view.SubmitLabel = "編輯群組", "儲存變更"
-		view.DeleteAction = view.Action + "/delete"
-		view.MembersAction = view.Action + "/members"
-	}
-	h.render.Render(w, status, "group_form", view)
-}
-
-func (h *Handler) guestGroupWriteError(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, group *model.GuestGroup, name string, err error) {
+func (h *Handler) writeGuestGroupError(w http.ResponseWriter, err error) {
 	if database.UniqueConstraint(err) == groupNameUniqueIndex {
-		h.renderGuestGroupForm(w, http.StatusUnprocessableEntity, acc, g, group, name, "這場活動已有同名群組，請使用其他名稱。")
+		writeAPIError(w, http.StatusUnprocessableEntity, "這場活動已有同名群組，請使用其他名稱。")
 		return
 	}
-	h.serverError(w, r, acc)
-}
-
-func (h *Handler) renderGuestGroupMembers(w http.ResponseWriter, r *http.Request, status int, acc *model.Account, g *model.Gathering, group *model.GuestGroup, msg string) {
-	var guests []model.Guest
-	if err := h.db.WithContext(r.Context()).Where("gathering_id = ?", g.ID).
-		Order("created_at ASC, id ASC").Find(&guests).Error; err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	var members []model.GuestGroupMember
-	if err := h.db.WithContext(r.Context()).Where("group_id = ?", group.ID).Find(&members).Error; err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	selected := make(map[uuid.UUID]bool, len(members))
-	for _, member := range members {
-		selected[member.GuestID] = true
-	}
-	view := web.GuestGroupMembersView{
-		Nav: h.navGathering(acc, g, "groups"), Gathering: *g, Group: *group,
-		Action: guestGroupPath(g.ID, group.ID) + "/members", Error: msg,
-		Saved: status == http.StatusOK && r.URL.Query().Get("saved") == "1",
-	}
-	for _, guest := range guests {
-		view.Guests = append(view.Guests, web.GuestGroupChoice{Guest: guest, Selected: selected[guest.ID]})
-		if selected[guest.ID] {
-			view.MemberCount++
-		}
-	}
-	h.render.Render(w, status, "group_members", view)
+	writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 }

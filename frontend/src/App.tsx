@@ -15,6 +15,12 @@ import { TableBatchPage } from './pages/TableBatchPage'
 import { GuestsPage } from './pages/GuestsPage'
 import { GuestFormPage } from './pages/GuestFormPage'
 import { GuestImportPage } from './pages/GuestImportPage'
+import { GroupsPage } from './pages/GroupsPage'
+import { GroupFormPage } from './pages/GroupFormPage'
+import { GroupMembersPage } from './pages/GroupMembersPage'
+import { SeatingPage } from './pages/SeatingPage'
+import { GiftsPage } from './pages/GiftsPage'
+import { GiftFormPage } from './pages/GiftFormPage'
 import { cardClass, subClass } from './ui'
 
 type SessionState =
@@ -75,6 +81,46 @@ function GuestEditRoute({ session }: { session: Session }) {
 function GuestImportRoute({ session }: { session: Session }) {
   const { id } = useParams()
   return <GuestImportPage session={session} gatheringId={id ?? ''} />
+}
+
+function GroupsRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <GroupsPage session={session} gatheringId={id ?? ''} />
+}
+
+function GroupNewRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <GroupFormPage session={session} gatheringId={id ?? ''} groupId={null} />
+}
+
+function GroupEditRoute({ session }: { session: Session }) {
+  const { id, groupId } = useParams()
+  return <GroupFormPage session={session} gatheringId={id ?? ''} groupId={groupId ?? ''} />
+}
+
+function GroupMembersRoute({ session }: { session: Session }) {
+  const { id, groupId } = useParams()
+  return <GroupMembersPage session={session} gatheringId={id ?? ''} groupId={groupId ?? ''} />
+}
+
+function SeatingRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <SeatingPage session={session} gatheringId={id ?? ''} />
+}
+
+function GiftsRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <GiftsPage session={session} gatheringId={id ?? ''} />
+}
+
+function GiftNewRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <GiftFormPage session={session} gatheringId={id ?? ''} giftId={null} />
+}
+
+function GiftEditRoute({ session }: { session: Session }) {
+  const { id, giftId } = useParams()
+  return <GiftFormPage session={session} gatheringId={id ?? ''} giftId={giftId ?? ''} />
 }
 
 function NotFound() {
@@ -211,6 +257,23 @@ function App() {
       <Route
         path="/gatherings/:id/guests/:gid/edit"
         element={<GuestEditRoute session={session} />}
+      />
+      <Route path="/gatherings/:id/groups" element={<GroupsRoute session={session} />} />
+      <Route path="/gatherings/:id/groups/new" element={<GroupNewRoute session={session} />} />
+      <Route
+        path="/gatherings/:id/groups/:groupId/edit"
+        element={<GroupEditRoute session={session} />}
+      />
+      <Route
+        path="/gatherings/:id/groups/:groupId/members"
+        element={<GroupMembersRoute session={session} />}
+      />
+      <Route path="/gatherings/:id/seating" element={<SeatingRoute session={session} />} />
+      <Route path="/gatherings/:id/gifts" element={<GiftsRoute session={session} />} />
+      <Route path="/gatherings/:id/gifts/new" element={<GiftNewRoute session={session} />} />
+      <Route
+        path="/gatherings/:id/gifts/:giftId/edit"
+        element={<GiftEditRoute session={session} />}
       />
       <Route path="*" element={<NotFound />} />
     </Routes>
