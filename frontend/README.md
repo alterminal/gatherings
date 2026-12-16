@@ -1,6 +1,12 @@
 # gatherings 前端
 
-Gatherings 的前後端分離前端專案，使用 React、TypeScript、Vite，套件以 pnpm 管理。
+Gatherings 的前後端分離前端專案，使用 React、TypeScript、Vite，套件以 pnpm 管理，樣式使用 Tailwind CSS。
+
+## 樣式（Tailwind CSS）
+
+- 透過 `@tailwindcss/vite` 外掛整合，設定在 `vite.config.ts`
+- `src/index.css` 只有一行 `@import 'tailwindcss';`，樣式直接寫在元件的 `className` 使用工具類別
+- 深色模式跟隨作業系統偏好，以 `dark:` 變體撰寫（例如 `text-gray-900 dark:text-gray-50`）
 
 ## 前置需求
 
