@@ -34,7 +34,7 @@
 - **資料庫**：PostgreSQL 或 SQLite（`DATABASE_DRIVER` 切換）+ GORM（啟動時 AutoMigrate）；SQLite 使用純 Go 驅動 [glebarez/sqlite](https://github.com/glebarez/sqlite)，不需 CGO
 - **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入；另有本機帳號密碼登入（`/local-login`，bcrypt）供無網路的在地啟動使用
 - **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
-- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS）。目前登入首頁、我的活動、活動建立／編輯、現場總覽、活動圖片與桌次管理由 React 以 `/api/...` JSON API 實作，其餘頁面仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
+- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS）。目前登入首頁、我的活動、活動建立／編輯、現場總覽、活動圖片、桌次管理與賓客管理（列表、新增／編輯、匯入）由 React 以 `/api/...` JSON API 實作，其餘頁面仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
 - **QR Code**：[go-qrcode](https://github.com/skip2/go-qrcode)（產生簽到連結的 QR PNG）
 
 ## 快速開始
@@ -148,9 +148,9 @@ kubectl -n gatherings rollout status deploy/gatherings
 | `GET/POST /api/gatherings/{id}/tables`　`GET/PUT/DELETE /api/gatherings/{id}/tables/{tid}`　`POST /api/gatherings/{id}/tables/batch` | 桌次 JSON API：列表（依順序列出、總座位數）、新增（順序留空時排最後）、讀取、更新（順序留空保留原值）、刪除、批量新增（名稱範本含 `{n}`，單次最多 100 桌）；驗證失敗回 422 `{"error":"..."}` |
 | `GET /gatherings/{id}/groups` 等 | 賓客群組管理：列表（依主辦方排定的順序）、新增、編輯、刪除（同名群組回 422；刪除時獎品的限定群組一併改回所有人）、勾選成員、以 ↑ ↓ 調整順序（`POST .../groups/{groupID}/move`，方向 `up`／`down`，推到兩端時不變動；非本人或不存在回 404） |
 | `GET /gatherings/{id}/dashboard`（React SPA ↗ `GET /api/gatherings/{id}/dashboard`） | 現場總覽（已遷移至 React，見上方 API 列） |
-| `GET /gatherings/{id}/guests` 等 | 賓客管理：列表（含簽到帳號與明文簽到密碼；可用 `q` 以簽到帳號關鍵字不分大小寫部分比對，`status` 取 `checked-in` 或 `not-checked-in` 篩選簽到狀態，兩者可並用）、新增（帳號與密碼可留空自動產生）、編輯、刪除（非本人或不存在回 404） |
-| `POST /gatherings/{id}/guests/checkin` | 批量簽到：以重複的 `guest_id` 欄位提交勾選的賓客，一次全部標記為已簽到（同一時間）；已簽到者保留原時間，不屬於此活動的 ID 忽略，空勾選不變更任何資料（非本人或不存在回 404） |
-| `GET/POST /gatherings/{id}/guests/import` 、 `GET .../import/template` | 賓客批量匯入：上傳 .xlsx 名單（姓名必填，帳號與密碼可留空自動產生，桌次填既有桌次名稱可同時入座）一次建立多位賓客；任一列有誤整批不匯入並列出列號；template 下載匯入範本 |
+| `GET /gatherings/{id}/guests`　`/new`　`/{guestID}/edit`　`/import` | 賓客管理頁面（React SPA，含列表、新增／編輯與匯入表單；資料來自 `GET /api/gatherings/{id}/guests` 等） |
+| `GET/POST /api/gatherings/{id}/guests`　`GET/PUT/DELETE /api/gatherings/{id}/guests/{guestID}`　`POST .../checkin`　`POST .../uncheckin`　`POST .../guests/checkin` | 賓客 JSON API：列表（含簽到帳號與明文簽到密碼；可用 `q` 以簽到帳號關鍵字不分大小寫部分比對，`status` 取 `checked-in` 或 `not-checked-in` 篩選簽到狀態，兩者可並用）、新增（帳號與密碼可留空自動產生）、讀取、更新（留空保留原憑證）、刪除、單筆簽到／取消簽到與批量簽到（以重複的 `guest_id` 提交勾選的賓客，一次全部標記為已簽到（同一時間）；已簽到者保留原時間，不屬於此活動的 ID 忽略，空勾選不變更任何資料）；驗證失敗回 422 `{"error":"..."}`，非本人或不存在回 404 |
+| `POST /api/gatherings/{id}/guests/import` 、 `GET /gatherings/{id}/guests/import/template` | 賓客批量匯入：上傳 .xlsx 名單（姓名必填，帳號與密碼可留空自動產生，桌次填既有桌次名稱可同時入座）一次建立多位賓客；任一列有誤整批不匯入並以 422 `{"error":"...","rowErrors":[...]}` 列出列號；template 下載匯入範本 |
 | `GET /gatherings/{id}/gifts` 等 | 禮物登記：列表（依登記順序、禮金合計）、新增、編輯、刪除；金額與描述至少填一項，清空表示改成另一種禮物（非本人或不存在回 404） |
 | `GET /gatherings/{id}/prizes` 等 | 獎品管理：列表（依抽獎順序、總名額統計、各獎項抽獎狀態、各獎項中獎名單與已抽進度、抽出一位與取消中獎）、新增、編輯、刪除；名額為 1–9999 的整數，順序留空時新增排最後、編輯保留原值（非本人或不存在回 404） |
 | `POST /gatherings/{id}/prizes/{prizeID}/status` | 切換獎項抽獎狀態為等待／等待抽獎／正在抽獎／已抽完；非法值回 404（非本人或不存在回 404） |

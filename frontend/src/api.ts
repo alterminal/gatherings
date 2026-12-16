@@ -100,13 +100,35 @@ export interface TablesData {
   totalSeats: number
 }
 
+export interface GuestItem {
+  id: string
+  name: string
+  account: string
+  password: string
+  personCount: number
+  checkinTime: string
+  checkedIn: boolean
+}
+
+export interface GuestsData {
+  gathering: GatheringPageInfo
+  guests: GuestItem[]
+  totalCount: number
+  checkedInCount: number
+  query: string
+  status: string
+  filtered: boolean
+}
+
 export class ApiError extends Error {
   status: number
+  rowErrors: string[]
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, rowErrors: string[] = []) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.rowErrors = rowErrors
   }
 }
 
@@ -122,21 +144,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (!response.ok) {
     let message = `HTTP ${response.status}`
+    let rowErrors: string[] = []
     try {
       const data: unknown = await response.json()
-      if (
-        data &&
-        typeof data === 'object' &&
-        'error' in data &&
-        typeof data.error === 'string' &&
-        data.error !== ''
-      ) {
-        message = data.error
+      if (data && typeof data === 'object') {
+        if (
+          'error' in data &&
+          typeof data.error === 'string' &&
+          data.error !== ''
+        ) {
+          message = data.error
+        }
+        if ('rowErrors' in data && Array.isArray(data.rowErrors)) {
+          rowErrors = data.rowErrors.filter(
+            (item): item is string => typeof item === 'string',
+          )
+        }
       }
     } catch {
       // 回應不是 JSON（例如反向代理的錯誤頁），沿用 HTTP 狀態碼當訊息。
     }
-    throw new ApiError(response.status, message)
+    throw new ApiError(response.status, message, rowErrors)
   }
   if (response.status === 204) {
     return undefined as T
@@ -207,5 +235,60 @@ export const api = {
       method: 'POST',
       headers: formHeaders,
       body,
+    }),
+  guests: (id: string, query: string, status: string) => {
+    const params = new URLSearchParams()
+    if (query !== '') {
+      params.set('q', query)
+    }
+    if (status !== '') {
+      params.set('status', status)
+    }
+    const suffix = params.toString()
+    return request<GuestsData>(
+      `/api/gatherings/${id}/guests${suffix ? `?${suffix}` : ''}`,
+    )
+  },
+  getGuest: (id: string, guestId: string) =>
+    request<GuestItem>(`/api/gatherings/${id}/guests/${guestId}`),
+  createGuest: (id: string, body: string) =>
+    request<GuestItem>(`/api/gatherings/${id}/guests`, {
+      method: 'POST',
+      headers: formHeaders,
+      body,
+    }),
+  updateGuest: (id: string, guestId: string, body: string) =>
+    request<GuestItem>(`/api/gatherings/${id}/guests/${guestId}`, {
+      method: 'PUT',
+      headers: formHeaders,
+      body,
+    }),
+  deleteGuest: (id: string, guestId: string) =>
+    request<void>(`/api/gatherings/${id}/guests/${guestId}`, {
+      method: 'DELETE',
+    }),
+  checkinGuest: (id: string, guestId: string) =>
+    request<GuestItem>(`/api/gatherings/${id}/guests/${guestId}/checkin`, {
+      method: 'POST',
+    }),
+  uncheckinGuest: (id: string, guestId: string) =>
+    request<GuestItem>(`/api/gatherings/${id}/guests/${guestId}/uncheckin`, {
+      method: 'POST',
+    }),
+  batchCheckinGuests: (id: string, guestIds: string[]) => {
+    const body = new URLSearchParams()
+    for (const guestId of guestIds) {
+      body.append('guest_id', guestId)
+    }
+    return request<{ checkedIn: number }>(`/api/gatherings/${id}/guests/checkin`, {
+      method: 'POST',
+      headers: formHeaders,
+      body: body.toString(),
+    })
+  },
+  importGuests: (id: string, form: FormData) =>
+    request<{ imported: number }>(`/api/gatherings/${id}/guests/import`, {
+      method: 'POST',
+      body: form,
     }),
 }

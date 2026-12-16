@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "local_login", "gathering_import", "guests", "guest_form", "guest_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "local_login", "gathering_import", "groups", "group_form", "group_members", "seating", "gifts", "gift_form", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -206,6 +206,7 @@ type GatheringImportView struct {
 	// Problems are per-item validation messages, e.g. "第 3 位賓客：…".
 	Problems []string
 }
+
 // GuestGroupsView 提供群組列表與各群組的成員人數。
 type GuestGroupsView struct {
 	Nav
@@ -252,79 +253,6 @@ type GuestGroupMembersView struct {
 type GuestGroupChoice struct {
 	Guest    model.Guest
 	Selected bool
-}
-
-// GuestsView is the data for one gathering's guest management page.
-type GuestsView struct {
-	Nav
-
-	Gathering model.Gathering
-	Guests    []model.Guest
-
-	// TotalCount and CheckedInCount summarise the whole gathering's list
-	// for the header "共 N 位賓客 · 已簽到 X", independent of any filter.
-	TotalCount     int
-	CheckedInCount int
-
-	// Query and Status hold the list's search filter as submitted, so the
-	// form keeps what the host typed across in-place refreshes.
-	Query  string
-	Status string
-
-	// Filtered is true when a search is narrowing Guests.
-	Filtered bool
-}
-
-// GuestForm carries the raw form values as strings so invalid input can
-// be echoed back into the form untouched.
-type GuestForm struct {
-	Name        string
-	Account     string
-	Password    string
-	PersonCount string
-}
-
-// GuestFormView drives the shared create/edit guest form template.
-type GuestFormView struct {
-	Nav
-
-	// GatheringID scopes the form; the cancel link returns to the
-	// gathering's guest list.
-	GatheringID uuid.UUID
-	Form        GuestForm
-
-	// Action is where the form posts to: /gatherings/{gid}/guests or
-	// /gatherings/{gid}/guests/{guestID}.
-	Action string
-	// Title and SubmitLabel differentiate create from edit.
-	Title       string
-	SubmitLabel string
-
-	// DeleteAction is set only when editing; the template renders a
-	// delete button posting there.
-	DeleteAction string
-
-	// Error is an optional validation message shown above the fields.
-	Error string
-}
-
-// GuestImportView drives the guest list import form template.
-type GuestImportView struct {
-	Nav
-
-	// GatheringID scopes the form; the cancel link returns to the
-	// gathering's guest list.
-	GatheringID uuid.UUID
-
-	// Action is where the form posts: /gatherings/{gid}/guests/import.
-	Action string
-	// TemplateAction downloads the .xlsx template the upload must follow.
-	TemplateAction string
-
-	// Error is an optional whole-file message shown above the fields.
-	Error string
-	// RowErrors are per-row validation messages, e.g. "第 5 列：…".
-	RowErrors []string
 }
 
 // GiftsView is the data for one gathering's gift ledger page.

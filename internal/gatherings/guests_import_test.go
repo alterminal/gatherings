@@ -72,9 +72,9 @@ func postImport(t *testing.T, path string, workbook []byte, filename string, bas
 	return r
 }
 
-// importBase is the import path of one gathering.
+// importBase is the import API path of one gathering.
 func importBase(gatheringID uuid.UUID) string {
-	return guestsBase(gatheringID) + "/import"
+	return guestsAPIBase(gatheringID) + "/import"
 }
 
 // countGatheringGuests reports how many guests the gathering has.
@@ -108,8 +108,15 @@ func TestImportGuests(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, postImport(t, importBase(g.ID), workbook, "", ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestsBase(g.ID) {
-		t.Fatalf("import status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), guestsBase(g.ID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import status = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	var imported struct {
+		Imported int `json:"imported"`
+	}
+	decode(t, rec, &imported)
+	if imported.Imported != 3 {
+		t.Errorf("imported = %d, want 3", imported.Imported)
 	}
 
 	var guests []model.Guest
@@ -174,7 +181,7 @@ func TestImportGuestsPersonCount(t *testing.T) {
 			workbook := importWorkbook(t, [][]any{header, {"家庭", "", "", "", "親友", count}, {}, {"單人"}})
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, postImport(t, importBase(g.ID), workbook, "", ownerReq))
-			if rec.Code != http.StatusSeeOther {
+			if rec.Code != http.StatusOK {
 				t.Fatalf("匯入狀態 = %d：%s", rec.Code, rec.Body.String())
 			}
 			var guests []model.Guest
@@ -449,8 +456,8 @@ func TestImportGuestsSeatsAtNamedTables(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, postImport(t, importBase(g.ID), workbook, "", ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("import status = %d, want 303", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import status = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 
 	var guests []model.Guest
@@ -515,24 +522,28 @@ func TestImportGuestsAccessControl(t *testing.T) {
 		t.Fatalf("create gathering: %v", err)
 	}
 
-	// Anonymous visitors are redirected to the login page.
-	for _, r := range []*http.Request{
-		get(importBase(g.ID), nil),
-		postImport(t, importBase(g.ID), importWorkbook(t, [][]any{importHeader}), "", nil),
-		get(importBase(g.ID)+"/template", nil),
+	// Anonymous visitors to the API get 401; the template download is
+	// still a page route and redirects to the landing page.
+	for i, want := range []struct {
+		req  *http.Request
+		code int
+		loc  string
+	}{
+		{postImport(t, importBase(g.ID), importWorkbook(t, [][]any{importHeader}), "", nil), http.StatusUnauthorized, ""},
+		{get(guestsBase(g.ID)+"/import/template", nil), http.StatusSeeOther, "/landing"},
 	} {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, r)
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-			t.Errorf("%v %s anonymous = %d %q, want 303 /landing", r.Method, r.URL.Path, rec.Code, rec.Header().Get("Location"))
+		srv.ServeHTTP(rec, want.req)
+		if rec.Code != want.code || (want.loc != "" && rec.Header().Get("Location") != want.loc) {
+			t.Errorf("request %d (%v %s) anonymous = %d %q, want %d %s",
+				i, want.req.Method, want.req.URL.Path, rec.Code, rec.Header().Get("Location"), want.code, want.loc)
 		}
 	}
 
-	// A foreign account gets plain 404s on every import route.
+	// A foreign account gets plain 404s on the import API and template route.
 	for _, r := range []*http.Request{
-		get(importBase(g.ID), intruderReq),
 		postImport(t, importBase(g.ID), importWorkbook(t, [][]any{importHeader}), "", intruderReq),
-		get(importBase(g.ID)+"/template", intruderReq),
+		get(guestsBase(g.ID)+"/import/template", intruderReq),
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, r)
@@ -552,27 +563,9 @@ func TestGuestImportTemplateDownload(t *testing.T) {
 		t.Fatalf("create gathering: %v", err)
 	}
 
-	// The upload form carries the multipart form and the template link.
-	form := httptest.NewRecorder()
-	srv.ServeHTTP(form, get(importBase(g.ID), ownerReq))
-	if form.Code != http.StatusOK {
-		t.Fatalf("import form status = %d, want 200", form.Code)
-	}
-	for _, want := range []string{
-		`action="` + importBase(g.ID) + `"`,
-		`enctype="multipart/form-data"`,
-		`href="` + importBase(g.ID) + `/template"`,
-		"姓名、帳號、密碼、桌次、群組",
-		"半形逗號（,）分隔",
-		"不存在的群組會自動建立",
-	} {
-		if !strings.Contains(form.Body.String(), want) {
-			t.Errorf("import form missing %q", want)
-		}
-	}
-
+	// 下載範本仍是一般檔案回應（React 匯入頁以連結指向它）。
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(importBase(g.ID)+"/template", ownerReq))
+	srv.ServeHTTP(rec, get(guestsBase(g.ID)+"/import/template", ownerReq))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("template status = %d, want 200", rec.Code)
 	}
@@ -646,7 +639,7 @@ func TestImportGuestsJoinsNamedGroups(t *testing.T) {
 	})
 	rec := httptest.NewRecorder()
 	f.srv.ServeHTTP(rec, postImport(t, importBase(f.g.ID), workbook, "", f.ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != guestsBase(f.g.ID) {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("匯入狀態 = %d：%s", rec.Code, rec.Body.String())
 	}
 	var guests []model.Guest
