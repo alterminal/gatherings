@@ -34,7 +34,7 @@
 - **資料庫**：PostgreSQL 或 SQLite（`DATABASE_DRIVER` 切換）+ GORM（啟動時 AutoMigrate）；SQLite 使用純 Go 驅動 [glebarez/sqlite](https://github.com/glebarez/sqlite)，不需 CGO
 - **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入；另有本機帳號密碼登入（`/local-login`，bcrypt）供無網路的在地啟動使用
 - **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
-- **前端**：server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新
+- **前端**：server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。另有 `frontend/` 前後端分離前端專案（React + TypeScript + Vite，pnpm 管理），目前為專案骨架，既有頁面尚未遷移
 - **QR Code**：[go-qrcode](https://github.com/skip2/go-qrcode)（產生簽到連結的 QR PNG）
 
 ## 快速開始
@@ -69,6 +69,18 @@ go run ./cmd/server
 ```
 
 伺服器會啟動在 `http://localhost:3000`，並自動執行資料庫遷移。沒有網路時 OIDC discovery 會失敗，伺服器仍會啟動（記錄一則警告並停用 SSO），此時改開 `http://localhost:3000/local-login`，以首次啟動自動建立的本機帳號 `local`／`KHbjb374MS5LE6DD` 登入。
+
+### 前端開發
+
+`frontend/` 為前後端分離的前端專案（React + TypeScript + Vite），使用 pnpm 管理：
+
+```bash
+cd frontend
+pnpm install
+pnpm dev      # 開發伺服器，預設 http://localhost:5173
+pnpm build    # 型別檢查與正式建置
+pnpm lint     # Oxlint 檢查
+```
 
 ### Docker 部署
 
