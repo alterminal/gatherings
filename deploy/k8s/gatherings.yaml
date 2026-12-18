@@ -3,6 +3,11 @@
 # （DATABASE_URL、JWT_SECRET、OIDC_*、PORT）在 secret gatherings-env 裡，
 # 不進 repo。映像由 Gitea Actions 在每次 push main 時建置成 :main。
 #
+# :main 是會變動的標籤，manifest 沒變時 kubectl apply 不會觸發滾動更新，
+# imagePullPolicy: Always 也只在 pod 啟動時生效。push main 的新映像推送後，
+# 要另外執行 `kubectl -n gatherings rollout restart deploy/gatherings`，否則
+# pod 會繼續跑舊映像（例如已修的頁面路由仍回 404）。
+#
 # probes 三個各管一件事，不要合併：
 #   startupProbe   /healthz  啟動期（AutoMigrate、seed、OIDC discovery）可以慢，
 #                            通過前 liveness 不生效，避免啟動被當成死掉。

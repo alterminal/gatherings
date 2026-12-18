@@ -110,6 +110,13 @@ kubectl apply -f deploy/k8s/gatherings.yaml
 kubectl -n gatherings rollout status deploy/gatherings
 ```
 
+Deployment 的映像固定指向 `:main` 標籤，`kubectl apply` 在 manifest 沒變時不會觸發滾動更新；Gitea Actions 推送新 `:main` 映像後，必須另外重啟 Deployment 才會讓 pod 拉取新映像（`imagePullPolicy: Always` 只在 pod 啟動時生效）：
+
+```bash
+kubectl -n gatherings rollout restart deploy/gatherings
+kubectl -n gatherings rollout status deploy/gatherings
+```
+
 三個探針各司其職，不要合併成一個：`startupProbe` 打 `/healthz`，啟動期（資料庫遷移、seed、OIDC discovery）最多有 60 秒，通過前 `livenessProbe` 不生效，慢啟動不會被當成死掉而反覆重啟；`livenessProbe` 也打 `/healthz`，只看行程是否還活著（資料庫掛掉時重啟沒有幫助）；`readinessProbe` 打 `/readyz`，資料庫 ping 不通就把 pod 移出 Service endpoints，但保留行程等資料庫回來。部署策略是 `maxSurge: 1`、`maxUnavailable: 0`：先起新 pod、等 readiness 通過才停舊的，部署期間不中斷服務。
 
 ## 環境變數
