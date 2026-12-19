@@ -217,6 +217,11 @@ export function GatheringFormPage({
 
   const title = isEdit ? '編輯活動' : '建立活動'
   const submitLabel = isEdit ? '儲存變更' : '建立活動'
+  // 舊資料可能存了不在清單中的 IANA 時區，保留為選項，避免存檔時被清空。
+  const zoneOptions =
+    values.timeZone !== '' && !timeZones.includes(values.timeZone)
+      ? [...timeZones, values.timeZone]
+      : timeZones
 
   return (
     <AppShell
@@ -320,24 +325,22 @@ export function GatheringFormPage({
                 <label className={labelClass} htmlFor="time_zone">
                   時區（可選）
                 </label>
-                <input
+                <select
                   id="time_zone"
                   name="time_zone"
-                  type="text"
-                  list="time_zone_options"
                   className={inputClass}
-                  maxLength={64}
-                  placeholder="例如：Asia/Taipei"
                   value={values.timeZone}
                   onChange={(event) => setField('timeZone', event.target.value)}
-                />
-                <datalist id="time_zone_options">
-                  {timeZones.map((zone) => (
-                    <option key={zone} value={zone} />
+                >
+                  <option value="">沿用伺服器時區</option>
+                  {zoneOptions.map((zone) => (
+                    <option key={zone} value={zone}>
+                      {zone}
+                    </option>
                   ))}
-                </datalist>
+                </select>
                 <p className={`mt-1.5 ${hintClass}`}>
-                  上面的開始與結束時間以此時區輸入與顯示，例如 Asia/Taipei；留空沿用伺服器所在時區。
+                  上面的開始與結束時間以此時區輸入與顯示；未選擇時沿用伺服器所在時區。
                 </p>
               </div>
 
