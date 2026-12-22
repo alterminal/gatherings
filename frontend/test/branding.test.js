@@ -14,7 +14,11 @@ test('public/favicon.svg 是自訂品牌圖標', () => {
   const svg = read('public/favicon.svg')
   assert.match(svg, /^<svg /, '應是以 <svg 開頭的 SVG 檔')
   assert.match(svg, /viewBox="0 0 48 48"/, '使用 48x48 的 viewBox')
-  assert.match(svg, /Gatherings 品牌圖標/, '保留設計說明註解')
+  // 斷言結構特徵而非設計說明註解，日後調整註解文字不會誤報失敗。
+  assert.match(svg, /<linearGradient\b/, '底色是漸層')
+  assert.match(svg, /stop-color="#6366f1"/, '漸層起點是 indigo-500')
+  assert.match(svg, /stop-color="#4338ca"/, '漸層終點是 indigo-700')
+  assert.match(svg, /rx="10"/, '圓角方底')
   assert.ok(!svg.includes('#863bff'), '不得殘留 Vite 預設圖標的紫色')
 })
 
