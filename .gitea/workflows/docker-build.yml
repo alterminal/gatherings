@@ -227,10 +227,23 @@ jobs:
           echo "deployment image: ${LIVE}"
           kubectl -n "${K8S_NAMESPACE}" rollout history "deployment/${K8S_DEPLOYMENT}" | tail -5
           kubectl -n "${K8S_NAMESPACE}" get pods -l app="${K8S_DEPLOYMENT}" -o wide
-          echo "--- 對外健康檢查 ---"
-          curl -fsS --max-time 20 https://gatherings.alterminal.com/healthz && echo " /healthz OK"
-          curl -fsS --max-time 20 -o /dev/null -w 'HTTPS 首頁 status=%{http_code}\n' \
-            https://gatherings.alterminal.com/
+          echo "--- 對外健康檢查（rollout 剛完成時 ingress/endpoint 同步可能短暫 5xx，重試容忍）---"
+          check_public() {
+            local url="$1" desc="$2" i code
+            for i in 1 2 3 4 5 6; do
+              code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$url" || echo 000)"
+              if [ "$code" = "200" ]; then
+                echo "${desc} status=${code} (第 ${i} 次嘗試)"
+                return 0
+              fi
+              echo "${desc} status=${code}（第 ${i} 次嘗試），5 秒後重試"
+              sleep 5
+            done
+            echo "::error::${desc} 連續 6 次未取得 200，判定部署對外服務失敗"
+            return 1
+          }
+          check_public https://gatherings.alterminal.com/healthz "/healthz"
+          check_public https://gatherings.alterminal.com/ "HTTPS 首頁"
 
       # 部署失敗時把現場留下來（不影響原本的失敗狀態）
       - name: 失敗時收集現場資訊
