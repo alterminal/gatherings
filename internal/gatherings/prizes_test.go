@@ -1,7 +1,9 @@
 package gatherings
 
-// Tests for the prize management pages; they reuse the helpers from
-// gatherings_test.go within the same package.
+// Tests for the prize management JSON API the React front end drives;
+// they reuse the helpers from gatherings_test.go within the same package.
+// The pages themselves (/gatherings/{id}/prizes 系列與 /testdata) are SPA
+// routes, covered by TestSPARoutesServeTheAppShell.
 
 import (
 	"net/http"
@@ -10,27 +12,67 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"gatherings/internal/model"
 )
 
-// prizesBase is the prize management path of one gathering.
+// prizesBase is the prize management page path of one gathering — a route
+// the React front end owns.
 func prizesBase(gatheringID uuid.UUID) string {
 	return "/gatherings/" + gatheringID.String() + "/prizes"
 }
 
+// apiPrizesBase is the prize JSON API path of one gathering.
+func apiPrizesBase(gatheringID uuid.UUID) string {
+	return "/api/gatherings/" + gatheringID.String() + "/prizes"
+}
+
+// listPrizes reads the gathering's prize list over the API.
+func listPrizes(t *testing.T, srv http.Handler, g *model.Gathering, base *http.Request) apiPrizesResponse {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(apiPrizesBase(g.ID), base))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("prize list status = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	var resp apiPrizesResponse
+	decode(t, rec, &resp)
+	return resp
+}
+
+// findPrize returns the listed tier with the given name.
+func findPrize(t *testing.T, resp apiPrizesResponse, name string) apiPrize {
+	t.Helper()
+	for _, prize := range resp.Prizes {
+		if prize.Name == name {
+			return prize
+		}
+	}
+	t.Fatalf("prize list missing %q", name)
+	return apiPrize{}
+}
+
 func TestPrizesRequireSignIn(t *testing.T) {
 	srv := newServer(t, testDB(t))
-	base := prizesBase(uuid.New())
+	base := apiPrizesBase(uuid.New())
+	id := uuid.NewString()
 
-	for _, path := range []string{base, base + "/new"} {
+	for _, req := range []*http.Request{
+		get(base, nil),
+		post(t, base, url.Values{"name": {"頭獎"}, "quantity": {"1"}}, nil),
+		get(base+"/"+id, nil),
+		put(t, base+"/"+id, url.Values{"name": {"頭獎"}, "quantity": {"1"}}, nil),
+		deleteReq(t, base+"/"+id, nil),
+		post(t, base+"/"+id+"/status", url.Values{"status": {"drawing"}}, nil),
+		post(t, base+"/"+id+"/draw", url.Values{}, nil),
+		deleteReq(t, base+"/"+id+"/winners/"+uuid.NewString(), nil),
+	} {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-			t.Errorf("GET %s anonymous = %d %q, want 303 /landing", path, rec.Code, rec.Header().Get("Location"))
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s anonymous = %d, want 401", req.Method, req.URL.Path, rec.Code)
 		}
 	}
 }
@@ -68,58 +110,28 @@ func TestPrizesListSortedAndIsolated(t *testing.T) {
 		}
 	}
 
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(tailgate.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
+	resp := listPrizes(t, srv, &tailgate, ownerReq)
+	if resp.Gathering.Name != "主人的尾牙" {
+		t.Errorf("gathering name = %q, want 主人的尾牙", resp.Gathering.Name)
 	}
-	body := rec.Body.String()
-	// 1 + 3 + 10 with the count and total the list header formats.
-	for _, want := range []string{"主人的尾牙", "共 3 個獎項", "總名額 14 名", "10 名 · 順序 1", prizesBase(tailgate.ID) + "/new"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("prize list missing %q", want)
+	if resp.TotalQuantity != 14 {
+		t.Errorf("total quantity = %d, want 14", resp.TotalQuantity)
+	}
+	if len(resp.Prizes) != 3 {
+		t.Fatalf("prizes = %d, want 3", len(resp.Prizes))
+	}
+	for i, want := range []string{"三獎：保溫杯", "二獎：耳機", "頭獎：iPhone 17"} {
+		if resp.Prizes[i].Name != want {
+			t.Errorf("prizes[%d] = %q, want %q", i, resp.Prizes[i].Name, want)
 		}
 	}
-	last := 0
-	for _, name := range []string{"三獎：保溫杯", "二獎：耳機", "頭獎：iPhone 17"} {
-		i := strings.Index(body, name)
-		if i < 0 || i < last {
-			t.Errorf("prize %q out of order or missing (index %d, previous %d)", name, i, last)
+	if got := resp.Prizes[0]; got.Quantity != 10 || got.Position != 1 || got.StatusLabel != "等待" || got.DrawMethodLabel != "普通" {
+		t.Errorf("prizes[0] = %+v, want 10 名、順序 1、等待、普通", got)
+	}
+	for _, prize := range resp.Prizes {
+		if prize.Name == "婚宴的獎" || prize.Name == "外人的獎" {
+			t.Errorf("prize list leaked %q from another gathering", prize.Name)
 		}
-		last = i
-	}
-	for _, leak := range []string{"婚宴的獎", "外人的獎"} {
-		if strings.Contains(body, leak) {
-			t.Errorf("prize list leaked %q from another gathering", leak)
-		}
-	}
-}
-
-func TestPrizesListLinksToScreen(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("建立活動失敗：%v", err)
-	}
-
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("獎品管理頁面狀態 = %d，預期 200", rec.Code)
-	}
-	path := screenPath(g.ID)
-	want := `href="` + path + `" target="_blank" rel="noopener">大屏</a>`
-	if !strings.Contains(rec.Body.String(), want) {
-		t.Fatalf("獎品管理頁面缺少正確的大屏連結 %q", want)
-	}
-
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(path, ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Errorf("大屏頁面狀態 = %d，預期 200", rec.Code)
 	}
 }
 
@@ -141,19 +153,22 @@ func TestCreatePrize(t *testing.T) {
 	// last one, like a blank position on the table form.
 	form := url.Values{"name": {"頭獎：iPhone 17"}, "quantity": {"1"}}
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, prizesBase(g.ID), form, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
-		t.Fatalf("create status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID), form, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	var created apiPrize
+	decode(t, rec, &created)
+	if created.Name != "頭獎：iPhone 17" || created.Quantity != 1 || created.Position != 2 ||
+		created.Status != "pending" || created.DrawMethod != "normal" {
+		t.Errorf("created = %+v, want 頭獎：iPhone 17 1 名、順序 2、pending、normal", created)
 	}
 	var got model.Prize
 	if err := db.First(&got, "gathering_id = ? AND name = ?", g.ID, "頭獎：iPhone 17").Error; err != nil {
 		t.Fatalf("load created prize: %v", err)
 	}
-	if got.Quantity != 1 {
-		t.Errorf("Quantity = %d, want 1", got.Quantity)
-	}
-	if got.Position != 2 {
-		t.Errorf("Position after blank submit = %d, want 2 (appended after the last tier)", got.Position)
+	if got.Quantity != 1 || got.Position != 2 {
+		t.Errorf("stored = quantity %d position %d, want 1/2 (appended after the last tier)", got.Quantity, got.Position)
 	}
 	if got.DrawMethod != model.PrizeDrawNormal {
 		t.Errorf("DrawMethod after blank submit = %q, want %q", got.DrawMethod, model.PrizeDrawNormal)
@@ -162,12 +177,10 @@ func TestCreatePrize(t *testing.T) {
 	// An explicit position is stored verbatim, and so is the draw method.
 	form = url.Values{"name": {"二獎：耳機"}, "quantity": {"3"}, "position": {"5"}, "draw_method": {"group"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, prizesBase(g.ID), form, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("second create status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID), form, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("second create status = %d, want 201", rec.Code)
 	}
-	// A dest carrying the first query's primary key would poison First's
-	// conditions; query into a clean value.
 	var explicit model.Prize
 	if err := db.First(&explicit, "gathering_id = ? AND name = ?", g.ID, "二獎：耳機").Error; err != nil {
 		t.Fatalf("load second prize: %v", err)
@@ -179,14 +192,14 @@ func TestCreatePrize(t *testing.T) {
 		t.Errorf("DrawMethod = %q, want %q", explicit.DrawMethod, model.PrizeDrawGroup)
 	}
 
-	// The list shows each tier's draw method.
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
-	body := rec.Body.String()
-	for _, want := range []string{"普通抽獎", "群組抽獎"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("prize list missing %q", want)
-		}
+	// The list carries each tier's draw method label.
+	resp := listPrizes(t, srv, &g, ownerReq)
+	methods := map[string]string{}
+	for _, prize := range resp.Prizes {
+		methods[prize.Name] = prize.DrawMethodLabel
+	}
+	if methods["三獎：保溫杯"] != "普通" || methods["二獎：耳機"] != "群組" {
+		t.Errorf("list draw methods = %v, want 普通／群組", methods)
 	}
 }
 
@@ -258,17 +271,12 @@ func TestCreatePrizeValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, post(t, prizesBase(g.ID), tc.form, ownerReq))
+		srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID), tc.form, ownerReq))
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: status = %d, want 422", tc.name, rec.Code)
 		}
-		body := rec.Body.String()
-		if !strings.Contains(body, tc.error) {
-			t.Errorf("%s: body missing error %q", tc.name, tc.error)
-		}
-		// The submitted name is echoed back so the user does not retype it.
-		if name := tc.form.Get("name"); name != "" && utf8.RuneCountInString(name) <= 255 && !strings.Contains(body, name) {
-			t.Errorf("%s: body missing echoed name %q", tc.name, name)
+		if msg := apiError(t, rec); !strings.Contains(msg, tc.error) {
+			t.Errorf("%s: error = %q, want it to contain %q", tc.name, msg, tc.error)
 		}
 	}
 
@@ -295,30 +303,24 @@ func TestEditAndUpdatePrize(t *testing.T) {
 		t.Fatalf("create prize: %v", err)
 	}
 
-	// The edit form is prefilled with the stored values.
+	// The edit form reads the stored values.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID)+"/"+prize.ID.String()+"/edit", ownerReq))
+	srv.ServeHTTP(rec, get(apiPrizesBase(g.ID)+"/"+prize.ID.String(), ownerReq))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("edit form status = %d, want 200", rec.Code)
+		t.Fatalf("get prize status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"value=\"三獎：保溫杯\"", "value=\"10\"", "value=\"1\"",
-		"<option value=\"group\" selected>群組</option>",
-		"/prizes/" + prize.ID.String() + "/delete",
-		"刪除獎品", "登出",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("edit form missing %q", want)
-		}
+	var detail apiPrize
+	decode(t, rec, &detail)
+	if detail.Name != "三獎：保溫杯" || detail.Quantity != 10 || detail.Position != 1 || detail.DrawMethod != "group" {
+		t.Errorf("detail = %+v, want the stored values", detail)
 	}
 
 	// A blank position keeps the stored one, like the table form.
 	form := url.Values{"name": {"三獎：保溫杯"}, "quantity": {"5"}, "position": {""}, "draw_method": {"normal"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+prize.ID.String(), form, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
-		t.Fatalf("update status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	srv.ServeHTTP(rec, put(t, apiPrizesBase(g.ID)+"/"+prize.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 	var got model.Prize
 	if err := db.First(&got, prize.ID).Error; err != nil {
@@ -337,9 +339,9 @@ func TestEditAndUpdatePrize(t *testing.T) {
 	// Explicit values are saved, including the position.
 	form = url.Values{"name": {"二獎：耳機"}, "quantity": {"3"}, "position": {"4"}}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+prize.ID.String(), form, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("second update status = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, put(t, apiPrizesBase(g.ID)+"/"+prize.ID.String(), form, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second update status = %d, want 200", rec.Code)
 	}
 	if err := db.First(&got, prize.ID).Error; err != nil {
 		t.Fatalf("reload prize: %v", err)
@@ -369,19 +371,19 @@ func TestPrizeOwnershipEnforced(t *testing.T) {
 			t.Fatalf("create prize %q: %v", p.Name, err)
 		}
 	}
-	base := prizesBase(tailgate.ID)
+	base := apiPrizesBase(tailgate.ID)
 
-	// A foreign account gets plain 404s on every prize route, including
-	// the whole gathering being unknown to it.
+	// A foreign account gets 404s on every prize route, including the
+	// whole gathering being unknown to it.
 	requests := []*http.Request{
 		get(base, intruderReq),
-		get(base+"/new", intruderReq),
 		post(t, base, url.Values{"name": {"搶來的"}, "quantity": {"1"}}, intruderReq),
-		get(base+"/"+prize.ID.String()+"/edit", intruderReq),
-		post(t, base+"/"+prize.ID.String(), url.Values{"name": {"搶來的"}, "quantity": {"1"}}, intruderReq),
-		post(t, base+"/"+prize.ID.String()+"/delete", url.Values{}, intruderReq),
+		get(base+"/"+prize.ID.String(), intruderReq),
+		put(t, base+"/"+prize.ID.String(), url.Values{"name": {"搶來的"}, "quantity": {"1"}}, intruderReq),
+		deleteReq(t, base+"/"+prize.ID.String(), intruderReq),
 		post(t, base+"/"+prize.ID.String()+"/status", url.Values{"status": {"drawn"}}, intruderReq),
-		get(prizesBase(uuid.New())+"/new", intruderReq),
+		post(t, base+"/"+prize.ID.String()+"/draw", url.Values{}, intruderReq),
+		get(apiPrizesBase(uuid.New()), intruderReq),
 	}
 	for i, r := range requests {
 		rec := httptest.NewRecorder()
@@ -394,9 +396,9 @@ func TestPrizeOwnershipEnforced(t *testing.T) {
 	// Even the owner cannot address another gathering's prize through
 	// this gathering's path, and a malformed prize ID is a 404.
 	for _, r := range []*http.Request{
-		get(base+"/"+elsewhere.ID.String()+"/edit", ownerReq),
-		post(t, base+"/"+elsewhere.ID.String()+"/delete", url.Values{}, ownerReq),
-		get(base+"/not-a-uuid/edit", ownerReq),
+		get(base+"/"+elsewhere.ID.String(), ownerReq),
+		deleteReq(t, base+"/"+elsewhere.ID.String(), ownerReq),
+		get(base+"/not-a-uuid", ownerReq),
 	} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, r)
@@ -427,80 +429,42 @@ func TestUpdatePrizeStatus(t *testing.T) {
 	if err := db.Create(&prize).Error; err != nil {
 		t.Fatalf("create prize: %v", err)
 	}
-	base := prizesBase(g.ID) + "/" + prize.ID.String() + "/status"
+	base := apiPrizesBase(g.ID) + "/" + prize.ID.String() + "/status"
 
-	// A new tier waits for its draw; the list shows the badge and the
-	// switcher disables the button of the current status.
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("list status = %d, want 200", rec.Code)
+	// A new tier waits for its draw; the list answers with the pending
+	// status and its label.
+	resp := listPrizes(t, srv, &g, ownerReq)
+	if got := findPrize(t, resp, "三獎：保溫杯"); got.Status != "pending" || got.StatusLabel != "等待" {
+		t.Errorf("new tier = %q %q, want pending 等待", got.Status, got.StatusLabel)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"status-badge pending", "等待",
-		`name="status" value="pending"`, `type="submit" disabled>等待</button>`, `action="` + base + `"`,
-		`name="status" value="waiting"`, `type="submit">等待抽獎</button>`,
+
+	// Each switch persists and the refreshed list carries the new badge.
+	for _, tc := range []struct{ value, status, label string }{
+		{"waiting", "waiting", "等待抽獎"},
+		{"drawing", "drawing", "正在抽獎"},
+		{"drawn", "drawn", "已抽完"},
 	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("prize list missing %q", want)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, post(t, base, url.Values{"status": {tc.value}}, ownerReq))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("switch to %s = %d %s, want 200", tc.value, rec.Code, rec.Body.String())
+		}
+		var refreshed apiPrizesResponse
+		decode(t, rec, &refreshed)
+		if got := findPrize(t, refreshed, "三獎：保溫杯"); got.Status != tc.status || got.StatusLabel != tc.label {
+			t.Errorf("refreshed tier after %s = %q %q, want %q %q", tc.value, got.Status, got.StatusLabel, tc.status, tc.label)
+		}
+		var stored model.Prize
+		if err := db.First(&stored, prize.ID).Error; err != nil {
+			t.Fatalf("reload prize: %v", err)
+		}
+		if string(stored.Status) != tc.status {
+			t.Errorf("stored status after %s = %q, want %q", tc.value, stored.Status, tc.status)
 		}
 	}
 
-	// Switching to waiting redirects back, persists and disables its own
-	// button while showing the waiting badge.
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, base, url.Values{"status": {"waiting"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
-		t.Fatalf("switch to waiting = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
-	}
-	var waited model.Prize
-	if err := db.First(&waited, prize.ID).Error; err != nil {
-		t.Fatalf("reload prize: %v", err)
-	}
-	if waited.Status != model.PrizeWaiting {
-		t.Errorf("Status after waiting switch = %q, want %q", waited.Status, model.PrizeWaiting)
-	}
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
-	body = rec.Body.String()
-	for _, want := range []string{"status-badge waiting", "等待抽獎", `type="submit" disabled>等待抽獎</button>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("prize list while waiting missing %q", want)
-		}
-	}
-
-	// Switching to drawing redirects back and persists.
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, base, url.Values{"status": {"drawing"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
-		t.Fatalf("switch to drawing = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
-	}
-	var got model.Prize
-	if err := db.First(&got, prize.ID).Error; err != nil {
-		t.Fatalf("reload prize: %v", err)
-	}
-	if got.Status != model.PrizeDrawing {
-		t.Errorf("Status after switch = %q, want %q", got.Status, model.PrizeDrawing)
-	}
-
-	// A drawn tier renders the drawn badge and its button disabled.
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, base, url.Values{"status": {"drawn"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("switch to drawn status = %d, want 303", rec.Code)
-	}
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
-	body = rec.Body.String()
-	for _, want := range []string{"status-badge drawn", "已抽完", `type="submit" disabled>已抽完</button>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("prize list after drawing missing %q", want)
-		}
-	}
-
-	// Anything outside the model's statuses is tampering and gets a
-	// plain 404, like the gathering status route.
+	// Anything outside the model's statuses is tampering and gets a 404,
+	// like the gathering status route.
 	for _, value := range []string{"paused", "", "pending "} {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, post(t, base, url.Values{"status": {value}}, ownerReq))
@@ -508,6 +472,7 @@ func TestUpdatePrizeStatus(t *testing.T) {
 			t.Errorf("switch to %q: status = %d, want 404", value, rec.Code)
 		}
 	}
+	var got model.Prize
 	if err := db.First(&got, prize.ID).Error; err != nil {
 		t.Fatalf("reload prize: %v", err)
 	}
@@ -546,9 +511,9 @@ func TestUpdatePrizeStatusOnlyOneDrawing(t *testing.T) {
 	// gathering off: one with open slots goes back to waiting, one whose
 	// quota is covered becomes drawn. Other gatherings are untouched.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+next.ID.String()+"/status", url.Values{"status": {"drawing"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("switch to drawing = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID)+"/"+next.ID.String()+"/status", url.Values{"status": {"drawing"}}, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch to drawing = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 	for _, tc := range []struct {
 		prize model.Prize
@@ -570,9 +535,9 @@ func TestUpdatePrizeStatusOnlyOneDrawing(t *testing.T) {
 
 	// Switching a tier to any other status leaves the one on stage alone.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+open.ID.String()+"/status", url.Values{"status": {"pending"}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("switch to pending = %d, want 303", rec.Code)
+	srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID)+"/"+open.ID.String()+"/status", url.Values{"status": {"pending"}}, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch to pending = %d, want 200", rec.Code)
 	}
 	var count int64
 	if err := db.Model(&model.Prize{}).
@@ -585,63 +550,8 @@ func TestUpdatePrizeStatusOnlyOneDrawing(t *testing.T) {
 	}
 }
 
-// 獎品管理頁的操作走 API：回應帶 Accept: application/json 時回傳換新後的
-// 清單片段，而不是重導；表單本身仍是沒有 JavaScript 時的後備。
-func TestPrizesActionsAPI(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
-	}
-	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
-	doomed := model.Prize{GatheringID: g.ID, Name: "將被刪除", Quantity: 1, Position: 2}
-	for _, p := range []*model.Prize{&prize, &doomed} {
-		if err := db.Create(p).Error; err != nil {
-			t.Fatalf("create prize %q: %v", p.Name, err)
-		}
-	}
-	base := prizesBase(g.ID)
-
-	// 切換狀態：回應就是最新的清單，帶著新的狀態標籤與抽出一位的按鈕。
-	html := callPageAPI(t, srv, post(t, base+"/"+prize.ID.String()+"/status", url.Values{"status": {"drawing"}}, ownerReq))
-	for _, want := range []string{"status-badge drawing", "共 2 個獎項", "將被刪除",
-		`action="` + base + "/" + prize.ID.String() + `/draw"`} {
-		if !strings.Contains(html, want) {
-			t.Errorf("refreshed list after status switch missing %q", want)
-		}
-	}
-	var switched model.Prize
-	if err := db.First(&switched, prize.ID).Error; err != nil {
-		t.Fatalf("reload prize: %v", err)
-	}
-	if switched.Status != model.PrizeDrawing {
-		t.Errorf("Status after API switch = %q, want %q", switched.Status, model.PrizeDrawing)
-	}
-
-	// 刪除：回應是櫃掉該列之後的清單，總額也跟著減少。
-	html = callPageAPI(t, srv, post(t, base+"/"+doomed.ID.String()+"/delete", url.Values{}, ownerReq))
-	if strings.Contains(html, "將被刪除") {
-		t.Error("refreshed list still shows the deleted prize")
-	}
-	for _, want := range []string{"共 1 個獎項", "總名額 10 名"} {
-		if !strings.Contains(html, want) {
-			t.Errorf("refreshed list after delete missing %q", want)
-		}
-	}
-	var count int64
-	if err := db.Model(&model.Prize{}).Where("gathering_id = ?", g.ID).Count(&count).Error; err != nil {
-		t.Fatalf("count prizes: %v", err)
-	}
-	if count != 1 {
-		t.Errorf("prizes after API delete = %d, want 1", count)
-	}
-}
-
-// 清單的「抽出一位」也走 API：回應是獎品清單本身（不是抽獎控制頁），
-// 新中獎者直接出現在該獎項的中獎名單下；名額已滿時以橫幅回報。
+// 清單的「抽出一位」走 JSON API：成功的回應就是換新後的清單，新中獎者直接
+// 出現在該獎項的中獎名單下；名額已滿時以 422 回報拒絕原因。
 func TestPrizesDrawAPI(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -661,23 +571,44 @@ func TestPrizesDrawAPI(t *testing.T) {
 		t.Fatalf("create guest: %v", err)
 	}
 
-	path := drawActionPath(g.ID.String(), prize.ID.String())
-	html := callPageAPI(t, srv, post(t, path, url.Values{}, ownerReq))
-	for _, want := range []string{"中獎名單", "王小明", "已抽 1/1"} {
-		if !strings.Contains(html, want) {
-			t.Errorf("refreshed list after draw missing %q", want)
-		}
+	path := apiPrizesBase(g.ID) + "/" + prize.ID.String() + "/draw"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, path, url.Values{}, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("draw status = %d %s, want 200", rec.Code, rec.Body.String())
 	}
-	for _, unwanted := range []string{"滑動抽出一位", `id="draw-ctl-body"`} {
-		if strings.Contains(html, unwanted) {
-			t.Errorf("refreshed list unexpectedly contains %q", unwanted)
-		}
+	var resp apiPrizesResponse
+	decode(t, rec, &resp)
+	drawn := findPrize(t, resp, "頭獎：iPhone")
+	if drawn.DrawnCount != 1 || len(drawn.Winners) != 1 {
+		t.Fatalf("drawn tier = %+v, want one winner", drawn)
+	}
+	if drawn.Winners[0].GuestName != "王小明" || drawn.Winners[0].GuestAccount != "WANG01" {
+		t.Errorf("winner = %+v, want 王小明 WANG01", drawn.Winners[0])
 	}
 
-	// 名額已滿：拒絕原因變成清單上的橫幅，仍不重導。
-	html = callPageAPI(t, srv, post(t, path, url.Values{}, ownerReq))
-	if !strings.Contains(html, drawQuotaFull.Error()) {
-		t.Errorf("refused draw missing banner %q", drawQuotaFull.Error())
+	// 名額已滿：拒絕原因以 422 的錯誤訊息回傳，清單不變。
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, path, url.Values{}, ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("refused draw status = %d, want 422", rec.Code)
+	}
+	if msg := apiError(t, rec); msg != drawQuotaFull.Error() {
+		t.Errorf("refused draw error = %q, want %q", msg, drawQuotaFull.Error())
+	}
+
+	// 不在台上的獎項不能抽。
+	waiting := model.Prize{GatheringID: g.ID, Name: "二獎：耳機", Quantity: 1, Position: 2, Status: model.PrizeWaiting}
+	if err := db.Create(&waiting).Error; err != nil {
+		t.Fatalf("create waiting prize: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID)+"/"+waiting.ID.String()+"/draw", url.Values{}, ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("idle draw status = %d, want 422", rec.Code)
+	}
+	if msg := apiError(t, rec); msg != drawNotStaged.Error() {
+		t.Errorf("idle draw error = %q, want %q", msg, drawNotStaged.Error())
 	}
 }
 
@@ -700,59 +631,36 @@ func TestPrizesDeleteWinnerAPI(t *testing.T) {
 		t.Fatalf("create winner: %v", err)
 	}
 
-	path := prizesBase(g.ID) + "/" + prize.ID.String() + "/winners/" + winner.ID.String() + "/delete"
-	html := callPageAPI(t, srv, post(t, path, url.Values{}, ownerReq))
-	if strings.Contains(html, "王小明") {
-		t.Error("refreshed list still shows the cancelled winner")
+	path := apiPrizesBase(g.ID) + "/" + prize.ID.String() + "/winners/" + winner.ID.String()
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, deleteReq(t, path, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel winner status = %d %s, want 200", rec.Code, rec.Body.String())
 	}
-	for _, want := range []string{"共 1 個獎項", `action="` + prizesBase(g.ID) + "/" + prize.ID.String() + `/draw"`} {
-		if !strings.Contains(html, want) {
-			t.Errorf("refreshed list after cancelling missing %q", want)
-		}
+	var resp apiPrizesResponse
+	decode(t, rec, &resp)
+	if got := findPrize(t, resp, "頭獎：iPhone"); got.DrawnCount != 0 || len(got.Winners) != 0 {
+		t.Errorf("tier after cancel = %+v, want no winners", got)
 	}
-}
-
-// 獎品清單的「重新整理」與隨機生成也走 API：狀態 API 回傳本頁片段，
-// 生成則以 create 端點逐筆寫入，回應同樣是換新後的清單。
-func TestPrizesStateAndCreateAPI(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
+	var count int64
+	if err := db.Model(&model.Winner{}).Where("gathering_id = ?", g.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count winners: %v", err)
 	}
-	prize := model.Prize{GatheringID: g.ID, Name: "三獎：保溫杯", Quantity: 10, Position: 1}
-	if err := db.Create(&prize).Error; err != nil {
-		t.Fatalf("create prize: %v", err)
-	}
-	base := prizesBase(g.ID)
-
-	html := callPageAPI(t, srv, get(base+"/state", ownerReq))
-	for _, want := range []string{"共 1 個獎項", "總名額 10 名", "三獎：保溫杯", `data-prizes-form`} {
-		if !strings.Contains(html, want) {
-			t.Errorf("state body missing %q", want)
-		}
-	}
-	// 片段只帶清單本身，容器（data-state-url）留在頁面上。
-	for _, unwanted := range []string{`class="sidebar"`, `id="prizes-body"`} {
-		if strings.Contains(html, unwanted) {
-			t.Errorf("state body unexpectedly contains %q", unwanted)
-		}
+	if count != 0 {
+		t.Errorf("winners after cancel = %d, want 0", count)
 	}
 
-	html = callPageAPI(t, srv, post(t, base, url.Values{"name": {"頭獎：iPhone 17"}, "quantity": {"1"}}, ownerReq))
-	for _, want := range []string{"頭獎：iPhone 17", "共 2 個獎項", "總名額 11 名"} {
-		if !strings.Contains(html, want) {
-			t.Errorf("refreshed list after API create missing %q", want)
-		}
+	// 別場的中獎紀錄 ID 在這條路徑下不存在：刪除不影響任何列，仍回清單。
+	foreign := uuid.NewString()
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, deleteReq(t, apiPrizesBase(g.ID)+"/"+prize.ID.String()+"/winners/"+foreign, ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Errorf("foreign winner cancel = %d, want 200 (affects no row)", rec.Code)
 	}
-
-	// 驗證失敗時，訊息以清單橫幅回傳，不落在獎品表單頁。
-	html = callPageAPI(t, srv, post(t, base, url.Values{"name": {" "}, "quantity": {"1"}}, ownerReq))
-	if !strings.Contains(html, "請輸入獎品名稱") {
-		t.Error("refused API create missing the banner")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, deleteReq(t, apiPrizesBase(g.ID)+"/"+prize.ID.String()+"/winners/not-a-uuid", ownerReq))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("malformed winner cancel = %d, want 404", rec.Code)
 	}
 }
 
@@ -774,9 +682,9 @@ func TestDeletePrize(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+doomed.ID.String()+"/delete", url.Values{}, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
-		t.Fatalf("delete status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	srv.ServeHTTP(rec, deleteReq(t, apiPrizesBase(g.ID)+"/"+doomed.ID.String(), ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d, want 204", rec.Code)
 	}
 
 	var count int64
@@ -788,5 +696,22 @@ func TestDeletePrize(t *testing.T) {
 	}
 	if err := db.First(&model.Prize{}, "gathering_id = ? AND name = ?", g.ID, "保留的").Error; err != nil {
 		t.Errorf("surviving prize missing: %v", err)
+	}
+
+	// 刪除獎項連帶刪除它的中獎紀錄（資料庫級聯）。
+	winner := model.Winner{GatheringID: g.ID, PrizeID: keep.ID, GuestName: "王小明"}
+	if err := db.Create(&winner).Error; err != nil {
+		t.Fatalf("create winner: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, deleteReq(t, apiPrizesBase(g.ID)+"/"+keep.ID.String(), ownerReq))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("second delete status = %d, want 204", rec.Code)
+	}
+	if err := db.Model(&model.Winner{}).Where("gathering_id = ?", g.ID).Count(&count).Error; err != nil {
+		t.Fatalf("count winners: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("winners after deleting their tier = %d, want 0", count)
 	}
 }

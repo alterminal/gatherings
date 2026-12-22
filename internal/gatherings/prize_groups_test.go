@@ -122,10 +122,15 @@ func TestDrawWinnerLimitedToGroup(t *testing.T) {
 		t.Errorf("winners after a refused draw = %v, want only 王小明", got)
 	}
 
+	// The React list asks the JSON API instead: the refusal travels as
+	// the 422's error message.
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, get(prizesBase(f.g.ID)+"?draw=group-empty", f.ownerReq))
-	if body := rec.Body.String(); !strings.Contains(body, "此獎項限定群組內沒有可抽的賓客") {
-		t.Error("prize list missing the group-empty banner")
+	f.srv.ServeHTTP(rec, post(t, apiPrizesBase(f.g.ID)+"/"+prize.ID.String()+"/draw", url.Values{}, f.ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("API group-empty draw = %d, want 422", rec.Code)
+	}
+	if msg := apiError(t, rec); msg != drawGroupPoolEmpty.Error() {
+		t.Errorf("API group-empty draw error = %q, want %q", msg, drawGroupPoolEmpty.Error())
 	}
 
 	// A tier without a group still draws from everyone left.
@@ -257,33 +262,36 @@ func TestDrawWinnerClearsGroupAfterDraw(t *testing.T) {
 	}
 }
 
+// The prize form's 限定群組 select is filled from the groups API and the
+// create/update routes only accept the gathering's own groups.
 func TestPrizeFormGroup(t *testing.T) {
 	f := prizeGroupsSetup(t)
 
+	// The form's select reads the groups API: this gathering's groups
+	// only, in the host's order.
 	rec := httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, get(prizesBase(f.g.ID)+"/new", f.ownerReq))
-	body := rec.Body.String()
-	for _, want := range []string{`name="group_id"`, `<option value="" selected>所有人</option>`, "新郎親友"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("new prize form missing %q", want)
-		}
+	f.srv.ServeHTTP(rec, get("/api/gatherings/"+f.g.ID.String()+"/groups", f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("groups status = %d, want 200", rec.Code)
 	}
-	if strings.Contains(body, "別場群組") {
-		t.Error("new prize form offers another gathering's group")
+	var groups apiGuestGroupsResponse
+	decode(t, rec, &groups)
+	if len(groups.Groups) != 1 || groups.Groups[0].Name != "新郎親友" {
+		t.Errorf("groups = %+v, want only 新郎親友", groups.Groups)
 	}
 
 	// Another gathering's group, a malformed ID and an unknown one are all
 	// refused without storing anything.
 	for _, groupID := range []string{f.foreignGroup.ID.String(), "not-a-uuid", uuid.New().String()} {
 		rec = httptest.NewRecorder()
-		f.srv.ServeHTTP(rec, post(t, prizesBase(f.g.ID), url.Values{
+		f.srv.ServeHTTP(rec, post(t, apiPrizesBase(f.g.ID), url.Values{
 			"name": {"親友獎"}, "quantity": {"1"}, "group_id": {groupID},
 		}, f.ownerReq))
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("group %s: status = %d, want 422", groupID, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "找不到所選的限定群組，請重新選擇。") {
-			t.Errorf("group %s: body missing the group error", groupID)
+		if msg := apiError(t, rec); !strings.Contains(msg, "找不到所選的限定群組，請重新選擇。") {
+			t.Errorf("group %s: error = %q, want the group error", groupID, msg)
 		}
 	}
 	if count := countGatheringPrizes(t, f.db, f.g); count != 0 {
@@ -291,11 +299,11 @@ func TestPrizeFormGroup(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, post(t, prizesBase(f.g.ID), url.Values{
+	f.srv.ServeHTTP(rec, post(t, apiPrizesBase(f.g.ID), url.Values{
 		"name": {"親友獎"}, "quantity": {"1"}, "group_id": {f.group.ID.String()},
 	}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("create status = %d, want 303", rec.Code)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d %s, want 201", rec.Code, rec.Body.String())
 	}
 	var prize model.Prize
 	if err := f.db.Where("gathering_id = ?", f.g.ID).Take(&prize).Error; err != nil {
@@ -305,24 +313,28 @@ func TestPrizeFormGroup(t *testing.T) {
 		t.Fatalf("stored GroupID = %v, want %v", prize.GroupID, f.group.ID)
 	}
 
-	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, get(prizesBase(f.g.ID), f.ownerReq))
-	if !strings.Contains(rec.Body.String(), "· 限 新郎親友") {
-		t.Error("prize list missing the group limit")
+	// The list carries the limit's name; the edit form reads the ID back.
+	resp := listPrizes(t, f.srv, &f.g, f.ownerReq)
+	if got := findPrize(t, resp, "親友獎"); got.GroupID != f.group.ID.String() || got.GroupName != "新郎親友" {
+		t.Errorf("listed tier = %+v, want groupId %s 新郎親友", got, f.group.ID)
 	}
-
-	editPath := prizesBase(f.g.ID) + "/" + prize.ID.String()
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, get(editPath+"/edit", f.ownerReq))
-	if want := `<option value="` + f.group.ID.String() + `" selected>`; !strings.Contains(rec.Body.String(), want) {
-		t.Error("edit form does not preselect the stored group")
+	f.srv.ServeHTTP(rec, get(apiPrizesBase(f.g.ID)+"/"+prize.ID.String(), f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get prize status = %d, want 200", rec.Code)
+	}
+	var detail apiPrize
+	decode(t, rec, &detail)
+	if detail.GroupID != f.group.ID.String() {
+		t.Errorf("edit form groupId = %q, want %q", detail.GroupID, f.group.ID)
 	}
 
 	// Clearing the field opens the tier to everyone again.
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, post(t, editPath, url.Values{"name": {"親友獎"}, "quantity": {"1"}, "group_id": {""}}, f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("update status = %d, want 303", rec.Code)
+	f.srv.ServeHTTP(rec, put(t, apiPrizesBase(f.g.ID)+"/"+prize.ID.String(),
+		url.Values{"name": {"親友獎"}, "quantity": {"1"}, "group_id": {""}}, f.ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update status = %d, want 200", rec.Code)
 	}
 	if got := f.storedGroupID(t, prize.ID); got != nil {
 		t.Errorf("GroupID after clearing = %v, want nil", got)
@@ -352,7 +364,7 @@ func TestImportPrizesGroup(t *testing.T) {
 	// A group name the gathering does not have — including another
 	// gathering's — fails its row and imports nothing.
 	rec := httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, postImport(t, prizeImportBase(f.g.ID), importWorkbook(t, [][]any{
+	f.srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(f.g.ID), importWorkbook(t, [][]any{
 		header,
 		{"頭獎", 1, "", "", "新郎親友"},
 		{"桌獎", 1, "", "", "別場群組"},
@@ -368,13 +380,13 @@ func TestImportPrizesGroup(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, postImport(t, prizeImportBase(f.g.ID), importWorkbook(t, [][]any{
+	f.srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(f.g.ID), importWorkbook(t, [][]any{
 		header,
 		{"頭獎", 1, "", "", "新郎親友"},
 		{"安慰獎", 5, "", "", ""},
 	}), "prizes.xlsx", f.ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("import status = %d, want 303", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import status = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 	var prizes []model.Prize
 	if err := f.db.Where("gathering_id = ?", f.g.ID).Find(&prizes).Error; err != nil {

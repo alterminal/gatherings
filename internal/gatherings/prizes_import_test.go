@@ -1,8 +1,9 @@
 package gatherings
 
-// Tests for the prize import page; they reuse the helpers from
-// gatherings_test.go and the workbook builders from
-// guests_import_test.go within the same package.
+// Tests for the prize import behind the React 匯入獎品 page: the upload
+// posts to the JSON API, the template download stays a plain Go file
+// response. They reuse the helpers from gatherings_test.go and the
+// workbook builders from guests_import_test.go within the same package.
 
 import (
 	"fmt"
@@ -23,9 +24,15 @@ import (
 // using it also check that three-column files keep importing.
 var prizeImportHeader = []any{"獎品名稱", "名額", "順序"}
 
-// prizeImportBase is the prize import path of one gathering.
+// prizeImportBase is the prize import page path of one gathering — a
+// route the React front end owns.
 func prizeImportBase(gatheringID uuid.UUID) string {
 	return prizesBase(gatheringID) + "/import"
+}
+
+// apiPrizeImportBase is the prize import's JSON API path.
+func apiPrizeImportBase(gatheringID uuid.UUID) string {
+	return apiPrizesBase(gatheringID) + "/import"
 }
 
 // countGatheringPrizes reports how many prize tiers the gathering has.
@@ -69,9 +76,16 @@ func TestImportPrizes(t *testing.T) {
 		{"二獎：AirPods", 2, ""},   // row 6 → position 8
 	})
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, postImport(t, prizeImportBase(g.ID), workbook, "prizes.xlsx", ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
-		t.Fatalf("import status = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(g.ID), workbook, "prizes.xlsx", ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import status = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	var result struct {
+		Imported int `json:"imported"`
+	}
+	decode(t, rec, &result)
+	if result.Imported != 4 {
+		t.Errorf("imported = %d, want 4", result.Imported)
 	}
 
 	var prizes []model.Prize
@@ -115,7 +129,7 @@ func TestImportPrizesDrawMethod(t *testing.T) {
 
 	// An unknown method fails its row and imports nothing.
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, postImport(t, prizeImportBase(g.ID), importWorkbook(t, [][]any{
+	srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(g.ID), importWorkbook(t, [][]any{
 		header,
 		{"頭獎", 1, "", "普通"},
 		{"桌獎", 1, "", "group"}, // row 3: the value, not the label
@@ -132,14 +146,14 @@ func TestImportPrizesDrawMethod(t *testing.T) {
 
 	// The labels map to their methods; a blank cell is 普通.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, postImport(t, prizeImportBase(g.ID), importWorkbook(t, [][]any{
+	srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(g.ID), importWorkbook(t, [][]any{
 		header,
 		{"頭獎", 1, "", "普通"},
 		{"桌獎", 1, "", "群組"},
 		{"安慰獎", 5, "", ""},
 	}), "prizes.xlsx", ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("import status = %d, want 303", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import status = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 	var prizes []model.Prize
 	if err := db.Where("gathering_id = ?", g.ID).Find(&prizes).Error; err != nil {
@@ -181,7 +195,7 @@ func TestImportPrizesAtomicOnRowErrors(t *testing.T) {
 		{"文字名額獎", "很多", ""},     // row 8: non-numeric quantity
 	})
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, postImport(t, prizeImportBase(g.ID), workbook, "prizes.xlsx", ownerReq))
+	srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(g.ID), workbook, "prizes.xlsx", ownerReq))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("import status = %d, want 422", rec.Code)
 	}
@@ -221,33 +235,33 @@ func TestImportPrizesFileProblems(t *testing.T) {
 		{
 			name: "wrong header",
 			build: func() *http.Request {
-				return postImport(t, prizeImportBase(g.ID), importWorkbook(t, [][]any{{"Name", "Quantity", "Position"}, {"獎", 1, ""}}), "prizes.xlsx", ownerReq)
+				return postImport(t, apiPrizeImportBase(g.ID), importWorkbook(t, [][]any{{"Name", "Quantity", "Position"}, {"獎", 1, ""}}), "prizes.xlsx", ownerReq)
 			},
 			error: "第一列欄位須為「獎品名稱、名額、順序」",
 		},
 		{
 			name: "header only",
 			build: func() *http.Request {
-				return postImport(t, prizeImportBase(g.ID), importWorkbook(t, [][]any{prizeImportHeader}), "prizes.xlsx", ownerReq)
+				return postImport(t, apiPrizeImportBase(g.ID), importWorkbook(t, [][]any{prizeImportHeader}), "prizes.xlsx", ownerReq)
 			},
 			error: "檔案中沒有可匯入的獎品",
 		},
 		{
 			name:  "no file field",
-			build: func() *http.Request { return post(t, prizeImportBase(g.ID), nil, ownerReq) },
+			build: func() *http.Request { return post(t, apiPrizeImportBase(g.ID), nil, ownerReq) },
 			error: "請選擇要上傳的 Excel 檔案",
 		},
 		{
 			name: "wrong extension",
 			build: func() *http.Request {
-				return postImport(t, prizeImportBase(g.ID), []byte("irrelevant"), "prizes.csv", ownerReq)
+				return postImport(t, apiPrizeImportBase(g.ID), []byte("irrelevant"), "prizes.csv", ownerReq)
 			},
 			error: "請上傳 .xlsx 格式",
 		},
 		{
 			name: "not a workbook",
 			build: func() *http.Request {
-				return postImport(t, prizeImportBase(g.ID), []byte("this is not a zip archive"), "prizes.xlsx", ownerReq)
+				return postImport(t, apiPrizeImportBase(g.ID), []byte("this is not a zip archive"), "prizes.xlsx", ownerReq)
 			},
 			error: "無法解析 Excel 檔案",
 		},
@@ -282,7 +296,7 @@ func TestImportPrizesRowLimit(t *testing.T) {
 		rows = append(rows, []any{fmt.Sprintf("獎項%d", i+1), 1, ""})
 	}
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, postImport(t, prizeImportBase(g.ID), importWorkbook(t, rows), "prizes.xlsx", ownerReq))
+	srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(g.ID), importWorkbook(t, rows), "prizes.xlsx", ownerReq))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("import status = %d, want 422", rec.Code)
 	}
@@ -311,7 +325,7 @@ func TestImportPrizesCapsListedRowErrors(t *testing.T) {
 		rows = append(rows, []any{"", i + 1, ""})
 	}
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, postImport(t, prizeImportBase(g.ID), importWorkbook(t, rows), "prizes.xlsx", ownerReq))
+	srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(g.ID), importWorkbook(t, rows), "prizes.xlsx", ownerReq))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("import status = %d, want 422", rec.Code)
 	}
@@ -331,23 +345,22 @@ func TestImportPrizesAccessControl(t *testing.T) {
 		t.Fatalf("create gathering: %v", err)
 	}
 
-	// Anonymous visitors are redirected to the login page.
-	for _, r := range []*http.Request{
-		get(prizeImportBase(g.ID), nil),
-		postImport(t, prizeImportBase(g.ID), importWorkbook(t, [][]any{prizeImportHeader}), "prizes.xlsx", nil),
-		get(prizeImportBase(g.ID)+"/template", nil),
-	} {
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, r)
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
-			t.Errorf("%v %s anonymous = %d %q, want 303 /landing", r.Method, r.URL.Path, rec.Code, rec.Header().Get("Location"))
-		}
+	// Anonymous visitors get a 401 from the API; the template download
+	// still redirects them to the landing page.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, postImport(t, apiPrizeImportBase(g.ID), importWorkbook(t, [][]any{prizeImportHeader}), "prizes.xlsx", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("anonymous import = %d, want 401", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, get(prizeImportBase(g.ID)+"/template", nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/landing" {
+		t.Errorf("anonymous template = %d %q, want 303 /landing", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// A foreign account gets plain 404s on every import route.
+	// A foreign account gets 404s on both routes.
 	for _, r := range []*http.Request{
-		get(prizeImportBase(g.ID), intruderReq),
-		postImport(t, prizeImportBase(g.ID), importWorkbook(t, [][]any{prizeImportHeader}), "prizes.xlsx", intruderReq),
+		postImport(t, apiPrizeImportBase(g.ID), importWorkbook(t, [][]any{prizeImportHeader}), "prizes.xlsx", intruderReq),
 		get(prizeImportBase(g.ID)+"/template", intruderReq),
 	} {
 		rec := httptest.NewRecorder()
@@ -355,6 +368,14 @@ func TestImportPrizesAccessControl(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("%v %s foreign = %d, want 404", r.Method, r.URL.Path, rec.Code)
 		}
+	}
+
+	// The import page route itself serves the SPA shell for everyone;
+	// the React app handles the sign-in redirect.
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, prizeImportBase(g.ID), nil))
+	if rec.Code != http.StatusOK && rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("GET import page = %d, want 200 (built) or 503 (front end not built)", rec.Code)
 	}
 }
 
@@ -366,22 +387,6 @@ func TestPrizeImportTemplateDownload(t *testing.T) {
 	g := model.Gathering{OwnerID: owner.ID, Name: "尾牙"}
 	if err := db.Create(&g).Error; err != nil {
 		t.Fatalf("create gathering: %v", err)
-	}
-
-	// The upload form carries the multipart form and the template link.
-	form := httptest.NewRecorder()
-	srv.ServeHTTP(form, get(prizeImportBase(g.ID), ownerReq))
-	if form.Code != http.StatusOK {
-		t.Fatalf("import form status = %d, want 200", form.Code)
-	}
-	for _, want := range []string{
-		`action="` + prizeImportBase(g.ID) + `"`,
-		`enctype="multipart/form-data"`,
-		`href="` + prizeImportBase(g.ID) + `/template"`,
-	} {
-		if !strings.Contains(form.Body.String(), want) {
-			t.Errorf("import form missing %q", want)
-		}
 	}
 
 	rec := httptest.NewRecorder()

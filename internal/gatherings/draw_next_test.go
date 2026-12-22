@@ -254,11 +254,12 @@ func TestDrawScreenShowsRandomPick(t *testing.T) {
 	createPrizes(t, db, &current, &second, &third)
 
 	// A hand switch carries no nonce: the screen shows the card as it is.
+	// 狀態切換走 React 清單使用的 JSON API。
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+second.ID.String()+"/status",
+	srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID)+"/"+second.ID.String()+"/status",
 		url.Values{"status": {string(model.PrizeDrawing)}}, ownerReq))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("status switch = %d, want 303", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status switch = %d, want 200", rec.Code)
 	}
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, get(screenPath(g.ID), ownerReq))
@@ -321,13 +322,14 @@ func TestManualSwitchClearsRandomToken(t *testing.T) {
 	}
 
 	// Switching the same tier by hand (off stage, then back on) drops the
-	// nonce, so the screen will not replay the random reveal.
+	// nonce, so the screen will not replay the random reveal. 狀態切換走
+	// React 清單使用的 JSON API。
 	for _, status := range []model.PrizeStatus{model.PrizeWaiting, model.PrizeDrawing} {
 		rec = httptest.NewRecorder()
-		srv.ServeHTTP(rec, post(t, prizesBase(g.ID)+"/"+picked.ID.String()+"/status",
+		srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID)+"/"+picked.ID.String()+"/status",
 			url.Values{"status": {string(status)}}, ownerReq))
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("status switch = %d, want 303", rec.Code)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status switch = %d, want 200", rec.Code)
 		}
 	}
 	var stored model.Prize
