@@ -110,6 +110,13 @@ jobs:
     name: Deploy to k3s
     needs: build-and-push
     runs-on: ubuntu-latest
+    # 部署必須串行：main 短時間內連續推送時，兩個 run 的 set image／
+    # rollout status 交錯會互相覆蓋（後寫入者勝出，前一個 run 等不到自己
+    # 的 ReplicaSet）。同一 concurrency group 讓部署排隊依序執行，
+    # cancel-in-progress: false 表示不中途打斷正在進行的部署。
+    concurrency:
+      group: deploy-k3s
+      cancel-in-progress: false
 
     env:
       # 組織層級 Actions secret（alterminal/agents#1）：具叢集 admin 權限。
@@ -191,8 +198,21 @@ jobs:
           # 寫進 change-cause，之後 kubectl rollout history 就能對照是哪次 run/commit
           kubectl -n "${K8S_NAMESPACE}" annotate "deployment/${K8S_DEPLOYMENT}" --overwrite \
             "kubernetes.io/change-cause=gitea-actions run=${GITHUB_RUN_ID} sha=${GITHUB_SHA}" >/dev/null
-          kubectl -n "${K8S_NAMESPACE}" rollout status \
-            "deployment/${K8S_DEPLOYMENT}" --timeout=300s
+          # rollout 未在期限內完成時，spec 會留在壞映像（舊 pod 還跑著，但日後
+          # pod 重建會拉不起來）。這裡立即 rollout undo 回上一版已知良好的
+          # ReplicaSet，再讓步驟失敗，避免 production 掛著一個沒人注意的壞 spec。
+          if ! kubectl -n "${K8S_NAMESPACE}" rollout status \
+               "deployment/${K8S_DEPLOYMENT}" --timeout=300s; then
+            echo "::error::rollout 未在 300s 內完成，回滾到上一版 ReplicaSet（現場資訊見失敗收集步驟）"
+            kubectl -n "${K8S_NAMESPACE}" annotate "deployment/${K8S_DEPLOYMENT}" --overwrite \
+              "kubernetes.io/change-cause=gitea-actions run=${GITHUB_RUN_ID} sha=${GITHUB_SHA} ROLLBACK（部署失敗，自動 undo）" >/dev/null || true
+            kubectl -n "${K8S_NAMESPACE}" rollout undo "deployment/${K8S_DEPLOYMENT}" \
+              || echo "::error::rollout undo 失敗，需要人工處理"
+            kubectl -n "${K8S_NAMESPACE}" rollout status \
+              "deployment/${K8S_DEPLOYMENT}" --timeout=120s \
+              || echo "::warning::回滾後 rollout status 仍未收斂，請立即人工檢查"
+            exit 1
+          fi
 
       - name: 驗證部署結果
         run: |
