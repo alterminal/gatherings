@@ -72,7 +72,7 @@
   <a class="btn inline" href="/gatherings/{{$.Gathering.ID}}/groups">前往群組管理</a>
   {{end}}
   {{end}}
-  <span class="draw-ctl-quota">已抽 {{len .Winners}} / {{.Prize.Quantity}} 名{{with .GroupName}} · {{.}} · 可抽 {{len $prize.Pool}} 位{{end}}</span>
+  <span class="draw-ctl-quota">已抽 {{len .Winners}} / {{.Prize.Quantity}} 名{{with .GroupName}} · 限 {{.}} · 可抽 {{len $prize.Pool}} 位{{end}}</span>
   {{if .Winners}}
   <ol class="draw-ctl-winners">
     {{range .Winners}}<li class="draw-ctl-winner"><span class="draw-ctl-winner-name">{{.Name}}</span>{{with .Account}}<span class="draw-ctl-winner-account">{{.}}</span>{{end}}</li>{{end}}
