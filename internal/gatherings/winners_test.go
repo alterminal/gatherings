@@ -20,14 +20,16 @@ import (
 	"gatherings/internal/model"
 )
 
-// drawActionPath is the 抽出一位 action of one prize tier.
+// drawActionPath is the 抽出一位 form action of one prize tier — the route
+// the draw control page still posts to.
 func drawActionPath(gatheringID, prizeID string) string {
 	return "/gatherings/" + gatheringID + "/prizes/" + prizeID + "/draw"
 }
 
-// winnerDeletePath is the cancel action of one winner record.
-func winnerDeletePath(gatheringID, prizeID, winnerID string) string {
-	return "/gatherings/" + gatheringID + "/prizes/" + prizeID + "/winners/" + winnerID + "/delete"
+// apiWinnerPath is the JSON API path cancelling one winner record (重抽)
+// of one prize tier — the React list's ✕.
+func apiWinnerPath(gatheringID, prizeID, winnerID string) string {
+	return "/api/gatherings/" + gatheringID + "/prizes/" + prizeID + "/winners/" + winnerID
 }
 
 func TestDrawWinnerRequiresSignIn(t *testing.T) {
@@ -238,14 +240,15 @@ func TestDrawWinnerRequiresDrawingStatus(t *testing.T) {
 		t.Errorf("winners = %d after a refused draw, want 0", count)
 	}
 
-	// The banner itself renders on the list the redirect lands on.
+	// The React list asks the JSON API instead: the refusal travels as
+	// the 422's error message.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID)+"?draw=idle", ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("prize list status = %d, want 200", rec.Code)
+	srv.ServeHTTP(rec, post(t, apiPrizesBase(g.ID)+"/"+prize.ID.String()+"/draw", url.Values{}, ownerReq))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("API idle draw = %d, want 422", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "獎項須切換為「正在抽獎」才能抽出中獎者") {
-		t.Errorf("prize list missing the refusal banner")
+	if msg := apiError(t, rec); msg != drawNotStaged.Error() {
+		t.Errorf("API idle draw error = %q, want %q", msg, drawNotStaged.Error())
 	}
 }
 
@@ -282,9 +285,9 @@ func TestDeleteWinnerCancelsRecord(t *testing.T) {
 		t.Fatalf("load winner: %v", err)
 	}
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, post(t, winnerDeletePath(g.ID.String(), prize.ID.String(), winner.ID.String()), url.Values{}, ownerReq))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != prizesBase(g.ID) {
-		t.Fatalf("cancel winner = %d %q, want 303 %s", rec.Code, rec.Header().Get("Location"), prizesBase(g.ID))
+	srv.ServeHTTP(rec, deleteReq(t, apiWinnerPath(g.ID.String(), prize.ID.String(), winner.ID.String()), ownerReq))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cancel winner = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 
 	var count int64
@@ -311,9 +314,9 @@ func TestDeleteWinnerCancelsRecord(t *testing.T) {
 	}
 }
 
-// The prize list shows each tier's winners under its row, counts its quota
-// down, offers 抽出一位 while it is on stage with slots open, and hides it
-// once the quota is covered.
+// The prize list API carries each tier's winners under its row in draw
+// order, counts its quota down, and gives the React list what it needs to
+// offer 抽出一位 only while a tier is on stage with slots open.
 func TestPrizesListShowsWinners(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -353,38 +356,41 @@ func TestPrizesListShowsWinners(t *testing.T) {
 		}
 	}
 
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("prize list status = %d, want 200", rec.Code)
+	resp := listPrizes(t, srv, &g, ownerReq)
+	if len(resp.Prizes) != 3 {
+		t.Fatalf("prizes = %d, want 3", len(resp.Prizes))
 	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		"中獎名單",
-		`class="winner-name">王小明`, `class="winner-name">李小美`,
-		// 帳號以小字排在姓名下方，供同名賓客辨識。
-		`class="winner-account">WANG01`, `class="winner-account">LEE02`,
-		// The partially drawn tier counts down and can still draw.
-		"已抽 1/2", drawActionPath(g.ID.String(), mugs.ID.String()),
-		// The covered tier offers no draw and shows its full count.
-		"已抽 1/1", winnerDeletePath(g.ID.String(), grand.ID.String(), wonGrand.ID.String()),
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("prize list missing %q", want)
-		}
+
+	// The partially drawn tier counts down and keeps an open slot; its
+	// winner travels with name and account.
+	partial := findPrize(t, resp, "三獎：保溫杯")
+	if partial.DrawnCount != 1 || partial.Quantity != 2 || partial.Status != "drawing" {
+		t.Errorf("partial tier = %+v, want 1/2 drawn while drawing", partial)
 	}
-	// A tier with no winners yet counts nothing down.
-	if strings.Contains(body, "已抽 0/") {
-		t.Errorf("prize list counts down an undrawn tier")
+	if len(partial.Winners) != 1 || partial.Winners[0].GuestName != "王小明" || partial.Winners[0].GuestAccount != "WANG01" {
+		t.Errorf("partial tier winners = %+v, want 王小明 WANG01", partial.Winners)
 	}
-	if got := strings.Count(body, drawActionPath(g.ID.String(), mugs.ID.String())); got != 1 {
-		t.Errorf("prize list offers the tier's draw %d times, want exactly 1 (drawing with open slots)", got)
+	if partial.Winners[0].ID != wonMug.ID.String() {
+		t.Errorf("winner id = %q, want %q (the record the ✕ cancels)", partial.Winners[0].ID, wonMug.ID)
 	}
-	if strings.Contains(body, drawActionPath(g.ID.String(), grand.ID.String())) {
-		t.Errorf("prize list offers the covered tier's draw, want none")
+
+	// The covered tier shows its full count; the React list hides its
+	// 抽出一位 button from exactly these numbers.
+	covered := findPrize(t, resp, "頭獎：iPhone")
+	if covered.DrawnCount != 1 || covered.Quantity != 1 {
+		t.Errorf("covered tier = %+v, want 1/1 drawn", covered)
 	}
-	if strings.Contains(body, drawActionPath(g.ID.String(), queued.ID.String())) {
-		t.Errorf("prize list offers the waiting tier's draw, want none")
+	if len(covered.Winners) != 1 || covered.Winners[0].GuestName != "李小美" || covered.Winners[0].GuestAccount != "LEE02" {
+		t.Errorf("covered tier winners = %+v, want 李小美 LEE02", covered.Winners)
+	}
+
+	// A tier with no winners yet carries an empty list, not null.
+	waiting := findPrize(t, resp, "二獎：耳機")
+	if waiting.DrawnCount != 0 || waiting.Winners == nil || len(waiting.Winners) != 0 {
+		t.Errorf("waiting tier = %+v, want an empty winners list", waiting)
+	}
+	if waiting.Status != "waiting" || waiting.StatusLabel != "等待抽獎" {
+		t.Errorf("waiting tier status = %q %q, want waiting 等待抽獎", waiting.Status, waiting.StatusLabel)
 	}
 }
 

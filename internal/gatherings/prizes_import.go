@@ -1,11 +1,12 @@
 package gatherings
 
-// This file serves the prize (獎品) import page nested under one of the
-// account's gatherings: uploading an Excel workbook that creates many
-// prize tiers at once, and downloading the template the workbook must
-// follow. It mirrors the guest import — the whole file is validated
-// before anything is written — but a blank 順序 appends the tier after
-// everything before it instead of generating a code.
+// The prize (獎品) Excel import behind the React front end's 匯入獎品 page:
+// uploading a workbook that creates many prize tiers at once, and the
+// template download the workbook must follow. It mirrors the guest import
+// — the whole file is validated before anything is written — but a blank
+// 順序 appends the tier after everything before it instead of generating a
+// code. The upload posts to the JSON API (apiImportPrizes); the page
+// route itself serves the SPA shell (see Register).
 
 import (
 	"errors"
@@ -21,7 +22,6 @@ import (
 	"gorm.io/gorm/clause"
 
 	"gatherings/internal/model"
-	"gatherings/internal/web"
 )
 
 // prizeImportHeaders are the column titles the prize workbook's first row
@@ -57,34 +57,21 @@ type prizeImportRow struct {
 	group      string
 }
 
-// importPrizesForm renders the upload form.
-func (h *Handler) importPrizesForm(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	view := prizeImportView(g.ID)
-	view.Nav = h.navGathering(acc, g, "prizes")
-	h.render.Render(w, http.StatusOK, "prize_import", view)
-}
-
-// importPrizes stores the prize tiers of an uploaded workbook. The whole
-// file is validated before anything is written and inserted with one
-// Create, so a file with any bad row imports nothing — the host fixes
+// apiImportPrizes stores the prize tiers of an uploaded workbook. The
+// whole file is validated before anything is written and inserted with
+// one Create, so a file with any bad row imports nothing — the host fixes
 // the listed rows and re-uploads rather than winding up with a
 // half-imported list. A blank 順序 appends the tier after the gathered
 // rows before it, mirroring the create form's blank-position behaviour.
-func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
+// Validation failures answer 422 with the whole-file message and the
+// per-row messages; success answers 200 with the imported count.
+func (h *Handler) apiImportPrizes(w http.ResponseWriter, r *http.Request) {
+	acc := h.apiAccount(w, r)
 	if acc == nil {
 		return
 	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
+	g := h.apiOwnedGathering(w, r, acc)
+	if g == nil {
 		return
 	}
 
@@ -99,7 +86,7 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if msg != "" || len(rowErrs) > 0 {
-		h.renderPrizeImportError(w, acc, g, prizeImportView(g.ID), msg, rowErrs)
+		writeImportError(w, msg, rowErrs)
 		return
 	}
 
@@ -109,7 +96,7 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 	var groups []model.GuestGroup
 	if err := h.db.WithContext(r.Context()).Select("id", "name").
 		Where("gathering_id = ?", g.ID).Find(&groups).Error; err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
 	groupIDs := make(map[string]uuid.UUID, len(groups))
@@ -122,7 +109,7 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(rowErrs) > 0 {
-		h.renderPrizeImportError(w, acc, g, prizeImportView(g.ID), "", rowErrs)
+		writeImportError(w, "", rowErrs)
 		return
 	}
 
@@ -135,7 +122,7 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 		Select("COALESCE(MAX(position), 0)").
 		Scan(&maxPos).Error
 	if err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
 	next := maxPos + 1
@@ -194,14 +181,14 @@ func (h *Handler) importPrizes(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if errors.Is(err, errPrizeGroupMissing) {
-		h.renderPrizeImportError(w, acc, g, prizeImportView(g.ID), "檔案中的部分群組已被刪除，請確認後重新上傳。", nil)
+		writeImportError(w, "檔案中的部分群組已被刪除，請確認後重新上傳。", nil)
 		return
 	}
 	if err != nil {
-		h.serverError(w, r, acc)
+		writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		return
 	}
-	http.Redirect(w, r, prizesPath(g.ID), http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]int{"imported": len(prizes)})
 }
 
 // prizesImportTemplate streams the .xlsx template the upload must
@@ -334,28 +321,4 @@ func prizeImportDrawMethod(text string) (model.PrizeDrawMethod, bool) {
 		}
 	}
 	return "", false
-}
-
-// prizeImportView builds the view for the import form.
-func prizeImportView(gatheringID uuid.UUID) web.PrizeImportView {
-	return web.PrizeImportView{
-		GatheringID:    gatheringID,
-		Action:         prizesPath(gatheringID) + "/import",
-		TemplateAction: prizesPath(gatheringID) + "/import/template",
-	}
-}
-
-// renderPrizeImportError re-renders the import form with a whole-file
-// message and the leading per-row messages; a long list is capped with a
-// count so a systematically broken file stays readable.
-func (h *Handler) renderPrizeImportError(w http.ResponseWriter, acc *model.Account, g *model.Gathering, view web.PrizeImportView, msg string, rowErrs []string) {
-	view.Nav = h.navGathering(acc, g, "prizes")
-	view.Error = msg
-	view.RowErrors = rowErrs
-	if len(view.RowErrors) > maxImportRowErrors {
-		hidden := len(rowErrs) - maxImportRowErrors
-		view.RowErrors = append(view.RowErrors[:maxImportRowErrors:maxImportRowErrors],
-			fmt.Sprintf("…以及其他 %d 個問題。", hidden))
-	}
-	h.render.Render(w, http.StatusUnprocessableEntity, "prize_import", view)
 }

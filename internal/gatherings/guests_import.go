@@ -106,7 +106,7 @@ func (h *Handler) apiImportGuests(w http.ResponseWriter, r *http.Request) {
 		rowErrs = append(rowErrs, tableErrs...)
 	}
 	if msg != "" || len(rowErrs) > 0 {
-		writeGuestImportError(w, msg, rowErrs)
+		writeImportError(w, msg, rowErrs)
 		return
 	}
 	groupIDs, newGroups, err := h.resolveImportGroups(r.Context(), g, rows)
@@ -146,14 +146,14 @@ func (h *Handler) apiImportGuests(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if isForeignKeyViolation(err) {
-			writeGuestImportError(w, "上傳時指定的桌次或群組已被刪除（可能有其他人同時編輯），請重新上傳。", nil)
+			writeImportError(w, "上傳時指定的桌次或群組已被刪除（可能有其他人同時編輯），請重新上傳。", nil)
 			return
 		}
 		switch uniqueConstraint(err) {
 		case accountUniqueIndex, passwordUniqueIndex:
-			writeGuestImportError(w, "上傳時帳號或密碼與其他賓客重複（可能有其他人同時編輯），請重新上傳。", nil)
+			writeImportError(w, "上傳時帳號或密碼與其他賓客重複（可能有其他人同時編輯），請重新上傳。", nil)
 		case groupNameUniqueIndex:
-			writeGuestImportError(w, "上傳時有同名群組被建立（可能有其他人同時編輯），請重新上傳。", nil)
+			writeImportError(w, "上傳時有同名群組被建立（可能有其他人同時編輯），請重新上傳。", nil)
 		default:
 			writeAPIError(w, http.StatusInternalServerError, "系統發生錯誤，請稍後再試。")
 		}
@@ -527,7 +527,9 @@ type apiImportErrorPayload struct {
 	RowErrors []string `json:"rowErrors,omitempty"`
 }
 
-func writeGuestImportError(w http.ResponseWriter, msg string, rowErrs []string) {
+// writeImportError writes the 422 answer of a rejected import; the guest
+// and prize imports share it.
+func writeImportError(w http.ResponseWriter, msg string, rowErrs []string) {
 	if msg == "" {
 		msg = "請修正下列問題後重新上傳："
 	}

@@ -555,13 +555,14 @@ func (d drawRefusal) Error() string {
 	return ""
 }
 
-// drawWinner runs one draw of a tier from the prize list's or the draw
-// control page's 抽出一位 button, then sends the host back to the page the
-// button sat on. Either page's fetch call (Accept: application/json) is
-// answered with the refreshed body of that page instead, so neither
-// reloads; a plain form post keeps the redirect. A refusal (tier not
-// 正在抽獎， quota exhausted, empty pool) comes back as the banner rather
-// than drawing.
+// drawWinner runs one draw of a tier from the draw control page's 抽出一位
+// button, then sends the host back to the page the button sat on. The
+// page's fetch call (Accept: application/json) is answered with the
+// refreshed control-page body instead, so it never reloads; a plain form
+// post keeps the redirect as the no-JavaScript fallback. A refusal (tier
+// not 正在抽獎, quota exhausted, empty pool) comes back as the banner rather
+// than drawing. The React prize list draws over the JSON API
+// (apiDrawWinner) instead of this route.
 func (h *Handler) drawWinner(w http.ResponseWriter, r *http.Request) {
 	acc := h.requireAccount(w, r)
 	if acc == nil {
@@ -669,42 +670,9 @@ func (h *Handler) drawOne(ctx context.Context, g *model.Gathering, prize *model.
 	})
 }
 
-// deleteWinner cancels one winner record (重抽): the tier's quota counts the
-// slot as open again and the guest returns to the pool for later draws.
-// The prize list's ✕ calls it over the API and swaps the refreshed list
-// in place; a plain form post lands back on the list.
-func (h *Handler) deleteWinner(w http.ResponseWriter, r *http.Request) {
-	acc := h.requireAccount(w, r)
-	if acc == nil {
-		return
-	}
-	g, ok := h.ownedGathering(w, r, acc)
-	if !ok {
-		return
-	}
-	prize, ok := h.ownedPrize(w, r, acc, g)
-	if !ok {
-		return
-	}
-	winnerID, err := uuid.Parse(r.PathValue("winnerID"))
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	// The record is scoped through its tier and gathering, so a foreign
-	// winner ID names nothing here and the delete simply affects no row.
-	err = h.db.WithContext(r.Context()).
-		Delete(&model.Winner{}, "id = ? AND prize_id = ? AND gathering_id = ?", winnerID, prize.ID, g.ID).Error
-	if err != nil {
-		h.serverError(w, r, acc)
-		return
-	}
-	h.prizesResult(w, r, acc, g, "")
-}
-
 // redirectDrawRefused sends the host back to the page the draw came from —
-// the prize list or the draw control page — with the refusal's banner
-// parameter.
+// the draw control page for its own button, the React prize list for a
+// plain post without the back field — with the refusal's banner parameter.
 func (h *Handler) redirectDrawRefused(w http.ResponseWriter, r *http.Request, gatheringID uuid.UUID, refusal drawRefusal) {
 	http.Redirect(w, r, drawReturnPath(r, gatheringID)+"?draw="+string(refusal), http.StatusSeeOther)
 }

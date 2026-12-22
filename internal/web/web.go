@@ -20,7 +20,7 @@ var templateFS embed.FS
 
 // pages are the site's templates; each defines "title" and "content"
 // blocks and is executed together with layout.html.
-var pages = []string{"login", "local_login", "gathering_import", "prizes", "prize_form", "prize_import", "testdata", "screen", "draw", "checkin", "qrcodes", "error"}
+var pages = []string{"login", "local_login", "gathering_import", "screen", "draw", "checkin", "qrcodes", "error"}
 
 // Renderer holds the parsed page templates.
 type Renderer struct {
@@ -189,43 +189,6 @@ type GatheringImportView struct {
 	Problems []string
 }
 
-// PrizesView is the data for one gathering's prize management page.
-type PrizesView struct {
-	Nav
-
-	Gathering model.Gathering
-	Prizes    []model.Prize
-
-	// Winners groups the gathering's winner records by prize tier, in draw
-	// order within each tier. The list counts each tier's quota down by its
-	// records and shows the names it has drawn so far.
-	Winners map[uuid.UUID][]model.Winner
-
-	// PrizeGroups names the guest group each tier is limited to (限定群組),
-	// keyed by prize ID. A tier missing from it is open to everyone.
-	PrizeGroups map[uuid.UUID]string
-
-	// TotalQuantity sums the tiers' quantities for the header summary.
-	TotalQuantity int
-
-	// Error is a banner message shown at the top of the list; set when a
-	// draw was refused (the tier not on stage, its quota exhausted, or an
-	// empty pool), carried back by the ?draw= redirect parameter, or when
-	// an API call was refused (e.g. a blank prize name).
-	Error string
-}
-
-// TestDataView is the data for one gathering's 測試數據 page: the single
-// place holding the tools that generate demo data for a gathering (隨機
-// 賓客、隨機獎項). The page only needs the gathering those generators
-// scope to; the generators themselves run in the browser and post to the
-// existing create endpoints.
-type TestDataView struct {
-	Nav
-
-	Gathering model.Gathering
-}
-
 // ScreenView is the data for one gathering's projected screen (大屏). It
 // carries only the tiers being drawn — 正在抽獎 — paired with the winner
 // names already drawn for them, and only while the gathering itself is
@@ -360,69 +323,6 @@ type ScreenStatusView struct {
 	// the projected screen with the next push, without a reload.
 	QRCode     template.URL
 	CheckinURL string
-}
-
-// PrizeForm carries the raw form values as strings so invalid input can
-// be echoed back into the form untouched. Quantity and Position are
-// numeric but arrive as free-form text and are parsed server-side.
-// DrawMethod is the selected method's value, blank meaning 普通. GroupID
-// is the selected 限定群組's ID, blank meaning everyone may win.
-type PrizeForm struct {
-	Name       string
-	Quantity   string
-	Position   string
-	DrawMethod string
-	GroupID    string
-}
-
-// PrizeFormView drives the shared create/edit prize form template.
-type PrizeFormView struct {
-	Nav
-
-	// GatheringID scopes the form; the cancel link returns to the
-	// gathering's prize list.
-	GatheringID uuid.UUID
-	Form        PrizeForm
-
-	// DrawMethods fill the draw method select, in form order.
-	DrawMethods []model.PrizeDrawMethod
-
-	// Groups fill the 限定群組 select after its blank 所有人 option: the
-	// gathering's guest groups in the host's order.
-	Groups []model.GuestGroup
-
-	// Action is where the form posts to: /gatherings/{gid}/prizes or
-	// /gatherings/{gid}/prizes/{prizeID}.
-	Action string
-	// Title and SubmitLabel differentiate create from edit.
-	Title       string
-	SubmitLabel string
-
-	// DeleteAction is set only when editing; the template renders a
-	// delete button posting there.
-	DeleteAction string
-
-	// Error is an optional validation message shown above the fields.
-	Error string
-}
-
-// PrizeImportView is the data for the prize import page.
-type PrizeImportView struct {
-	Nav
-
-	// GatheringID scopes the form; the cancel link returns to the
-	// gathering's prize list.
-	GatheringID uuid.UUID
-
-	// Action is where the form posts: /gatherings/{gid}/prizes/import.
-	Action string
-	// TemplateAction downloads the .xlsx template the upload must follow.
-	TemplateAction string
-
-	// Error is an optional whole-file message shown above the fields.
-	Error string
-	// RowErrors are per-row validation messages, e.g. "第 5 列：…".
-	RowErrors []string
 }
 
 // DatetimeLocalLayout is the value format of <input type="datetime-local">
