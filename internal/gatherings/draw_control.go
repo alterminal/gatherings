@@ -264,12 +264,10 @@ func drawControlVersion(view web.DrawControlView) (string, error) {
 	return hex.EncodeToString(sum[:8]), nil
 }
 
-// drawControlResult answers a draw or group action: the refreshed body as
-// JSON for the page's fetch calls, or the usual redirects for a plain
-// form post. The body is the one the action came from — the control page
-// for its own buttons, the prize list for its 抽出一位 button. A
-// non-empty refusal travels as the body's banner, or as the ?draw=
-// redirect parameter.
+// drawControlResult answers a draw or group action of the draw control
+// page: the refreshed body as JSON for the page's fetch calls, or the
+// usual redirects for a plain form post. A non-empty refusal travels as
+// the body's banner, or as the ?draw= redirect parameter.
 func (h *Handler) drawControlResult(w http.ResponseWriter, r *http.Request, acc *model.Account, g *model.Gathering, refusal drawRefusal) {
 	if !wantsJSON(r) {
 		if refusal != "" {
@@ -277,10 +275,6 @@ func (h *Handler) drawControlResult(w http.ResponseWriter, r *http.Request, acc 
 			return
 		}
 		http.Redirect(w, r, drawReturnPath(r, g.ID), http.StatusSeeOther)
-		return
-	}
-	if r.FormValue("back") != drawBackControl {
-		h.prizesResult(w, r, acc, g, refusal.Error())
 		return
 	}
 	view, err := h.drawControlView(r.Context(), g, refusal)

@@ -21,6 +21,10 @@ import { GroupMembersPage } from './pages/GroupMembersPage'
 import { SeatingPage } from './pages/SeatingPage'
 import { GiftsPage } from './pages/GiftsPage'
 import { GiftFormPage } from './pages/GiftFormPage'
+import { PrizesPage } from './pages/PrizesPage'
+import { PrizeFormPage } from './pages/PrizeFormPage'
+import { PrizeImportPage } from './pages/PrizeImportPage'
+import { TestDataPage } from './pages/TestDataPage'
 import { cardClass, subClass } from './ui'
 
 type SessionState =
@@ -121,6 +125,31 @@ function GiftNewRoute({ session }: { session: Session }) {
 function GiftEditRoute({ session }: { session: Session }) {
   const { id, giftId } = useParams()
   return <GiftFormPage session={session} gatheringId={id ?? ''} giftId={giftId ?? ''} />
+}
+
+function PrizesRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <PrizesPage session={session} gatheringId={id ?? ''} />
+}
+
+function PrizeNewRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <PrizeFormPage session={session} gatheringId={id ?? ''} prizeId={null} />
+}
+
+function PrizeEditRoute({ session }: { session: Session }) {
+  const { id, prizeId } = useParams()
+  return <PrizeFormPage session={session} gatheringId={id ?? ''} prizeId={prizeId ?? ''} />
+}
+
+function PrizeImportRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <PrizeImportPage session={session} gatheringId={id ?? ''} />
+}
+
+function TestDataRoute({ session }: { session: Session }) {
+  const { id } = useParams()
+  return <TestDataPage session={session} gatheringId={id ?? ''} />
 }
 
 function NotFound() {
@@ -275,6 +304,17 @@ function App() {
         path="/gatherings/:id/gifts/:giftId/edit"
         element={<GiftEditRoute session={session} />}
       />
+      <Route path="/gatherings/:id/prizes" element={<PrizesRoute session={session} />} />
+      <Route path="/gatherings/:id/prizes/new" element={<PrizeNewRoute session={session} />} />
+      <Route
+        path="/gatherings/:id/prizes/import"
+        element={<PrizeImportRoute session={session} />}
+      />
+      <Route
+        path="/gatherings/:id/prizes/:prizeId/edit"
+        element={<PrizeEditRoute session={session} />}
+      />
+      <Route path="/gatherings/:id/testdata" element={<TestDataRoute session={session} />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   )

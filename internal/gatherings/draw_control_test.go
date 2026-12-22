@@ -121,28 +121,6 @@ func TestDrawControlShowsDrawingPrize(t *testing.T) {
 	}
 }
 
-// The prize list links to the draw control page, so the host can pick up
-// the phone-sized draw page from where the tiers are switched on stage.
-func TestPrizesListLinksDrawControl(t *testing.T) {
-	db := testDB(t)
-	srv := newServer(t, db)
-
-	owner, ownerReq := signIn(t, db, "owner@example.com")
-	g := model.Gathering{OwnerID: owner.ID, Name: "年終尾牙"}
-	if err := db.Create(&g).Error; err != nil {
-		t.Fatalf("create gathering: %v", err)
-	}
-
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, get(prizesBase(g.ID), ownerReq))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("prize list status = %d, want 200", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), `href="`+drawControlPath(g.ID)+`"`) {
-		t.Errorf("prize list missing the link to %s", drawControlPath(g.ID))
-	}
-}
-
 // Without a tier on stage there is nothing to draw: the page points the
 // host at the prize list instead of offering a button.
 func TestDrawControlWithoutDrawingPrize(t *testing.T) {

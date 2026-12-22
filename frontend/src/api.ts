@@ -185,6 +185,33 @@ export interface GiftsData {
   totalAmount: number
 }
 
+export interface PrizeWinnerItem {
+  id: string
+  guestName: string
+  guestAccount: string
+}
+
+export interface PrizeItem {
+  id: string
+  name: string
+  quantity: number
+  position: number
+  status: string
+  statusLabel: string
+  drawMethod: string
+  drawMethodLabel: string
+  groupId: string
+  groupName: string
+  drawnCount: number
+  winners: PrizeWinnerItem[]
+}
+
+export interface PrizesData {
+  gathering: GatheringPageInfo
+  prizes: PrizeItem[]
+  totalQuantity: number
+}
+
 export class ApiError extends Error {
   status: number
   rowErrors: string[]
@@ -421,4 +448,44 @@ export const api = {
     }),
   deleteGift: (id: string, giftId: string) =>
     request<void>(`/api/gatherings/${id}/gifts/${giftId}`, { method: 'DELETE' }),
+  prizes: (id: string) => request<PrizesData>(`/api/gatherings/${id}/prizes`),
+  getPrize: (id: string, prizeId: string) =>
+    request<PrizeItem>(`/api/gatherings/${id}/prizes/${prizeId}`),
+  createPrize: (id: string, body: string) =>
+    request<PrizeItem>(`/api/gatherings/${id}/prizes`, {
+      method: 'POST',
+      headers: formHeaders,
+      body,
+    }),
+  updatePrize: (id: string, prizeId: string, body: string) =>
+    request<PrizeItem>(`/api/gatherings/${id}/prizes/${prizeId}`, {
+      method: 'PUT',
+      headers: formHeaders,
+      body,
+    }),
+  deletePrize: (id: string, prizeId: string) =>
+    request<void>(`/api/gatherings/${id}/prizes/${prizeId}`, { method: 'DELETE' }),
+  // 清單上的操作（切換狀態、抽出一位、取消中獎）回傳換新後的整份清單，
+  // 頁面直接以它換掉舊資料。
+  setPrizeStatus: (id: string, prizeId: string, status: string) =>
+    request<PrizesData>(`/api/gatherings/${id}/prizes/${prizeId}/status`, {
+      method: 'POST',
+      headers: formHeaders,
+      body: new URLSearchParams({ status }).toString(),
+    }),
+  drawPrizeWinner: (id: string, prizeId: string) =>
+    request<PrizesData>(`/api/gatherings/${id}/prizes/${prizeId}/draw`, {
+      method: 'POST',
+      headers: formHeaders,
+      body: '',
+    }),
+  cancelPrizeWinner: (id: string, prizeId: string, winnerId: string) =>
+    request<PrizesData>(`/api/gatherings/${id}/prizes/${prizeId}/winners/${winnerId}`, {
+      method: 'DELETE',
+    }),
+  importPrizes: (id: string, form: FormData) =>
+    request<{ imported: number }>(`/api/gatherings/${id}/prizes/import`, {
+      method: 'POST',
+      body: form,
+    }),
 }
