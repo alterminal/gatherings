@@ -110,10 +110,18 @@ kubectl apply -f deploy/k8s/gatherings.yaml
 kubectl -n gatherings rollout status deploy/gatherings
 ```
 
-Deployment 的映像固定指向 `:main` 標籤，`kubectl apply` 在 manifest 沒變時不會觸發滾動更新；Gitea Actions 推送新 `:main` 映像後，必須另外重啟 Deployment 才會讓 pod 拉取新映像（`imagePullPolicy: Always` 只在 pod 啟動時生效）：
+Deployment 的映像標記寫死 `:main`，`kubectl apply` 在 manifest 沒變時不會觸發滾動更新（`imagePullPolicy: Always` 也只在 pod 啟動時生效），所以過去推完映像要手動重啟 Deployment。**現在這一步由 CI/CD 接手**：`.gitea/workflows/docker-build.yml` 的 `deploy` job 在 `build-and-push` 成功後，用 `kubectl set image` 把本次建置的**不可變** `sha-<commit>` 標籤套上 Deployment，再等 `kubectl rollout status` 完成，不需要人工介入。
+
+會刻意部署 `sha-<commit>` 而不是 `:main` ＋ `rollout restart`：`:main` 是會變動的標籤，restart 有可能拉到別人剛推上去、還沒經過這次 CI 驗證的映像；固定成 sha 標籤後「上線的映像＝這次 CI 建置的 commit」可對照，也才能用 `kubectl rollout undo`／手動觸發 workflow 回滾。
+
+兩點要留意：
+
+- manifest 裡的 image 仍是 `:main`（repo 是 manifest 的單一來源），CD 跑完 live 的 image 會變成 `sha-<commit>`。若手動 `kubectl apply -f deploy/k8s/gatherings.yaml`，image 會被蓋回 `:main`，這時要再部署一次才會拉到目標映像。
+- 需要手動發布或回滾時，在 Actions 頁面對 `Docker Build, Push & Deploy` 觸發 workflow dispatch，`image_tag` 填既有標籤（例如 `sha-4f26c30f…`）即套用該映像；留空則部署本次 commit 建置出的映像。
 
 ```bash
-kubectl -n gatherings rollout restart deploy/gatherings
+kubectl -n gatherings rollout history deploy/gatherings      # 每次部署的 run/commit 記在 change-cause
+kubectl -n gatherings rollout undo deploy/gatherings         # 回滾到上一版
 kubectl -n gatherings rollout status deploy/gatherings
 ```
 
