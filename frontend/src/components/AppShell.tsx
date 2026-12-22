@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import type { Session } from '../api'
 import { Link } from 'react-router'
 import { cx, btnGhostCompact } from '../ui'
+import { Logo } from './Logo'
 import { ThemeToggle } from './ThemeToggle'
 
 export interface NavGathering {
@@ -76,8 +77,8 @@ export function AppShell({ session, active, gathering, children }: AppShellProps
         >
           ☰
         </button>
-        <Link to="/" className="text-lg font-bold tracking-tight">
-          Gatherings
+        <Link to="/">
+          <Logo />
         </Link>
       </div>
 
@@ -97,8 +98,8 @@ export function AppShell({ session, active, gathering, children }: AppShellProps
         )}
       >
         <div className="px-4 py-4">
-          <Link to="/" className="text-lg font-bold tracking-tight" onClick={closeDrawer}>
-            Gatherings
+          <Link to="/" onClick={closeDrawer}>
+            <Logo />
           </Link>
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">

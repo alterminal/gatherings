@@ -1269,6 +1269,21 @@ func TestLayoutDarkMode(t *testing.T) {
 	}
 }
 
+// TestLayoutFaviconLink 確認 Go 樣板頁的 head 有掛上站點圖標：圖標檔本身
+// 由 SPA 靜態路由（GET /favicon.svg）提供，樣板頁與 React 前端共用同一檔。
+func TestLayoutFaviconLink(t *testing.T) {
+	r, err := NewRenderer()
+	if err != nil {
+		t.Fatalf("NewRenderer: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	r.Render(rec, http.StatusOK, "login", LoginView{})
+	want := `<link rel="icon" type="image/svg+xml" href="/favicon.svg">`
+	if got := rec.Body.String(); !strings.Contains(got, want) {
+		t.Errorf("layout head missing favicon link %q", want)
+	}
+}
+
 // TestThemeContrast keeps both palettes readable: every text colour the
 // stylesheet puts on a surface must clear WCAG AA (4.5:1). The values come
 // out of layout.html itself, so a hand-tuned colour cannot slip below the
