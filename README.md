@@ -117,7 +117,7 @@ Deployment 的映像標記寫死 `:main`，`kubectl apply` 在 manifest 沒變�
 四點要留意：
 
 - manifest 裡的 image 仍是 `:main`（repo 是 manifest 的單一來源），CD 跑完 live 的 image 會變成 `sha-<commit>`。若手動 `kubectl apply -f deploy/k8s/gatherings.yaml`，image 會被蓋回 `:main`，這時要再部署一次才會拉到目標映像。
-- 需要手動發布或回滾時，在 Actions 頁面對 `Docker Build, Push & Deploy` 觸發 workflow dispatch，`image_tag` 填既有標籤（例如 `sha-4f26c30f…`）即套用該映像；留空則部署本次 commit 建置出的映像。
+- 需要手動發布或回滾時，在 Actions 頁面對 `Docker Build, Push & Deploy` 觸發 workflow dispatch，`image_tag` 填既有標籤（例如 `sha-4f26c30f…`）即直接套用該映像——登錄 registry、metadata 與建置推送步驟會跳過（那些標籤早就推過了），幾秒鐘內完成回滾；`image_tag` 留空則照常先建置本次 commit 的映像再部署。
 - `rollout status` 逾時（300 秒）失敗時，`deploy` job 會自動 `kubectl rollout undo` 回上一版並讓該 run 顯示失敗，change-cause 會標註 `ROLLBACK`；不會把壞映像留在 Deployment spec 上等人發現。若連 undo 都失敗，日誌會輸出 `::error::` 提示人工處理。
 - 部署失敗的當下舊 pod 仍持續服務（`maxUnavailable: 0`），線上中斷與失敗部署是兩件事；但要盡速重新 dispatch 正確映像或修復 CI，避免之後 pod 重建時才拉不到映像。
 

@@ -4,7 +4,10 @@ on:
   push:
     branches: [main]
   # 手動觸發：image_tag 留空＝建置本次 commit 並部署；填既有標籤（例如
-  # sha-<commit> 或 main）＝用那個標籤部署，作為緊急回滾的入口。
+  # sha-<commit> 或 main）＝跳過登入／metadata／建置推送，直接用那個標籤
+  # 部署，作為緊急回滾的入口（幾秒鐘完成，不用等一次無意義的建置）。
+  # 注意跳過的是「步驟」而不是整個 build-and-push job，deploy 的 needs
+  # 結果仍是 success，不依賴 skipped 傳播語意。
   workflow_dispatch:
     inputs:
       image_tag:
@@ -42,7 +45,7 @@ jobs:
       #   - secrets.PUSH_PACKAGE_PASSWORD: that user's PAT with write:package scope
       # (Same arrangement as alterminal/bear .github/workflows/docker-publish.yml.)
       - name: Log in to Gitea Container Registry
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || github.event.inputs.image_tag == '')
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -53,6 +56,7 @@ jobs:
       # X.Y.Z / X.Y / X 版本標籤；推送 main 另帶 branch 與 sha 標籤。
       - name: Extract Docker metadata
         id: meta
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.image_tag == ''
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -69,6 +73,7 @@ jobs:
       # created"），因此直接用 docker CLI 建置與推送；BuildKit 仍是預設，
       # Dockerfile 的 cache mounts 照常生效。
       - name: Build and push
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.image_tag == ''
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           TAGS: ${{ steps.meta.outputs.tags }}
