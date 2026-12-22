@@ -92,8 +92,17 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /gatherings/{id}/gifts", h.spaPage)
 	mux.HandleFunc("GET /gatherings/{id}/gifts/new", h.spaPage)
 	mux.HandleFunc("GET /gatherings/{id}/gifts/{giftID}/edit", h.spaPage)
+	// 獎品管理（列表、新增、編輯與匯入）與測試數據也搬到 React 前端；頁面
+	// 路由送 SPA 殼層，資料改走 /api/gatherings/{id}/prizes 系列路由。匯入
+	// 範本下載與抽獎控制頁的表單端點仍是 Go 的一般回應（registerPrizeRoutes）。
+	mux.HandleFunc("GET /gatherings/{id}/prizes", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/prizes/new", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/prizes/import", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/prizes/{prizeID}/edit", h.spaPage)
+	mux.HandleFunc("GET /gatherings/{id}/testdata", h.spaPage)
 	h.registerAPIRoutes(mux)
 	h.registerGuestAPIRoutes(mux)
+	h.registerPrizeAPIRoutes(mux)
 	// Import creates a new gathering from an exported JSON file; it sits
 	// beside /gatherings/new, before the {id} wildcard routes.
 	mux.HandleFunc("GET /gatherings/import", h.importActivityForm)
@@ -105,7 +114,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	h.registerSeatingRoutes(mux)
 	h.registerGiftRoutes(mux)
 	h.registerPrizeRoutes(mux)
-	h.registerTestDataRoutes(mux)
 	h.registerScreenRoutes(mux)
 	h.registerDrawControlRoutes(mux)
 	h.registerCheckinRoutes(mux)

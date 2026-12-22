@@ -1,6 +1,6 @@
 // 已登入頁面的外框：桌機左側固定側邊欄、手機上方導覽列與抽屜，對應
-// layout.html 的側邊欄。已遷移的頁面（我的活動、活動設定、現場總覽）以
-// SPA 路由切換；尚未遷移的頁面維持一般 <a> 整頁導覽到 Go 樣板頁。
+// layout.html 的側邊欄。側邊欄的區塊頁面都已遷移，一律以 SPA 路由切換；
+// 尚未遷移的頁面（大屏、抽獎控制、簽到 QR）由各頁面內容另行連結。
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Session } from '../api'
@@ -16,7 +16,18 @@ export interface NavGathering {
 
 interface AppShellProps {
   session: Session
-  active: 'home' | 'dashboard' | 'edit' | 'images' | 'tables' | 'guests' | 'groups' | 'seating' | 'gifts'
+  active:
+    | 'home'
+    | 'dashboard'
+    | 'edit'
+    | 'images'
+    | 'tables'
+    | 'guests'
+    | 'groups'
+    | 'seating'
+    | 'gifts'
+    | 'prizes'
+    | 'testdata'
   gathering?: NavGathering
   children: ReactNode
 }
@@ -47,22 +58,6 @@ function SideLink({
     >
       {children}
     </Link>
-  )
-}
-
-function SideAnchor({
-  href,
-  children,
-  onNavigate,
-}: {
-  href: string
-  children: ReactNode
-  onNavigate: () => void
-}) {
-  return (
-    <a href={href} className={cx(sideLinkBase, sideLinkIdle)} onClick={onNavigate}>
-      {children}
-    </a>
   )
 }
 
@@ -175,12 +170,20 @@ export function AppShell({ session, active, gathering, children }: AppShellProps
               >
                 禮物登記
               </SideLink>
-              <SideAnchor href={`/gatherings/${gathering.id}/prizes`} onNavigate={closeDrawer}>
+              <SideLink
+                href={`/gatherings/${gathering.id}/prizes`}
+                active={active === 'prizes'}
+                onNavigate={closeDrawer}
+              >
                 獎品管理
-              </SideAnchor>
-              <SideAnchor href={`/gatherings/${gathering.id}/testdata`} onNavigate={closeDrawer}>
+              </SideLink>
+              <SideLink
+                href={`/gatherings/${gathering.id}/testdata`}
+                active={active === 'testdata'}
+                onNavigate={closeDrawer}
+              >
                 測試數據
-              </SideAnchor>
+              </SideLink>
             </div>
           )}
         </nav>

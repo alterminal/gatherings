@@ -34,7 +34,7 @@
 - **資料庫**：PostgreSQL 或 SQLite（`DATABASE_DRIVER` 切換）+ GORM（啟動時 AutoMigrate）；SQLite 使用純 Go 驅動 [glebarez/sqlite](https://github.com/glebarez/sqlite)，不需 CGO
 - **認證**：[go-oidc](https://github.com/coreos/go-oidc) + [oauth2](https://pkg.go.dev/golang.org/x/oauth2)，OIDC Provider 登入；另有本機帳號密碼登入（`/local-login`，bcrypt）供無網路的在地啟動使用
 - **登入權杖**：[golang-jwt/jwt](https://github.com/golang-jwt/jwt)——HS256 JWT 存於 HttpOnly cookie（無 server 端狀態、重啟不失效、有效期 7 天），亦可用 `Authorization: Bearer` 帶入；主辦方與賓客各有獨立 cookie 與 issuer（`gatherings`／`gatherings/guest`），兩種權杖互不相通，賓客權杖僅作用於 `/checkin` 路徑
-- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS，路由使用 react-router）。目前登入首頁、我的活動、活動建立／編輯、現場總覽、活動圖片、桌次管理、賓客管理（列表、新增／編輯、匯入）、賓客群組（列表、新增／編輯、管理成員）、座位安排與禮物登記（列表、新增／編輯）由 React 以 `/api/...` JSON API 實作，其餘頁面（獎品管理與匯入、測試數據、大屏、抽獎控制、簽到 QR、活動匯入、登入頁與賓客自助簽到頁）仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
+- **前端**：已逐步改為前後端分離的 React 單頁應用（`frontend/`，React + TypeScript + Vite，pnpm 管理，Tailwind CSS，路由使用 react-router）。目前登入首頁、我的活動、活動建立／編輯、現場總覽、活動圖片、桌次管理、賓客管理（列表、新增／編輯、匯入）、賓客群組（列表、新增／編輯、管理成員）、座位安排、禮物登記（列表、新增／編輯）、獎品管理（列表、新增／編輯、匯入）與測試數據由 React 以 `/api/...` JSON API 實作，其餘頁面（大屏、抽獎控制、簽到 QR、活動匯入、登入頁與賓客自助簽到頁）仍是 server-rendered HTML（`embed.FS` 內嵌模板）；抽獎大屏與抽獎控制頁另以 Server-Sent Events 接收即時更新。`pnpm build` 的產物（`frontend/dist`）以 `go:embed` 內嵌進 Go 二進位，由 Go 直接提供，Dockerfile 也含前端建置階段
 - **QR Code**：[go-qrcode](https://github.com/skip2/go-qrcode)（產生簽到連結的 QR PNG）
 
 ## 快速開始
@@ -110,10 +110,20 @@ kubectl apply -f deploy/k8s/gatherings.yaml
 kubectl -n gatherings rollout status deploy/gatherings
 ```
 
-Deployment 的映像固定指向 `:main` 標籤，`kubectl apply` 在 manifest 沒變時不會觸發滾動更新；Gitea Actions 推送新 `:main` 映像後，必須另外重啟 Deployment 才會讓 pod 拉取新映像（`imagePullPolicy: Always` 只在 pod 啟動時生效）：
+Deployment 的映像標記寫死 `:main`，`kubectl apply` 在 manifest 沒變時不會觸發滾動更新（`imagePullPolicy: Always` 也只在 pod 啟動時生效），所以過去推完映像要手動重啟 Deployment。**現在這一步由 CI/CD 接手**：`.gitea/workflows/docker-build.yml` 的 `deploy` job 在 `build-and-push` 成功後，用 `kubectl set image` 把本次建置的**不可變** `sha-<commit>` 標籤套上 Deployment，再等 `kubectl rollout status` 完成，不需要人工介入。`deploy` job 有 job 級 `concurrency`（group `deploy-k3s`、`cancel-in-progress: false`）：main 連續推送時部署會排隊依序執行，不會互相覆蓋。
+
+會刻意部署 `sha-<commit>` 而不是 `:main` ＋ `rollout restart`：`:main` 是會變動的標籤，restart 有可能拉到別人剛推上去、還沒經過這次 CI 驗證的映像；固定成 sha 標籤後「上線的映像＝這次 CI 建置的 commit」可對照，也才能用 `kubectl rollout undo`／手動觸發 workflow 回滾。
+
+四點要留意：
+
+- manifest 裡的 image 仍是 `:main`（repo 是 manifest 的單一來源），CD 跑完 live 的 image 會變成 `sha-<commit>`。若手動 `kubectl apply -f deploy/k8s/gatherings.yaml`，image 會被蓋回 `:main`，這時要再部署一次才會拉到目標映像。
+- 需要手動發布或回滾時，在 Actions 頁面對 `Docker Build, Push & Deploy` 觸發 workflow dispatch，`image_tag` 填既有標籤（例如 `sha-4f26c30f…`）即直接套用該映像——登錄 registry、metadata 與建置推送步驟會跳過（那些標籤早就推過了），幾秒鐘內完成回滾；`image_tag` 留空則照常先建置本次 commit 的映像再部署。
+- `rollout status` 逾時（300 秒）失敗時，`deploy` job 會自動 `kubectl rollout undo` 回上一版並讓該 run 顯示失敗，change-cause 會標註 `ROLLBACK`；不會把壞映像留在 Deployment spec 上等人發現。若連 undo 都失敗，日誌會輸出 `::error::` 提示人工處理。
+- 部署失敗的當下舊 pod 仍持續服務（`maxUnavailable: 0`），線上中斷與失敗部署是兩件事；但要盡速重新 dispatch 正確映像或修復 CI，避免之後 pod 重建時才拉不到映像。
 
 ```bash
-kubectl -n gatherings rollout restart deploy/gatherings
+kubectl -n gatherings rollout history deploy/gatherings      # 每次部署的 run/commit 記在 change-cause
+kubectl -n gatherings rollout undo deploy/gatherings         # 回滾到上一版
 kubectl -n gatherings rollout status deploy/gatherings
 ```
 

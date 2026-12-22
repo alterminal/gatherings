@@ -57,21 +57,6 @@ func TestRenderNav(t *testing.T) {
 			want: []string{`<aside class="sidebar">`, "匯入活動", `action="/gatherings/import"`, `accept=".json,application/json"`, "無法解析 JSON 檔案", "第 1 位賓客"},
 		},
 		{
-			// 測試數據頁集中放所有產生測試資料的工具。
-			page: "testdata",
-			data: TestDataView{
-				Nav:       Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙", Active: "testdata"},
-				Gathering: model.Gathering{ID: gid, Name: "年終尾牙"},
-			},
-			want: []string{
-				`<aside class="sidebar">`, "測試數據", "隨機賓客", "隨機獎項",
-				"data-random-guests", `data-action="/api/gatherings/` + gid.String() + `/guests"`,
-				"data-random-prizes", `data-action="/gatherings/` + gid.String() + `/prizes"`,
-				"位賓客", "個獎項", "確定要新增", `href="/gatherings/` + gid.String() + `/guests"`, `href="/gatherings/` + gid.String() + `/prizes"`,
-				`class="side-link active" href="/gatherings/` + gid.String() + `/testdata"`,
-			},
-		},
-		{
 			page: "checkin",
 			data: CheckinView{
 				Key:       "8XQ2M7KT",
@@ -141,63 +126,6 @@ func TestRenderNav(t *testing.T) {
 			data:    ErrorView{},
 			want:    []string{`<header class="nav">`, "發生錯誤"},
 			notWant: []string{"登出"},
-		},
-		{
-			page: "prizes",
-			data: PrizesView{
-				Nav:           Nav{SignedIn: true, Label: "王小明"},
-				Gathering:     model.Gathering{ID: gid, Name: "年終尾牙"},
-				Prizes:        []model.Prize{{ID: tid, Name: "頭獎：iPhone 17", Quantity: 1, Position: 2}, {ID: uuid.New(), Name: "三獎：保溫杯", Quantity: 10, Position: 1}},
-				Winners:       map[uuid.UUID][]model.Winner{tid: {{ID: uuid.New(), PrizeID: tid, GuestName: "王小明"}}},
-				TotalQuantity: 11,
-			},
-			want: []string{`<aside class="sidebar">`, "年終尾牙", "共 2 個獎項", "總名額 11 名", "頭獎：iPhone 17", "10 名 · 順序 1", `/gatherings/` + gid.String() + `/prizes/new`,
-				// 清單的操作走 API：容器提供重新整理的狀態網址，表單帶著
-				// 委派用的記號與確認訊息，腳本改以 fetch 送出。
-				`id="prizes-body"`,
-				`data-state-url="/gatherings/` + gid.String() + `/prizes/state"`,
-				`data-refresh`,
-				`data-prizes-form`,
-				`data-confirm=`,
-				`headers: { Accept: 'application/json' }`,
-				`document.getElementById('prizes-body')`},
-			// 刪除獎品只在編輯頁提供，清單上不再有刪除按鈕；隨機生成已移到測試數據頁。
-			notWant: []string{`/prizes/` + tid.String() + `/delete`, ">刪除</button>", "刪除獎品", "隨機生成", `data-random-prizes`},
-		},
-		{
-			page:    "prizes",
-			data:    PrizesView{Nav: Nav{SignedIn: true, Label: "王小明"}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}},
-			want:    []string{`<aside class="sidebar">`, "還沒有任何獎品", `/gatherings/` + gid.String() + `/prizes/new`},
-			notWant: []string{"隨機生成", `data-random-prizes`},
-		},
-		{
-			page: "prize_form",
-			data: PrizeFormView{
-				Nav:         Nav{SignedIn: true, Label: "王小明"},
-				GatheringID: gid,
-				Form:        PrizeForm{Name: "頭獎：iPhone 17", Quantity: "1", Position: "2", DrawMethod: "group"},
-				DrawMethods: []model.PrizeDrawMethod{model.PrizeDrawNormal, model.PrizeDrawGroup},
-				Action:      "/gatherings/" + gid.String() + "/prizes",
-				Title:       "新增獎品",
-				SubmitLabel: "新增獎品",
-			},
-			want: []string{`<aside class="sidebar">`, "新增獎品", `action="/gatherings/` + gid.String() + `/prizes"`, `value="頭獎：iPhone 17"`, `value="1"`, `type="number"`,
-				`name="draw_method"`, `<option value="normal">普通</option>`, `<option value="group" selected>群組</option>`},
-			// Delete is only rendered when editing.
-			notWant: []string{"刪除獎品"},
-		},
-		{
-			page: "prize_form",
-			data: PrizeFormView{
-				Nav:          Nav{SignedIn: true, Label: "王小明"},
-				GatheringID:  gid,
-				Action:       "/gatherings/" + gid.String() + "/prizes/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b",
-				Title:        "編輯獎品",
-				SubmitLabel:  "儲存變更",
-				DeleteAction: "/gatherings/" + gid.String() + "/prizes/1f0d2b34-4a2d-4d70-8a2e-6b7c9d8e1a2b/delete",
-				Error:        "名額必須是 1 以上的整數。",
-			},
-			want: []string{"編輯獎品", "儲存變更", "刪除獎品", "/delete", "名額必須是 1 以上的整數。"},
 		},
 		{
 			page: "screen",
@@ -362,46 +290,6 @@ func TestDrawControlBodyFragment(t *testing.T) {
 		}
 	}
 	for _, notWant := range []string{"draw-ctl-top", "重新整理", "<script", `id="draw-ctl-body"`, `<aside class="sidebar">`} {
-		if strings.Contains(fragment, notWant) {
-			t.Errorf("片段不應包含 %q", notWant)
-		}
-	}
-}
-
-// 獎品清單的內容區塊同時是 API 回傳的片段：只帶清單、橫幅與操作表單，
-// 不含頁首、容器或任何腳本。
-func TestPrizesBodyFragment(t *testing.T) {
-	r, err := NewRenderer()
-	if err != nil {
-		t.Fatalf("NewRenderer: %v", err)
-	}
-	winner := model.Winner{ID: uuid.New(), PrizeID: tid, GuestName: "王小明"}
-	fragment, err := r.Fragment("prizes", "prizes-body", PrizesView{
-		Gathering:     model.Gathering{ID: gid, Name: "年終尾牙"},
-		Prizes:        []model.Prize{{ID: tid, Name: "頭獎：iPhone 17", Quantity: 3, Position: 1, Status: model.PrizeDrawing}},
-		Winners:       map[uuid.UUID][]model.Winner{tid: {winner}},
-		TotalQuantity: 3,
-		Error:         "沒有可抽的賓客：賓客須已簽到，且中獎後不會再列入抽獎。",
-	})
-	if err != nil {
-		t.Fatalf("Fragment: %v", err)
-	}
-	for _, want := range []string{
-		"共 1 個獎項",
-		"總名額 3 名",
-		"頭獎：iPhone 17",
-		"沒有可抽的賓客：賓客須已簽到，且中獎後不會再列入抽獎。",
-		"中獎名單",
-		"王小明",
-		`data-prizes-form`,
-		`data-confirm=`,
-		`action="/gatherings/` + gid.String() + `/prizes/` + tid.String() + `/draw"`,
-	} {
-		if !strings.Contains(fragment, want) {
-			t.Errorf("片段缺少 %q", want)
-		}
-	}
-	for _, notWant := range []string{"<script", `id="prizes-body"`, `data-state-url`, `<aside class="sidebar">`, "data-random-prizes"} {
 		if strings.Contains(fragment, notWant) {
 			t.Errorf("片段不應包含 %q", notWant)
 		}
@@ -1249,10 +1137,12 @@ func TestCommaInt(t *testing.T) {
 	}
 }
 
-// TestFeaturePagesSidebarLinks renders every feature page with the
-// gathering's sidebar context and checks the sidebar links to every
-// section, so each page can reach the whole feature set without
-// returning to the gathering list, with its own section highlighted.
+// TestFeaturePagesSidebarLinks renders the sidebar shell with the
+// gathering context and checks the sidebar links to every section — the
+// migrated ones (React pages) included — so each page can reach the whole
+// feature set without returning to the gathering list, with the section
+// named by Nav.Active highlighted. 獎品管理與測試數據也已遷移到 React，
+// 這裡以仍由 Go 樣板提供的匯入活動頁驗證側邊欄本身。
 func TestFeaturePagesSidebarLinks(t *testing.T) {
 	r, err := NewRenderer()
 	if err != nil {
@@ -1260,30 +1150,24 @@ func TestFeaturePagesSidebarLinks(t *testing.T) {
 	}
 
 	nav := Nav{SignedIn: true, Label: "王小明", GatheringID: gid, GatheringName: "年終尾牙"}
-	for _, page := range []string{"prizes", "testdata"} {
-		nav.Active = page
-		var data any
-		switch page {
-		case "prizes":
-			data = PrizesView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
-		case "testdata":
-			data = TestDataView{Nav: nav, Gathering: model.Gathering{ID: gid, Name: "年終尾牙"}}
-		}
+	for _, section := range []string{"dashboard", "edit", "images", "tables", "guests", "groups", "seating", "gifts", "prizes", "testdata"} {
+		nav.Active = section
+		data := GatheringImportView{Nav: nav, Action: "/gatherings/import"}
 		rec := httptest.NewRecorder()
-		r.Render(rec, http.StatusOK, page, data)
+		r.Render(rec, http.StatusOK, "gathering_import", data)
 		if rec.Code != http.StatusOK {
-			t.Errorf("%s: status = %d, want %d", page, rec.Code, http.StatusOK)
+			t.Errorf("%s: status = %d, want %d", section, rec.Code, http.StatusOK)
 		}
 		body := rec.Body.String()
 		for _, sec := range []string{"edit", "images", "tables", "guests", "groups", "seating", "gifts", "prizes", "testdata"} {
 			want := `href="/gatherings/` + gid.String() + `/` + sec + `"`
 			if !strings.Contains(body, want) {
-				t.Errorf("%s page sidebar missing %q link", page, want)
+				t.Errorf("%s: sidebar missing %q link", section, want)
 			}
 		}
-		active := `class="side-link active" href="/gatherings/` + gid.String() + `/` + page + `"`
+		active := `class="side-link active" href="/gatherings/` + gid.String() + `/` + section + `"`
 		if !strings.Contains(body, active) {
-			t.Errorf("%s page sidebar does not highlight its own section link %q", page, active)
+			t.Errorf("%s: sidebar does not highlight its section link %q", section, active)
 		}
 	}
 }
@@ -1354,7 +1238,7 @@ func TestLayoutDarkMode(t *testing.T) {
 		data any
 	}{
 		{"login", LoginView{}},
-		{"testdata", TestDataView{Nav: Nav{SignedIn: true, Label: "王小明"}}},
+		{"gathering_import", GatheringImportView{Nav: Nav{SignedIn: true, Label: "王小明"}, Action: "/gatherings/import"}},
 		{"draw", DrawControlView{Nav: Nav{Hidden: true}, Gathering: model.Gathering{ID: gid, Name: "年終尾牙", Status: model.GatheringDrawing}}},
 	}
 	for _, tc := range cases {
@@ -1469,7 +1353,7 @@ func TestThemeSwitchScript(t *testing.T) {
 		t.Fatalf("NewRenderer: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	r.Render(rec, http.StatusOK, "testdata", TestDataView{Nav: Nav{SignedIn: true, Label: "王小明"}})
+	r.Render(rec, http.StatusOK, "gathering_import", GatheringImportView{Nav: Nav{SignedIn: true, Label: "王小明"}, Action: "/gatherings/import"})
 
 	const script = `
 const assert = require("node:assert/strict");
