@@ -134,12 +134,14 @@ jobs:
 
       # runner 是自架 host-mode（Debian 13、job 內沒有 root、不能 apt-get），
       # 所以 host 上已有 kubectl 就直接用；沒有就把官方 binary 抓到 runner
-      # 使用者目錄快取（用發佈的 .sha256 驗證），不动 runner host 的設定。
+      # 使用者目錄快取（用發佈的 .sha256 驗證），不動 runner host 的設定。
       - name: 準備 kubectl
         run: |
           set -euo pipefail
           CACHE_DIR="${HOME}/.cache/alterminal-cd"
-          if ! command -v kubectl >/dev/null 2>&1; then
+          if command -v kubectl >/dev/null 2>&1; then
+            echo "使用 runner host 上的 kubectl：$(command -v kubectl)"
+          else
             if [ ! -x "${CACHE_DIR}/kubectl" ]; then
               mkdir -p "${CACHE_DIR}"
               VER=""
@@ -153,8 +155,9 @@ jobs:
               fi
               echo "下載 kubectl ${VER} (linux/amd64)"
               for base in https://dl.k8s.io/release https://files.m.daocloud.io/dl.k8s.io/release; do
-                if curl -fsSL --max-time 300 -o "${CACHE_DIR}/kubectl.tmp" "${base}/bin/linux/amd64/${VER}/kubectl" \
-                   && curl -fsSL --max-time 60 -o "${CACHE_DIR}/kubectl.sha256" "${base}/bin/linux/amd64/${VER}/kubectl.sha256"; then
+                # 網址格式是 <base>/<version>/bin/linux/amd64/kubectl
+                if curl -fsSL --max-time 300 -o "${CACHE_DIR}/kubectl.tmp" "${base}/${VER}/bin/linux/amd64/kubectl" \
+                   && curl -fsSL --max-time 60 -o "${CACHE_DIR}/kubectl.sha256" "${base}/${VER}/bin/linux/amd64/kubectl.sha256"; then
                   if ( cd "${CACHE_DIR}" && echo "$(cut -d' ' -f1 kubectl.sha256)  kubectl.tmp" | sha256sum -c - ); then
                     mv "${CACHE_DIR}/kubectl.tmp" "${CACHE_DIR}/kubectl"
                     chmod 755 "${CACHE_DIR}/kubectl"
@@ -169,9 +172,9 @@ jobs:
               fi
             fi
             echo "使用快取的 kubectl：${CACHE_DIR}/kubectl"
+            # $GITHUB_PATH 只對「後續步驟」生效，本步驟要自己接進 PATH
+            export PATH="${CACHE_DIR}:${PATH}"
             echo "${CACHE_DIR}" >> "$GITHUB_PATH"
-          else
-            echo "使用 runner host 上的 kubectl：$(command -v kubectl)"
           fi
           # 這一步同時驗證叢集連得通、憑證可用（client 與 server 版本都會列出）
           kubectl version | sed 's/^/  /'
