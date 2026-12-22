@@ -22,6 +22,17 @@ test('public/favicon.svg 是自訂品牌圖標', () => {
   assert.ok(!svg.includes('#863bff'), '不得殘留 Vite 預設圖標的紫色')
 })
 
+test('public/favicon.svg 是 well-formed XML（issue #51 迴歸）', () => {
+  const svg = read('public/favicon.svg')
+  // XML 註解內不得出現「--」（如 CSS 變數 --accent-hover），否則整份 SVG
+  // 解析失敗、瀏覽器分頁圖標不顯示。逐一檢查每段註解的內部內容。
+  for (const [, body] of svg.matchAll(/<!--([\s\S]*?)-->/g)) {
+    assert.ok(!body.includes('--'), `註解內含非法的「--」：${body.trim().slice(0, 40)}…`)
+  }
+  // 標籤平衡的基本檢查：有 <svg> 根元素且以 </svg> 結尾。
+  assert.match(svg.trimEnd(), /<\/svg>$/, '應以 </svg> 結尾')
+})
+
 test('index.html 連結 favicon', () => {
   assert.match(
     read('index.html'),

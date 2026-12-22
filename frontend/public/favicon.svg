@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
   <!-- Gatherings 品牌圖標：靛藍圓角方底，中央是白色圓桌與八個座位，
        呼應宴會桌次管理與賓客共聚的主題（一桌八人）。顏色為站內 indigo
-       色系（#6366f1 → #4338ca，終點同 --accent-hover），自帶底色所以
+       色系（#6366f1 → #4338ca，終點同站內 accent-hover 變數），自帶底色所以
        在淺色與深色的瀏覽器分頁列都清楚。 -->
   <defs>
     <linearGradient id="brand-bg" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
