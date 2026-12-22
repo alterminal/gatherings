@@ -1,12 +1,27 @@
-name: Docker Build & Push
+name: Docker Build, Push & Deploy
 
 on:
   push:
     branches: [main]
+  # 手動觸發：image_tag 留空＝建置本次 commit 並部署；填既有標籤（例如
+  # sha-<commit> 或 main）＝跳過登入／metadata／建置推送，直接用那個標籤
+  # 部署，作為緊急回滾的入口（幾秒鐘完成，不用等一次無意義的建置）。
+  # 注意跳過的是「步驟」而不是整個 build-and-push job，deploy 的 needs
+  # 結果仍是 success，不依賴 skipped 傳播語意。
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: '要部署的映像標籤（留空則部署本次建置的 sha-<commit>）'
+        required: false
+        default: ''
 
 env:
   REGISTRY: gitea.alterminal.com
   IMAGE_NAME: ${{ github.repository }}
+  # k3s 上的部署目標（deploy/k8s/gatherings.yaml）
+  K8S_NAMESPACE: gatherings
+  K8S_DEPLOYMENT: gatherings
+  K8S_CONTAINER: gatherings
 
 jobs:
   build-and-push:
@@ -30,7 +45,7 @@ jobs:
       #   - secrets.PUSH_PACKAGE_PASSWORD: that user's PAT with write:package scope
       # (Same arrangement as alterminal/bear .github/workflows/docker-publish.yml.)
       - name: Log in to Gitea Container Registry
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || github.event.inputs.image_tag == '')
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -41,6 +56,7 @@ jobs:
       # X.Y.Z / X.Y / X 版本標籤；推送 main 另帶 branch 與 sha 標籤。
       - name: Extract Docker metadata
         id: meta
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.image_tag == ''
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -57,6 +73,7 @@ jobs:
       # created"），因此直接用 docker CLI 建置與推送；BuildKit 仍是預設，
       # Dockerfile 的 cache mounts 照常生效。
       - name: Build and push
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.image_tag == ''
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           TAGS: ${{ steps.meta.outputs.tags }}
@@ -87,3 +104,162 @@ jobs:
             echo "Pushing $t"
             docker push "$t"
           done
+
+  # CI 建置並推送映像後，讓 k3s 拉新映像上線（issue #46）。
+  # 本專案的 image tag 有兩種：可變的 :main 與不可變的 sha-<long commit>。
+  # 這裡刻意用 `set image` 指向「本次 CI 建置的 sha 標籤」而不是
+  # `rollout restart`：restart 會拉到當下最新的 :main，若剛好有人在你之後
+  # 推了 main，上線的就是沒有經過這次 CI 驗證的映像；用 sha 標籤則可對照
+  # commit、可 `kubectl rollout undo`，也不依賴 :main 的內容。
+  deploy:
+    name: Deploy to k3s
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    # 部署必須串行：main 短時間內連續推送時，兩個 run 的 set image／
+    # rollout status 交錯會互相覆蓋（後寫入者勝出，前一個 run 等不到自己
+    # 的 ReplicaSet）。同一 concurrency group 讓部署排隊依序執行，
+    # cancel-in-progress: false 表示不中途打斷正在進行的部署。
+    concurrency:
+      group: deploy-k3s
+      cancel-in-progress: false
+
+    env:
+      # 組織層級 Actions secret（alterminal/agents#1）：具叢集 admin 權限。
+      # 用 env 帶入、不直接插值進 script，也不輸出任何內容。
+      KUBECONFIG_DATA: ${{ secrets.KUBECONFIG }}
+      IMAGE_TAG_INPUT: ${{ github.event.inputs.image_tag }}
+
+    steps:
+      - name: 寫入 kubeconfig
+        run: |
+          set -euo pipefail
+          if [ -z "${KUBECONFIG_DATA}" ]; then
+            echo "::error::secrets.KUBECONFIG 是空的（應在 alterminal 組織層級設定）"
+            exit 1
+          fi
+          umask 077
+          mkdir -p "${HOME}/.kube"
+          printf '%s\n' "${KUBECONFIG_DATA}" > "${HOME}/.kube/config"
+          chmod 600 "${HOME}/.kube/config"
+          # 只印 server 與 context 名稱確認落地成功，不碰憑證本體
+          grep -E 'server:|^current-context:' "${HOME}/.kube/config"
+
+      # runner 是自架 host-mode（Debian 13、job 內沒有 root、不能 apt-get），
+      # 所以 host 上已有 kubectl 就直接用；沒有就把官方 binary 抓到 runner
+      # 使用者目錄快取（用發佈的 .sha256 驗證），不動 runner host 的設定。
+      - name: 準備 kubectl
+        run: |
+          set -euo pipefail
+          CACHE_DIR="${HOME}/.cache/alterminal-cd"
+          if command -v kubectl >/dev/null 2>&1; then
+            echo "使用 runner host 上的 kubectl：$(command -v kubectl)"
+          else
+            if [ ! -x "${CACHE_DIR}/kubectl" ]; then
+              mkdir -p "${CACHE_DIR}"
+              VER=""
+              for base in https://dl.k8s.io/release https://files.m.daocloud.io/dl.k8s.io/release; do
+                VER="$(curl -fsSL --max-time 30 "${base}/stable.txt" 2>/dev/null || true)"
+                case "${VER}" in v*) break ;; esac
+              done
+              if [ -z "${VER}" ]; then
+                echo "::error::取得 kubectl 穩定版號失敗"
+                exit 1
+              fi
+              echo "下載 kubectl ${VER} (linux/amd64)"
+              for base in https://dl.k8s.io/release https://files.m.daocloud.io/dl.k8s.io/release; do
+                # 網址格式是 <base>/<version>/bin/linux/amd64/kubectl
+                if curl -fsSL --max-time 300 -o "${CACHE_DIR}/kubectl.tmp" "${base}/${VER}/bin/linux/amd64/kubectl" \
+                   && curl -fsSL --max-time 60 -o "${CACHE_DIR}/kubectl.sha256" "${base}/${VER}/bin/linux/amd64/kubectl.sha256"; then
+                  if ( cd "${CACHE_DIR}" && echo "$(cut -d' ' -f1 kubectl.sha256)  kubectl.tmp" | sha256sum -c - ); then
+                    mv "${CACHE_DIR}/kubectl.tmp" "${CACHE_DIR}/kubectl"
+                    chmod 755 "${CACHE_DIR}/kubectl"
+                    break
+                  fi
+                fi
+                rm -f "${CACHE_DIR}/kubectl.tmp"
+              done
+              if [ ! -x "${CACHE_DIR}/kubectl" ]; then
+                echo "::error::kubectl 下載或 sha256 驗證失敗"
+                exit 1
+              fi
+            fi
+            echo "使用快取的 kubectl：${CACHE_DIR}/kubectl"
+            # $GITHUB_PATH 只對「後續步驟」生效，本步驟要自己接進 PATH
+            export PATH="${CACHE_DIR}:${PATH}"
+            echo "${CACHE_DIR}" >> "$GITHUB_PATH"
+          fi
+          # 這一步同時驗證叢集連得通、憑證可用（client 與 server 版本都會列出）
+          kubectl version | sed 's/^/  /'
+          kubectl get nodes | head -5
+
+      - name: 部署新映像
+        run: |
+          set -euo pipefail
+          IMAGE="${REGISTRY}/${IMAGE_NAME}"
+          TAG="${IMAGE_TAG_INPUT:-sha-${GITHUB_SHA}}"
+          echo "部署目標：${IMAGE}:${TAG}"
+          kubectl -n "${K8S_NAMESPACE}" set image \
+            "deployment/${K8S_DEPLOYMENT}" "${K8S_CONTAINER}=${IMAGE}:${TAG}"
+          # 寫進 change-cause，之後 kubectl rollout history 就能對照是哪次 run/commit
+          kubectl -n "${K8S_NAMESPACE}" annotate "deployment/${K8S_DEPLOYMENT}" --overwrite \
+            "kubernetes.io/change-cause=gitea-actions run=${GITHUB_RUN_ID} sha=${GITHUB_SHA}" >/dev/null
+          # rollout 未在期限內完成時，spec 會留在壞映像（舊 pod 還跑著，但日後
+          # pod 重建會拉不起來）。這裡立即 rollout undo 回上一版已知良好的
+          # ReplicaSet，再讓步驟失敗，避免 production 掛著一個沒人注意的壞 spec。
+          if ! kubectl -n "${K8S_NAMESPACE}" rollout status \
+               "deployment/${K8S_DEPLOYMENT}" --timeout=300s; then
+            echo "::error::rollout 未在 300s 內完成，回滾到上一版 ReplicaSet（現場資訊見失敗收集步驟）"
+            kubectl -n "${K8S_NAMESPACE}" annotate "deployment/${K8S_DEPLOYMENT}" --overwrite \
+              "kubernetes.io/change-cause=gitea-actions run=${GITHUB_RUN_ID} sha=${GITHUB_SHA} ROLLBACK（部署失敗，自動 undo）" >/dev/null || true
+            kubectl -n "${K8S_NAMESPACE}" rollout undo "deployment/${K8S_DEPLOYMENT}" \
+              || echo "::error::rollout undo 失敗，需要人工處理"
+            kubectl -n "${K8S_NAMESPACE}" rollout status \
+              "deployment/${K8S_DEPLOYMENT}" --timeout=120s \
+              || echo "::warning::回滾後 rollout status 仍未收斂，請立即人工檢查"
+            exit 1
+          fi
+
+      - name: 驗證部署結果
+        run: |
+          set -euo pipefail
+          LIVE="$(kubectl -n "${K8S_NAMESPACE}" get "deployment/${K8S_DEPLOYMENT}" \
+            -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          echo "deployment image: ${LIVE}"
+          kubectl -n "${K8S_NAMESPACE}" rollout history "deployment/${K8S_DEPLOYMENT}" | tail -5
+          kubectl -n "${K8S_NAMESPACE}" get pods -l app="${K8S_DEPLOYMENT}" -o wide
+          echo "--- 對外健康檢查（rollout 剛完成時 ingress/endpoint 同步可能短暫 5xx，重試容忍）---"
+          check_public() {
+            local url="$1" desc="$2" i code
+            for i in 1 2 3 4 5 6; do
+              code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$url" || echo 000)"
+              if [ "$code" = "200" ]; then
+                echo "${desc} status=${code} (第 ${i} 次嘗試)"
+                return 0
+              fi
+              echo "${desc} status=${code}（第 ${i} 次嘗試），5 秒後重試"
+              sleep 5
+            done
+            echo "::error::${desc} 連續 6 次未取得 200，判定部署對外服務失敗"
+            return 1
+          }
+          check_public https://gatherings.alterminal.com/healthz "/healthz"
+          check_public https://gatherings.alterminal.com/ "HTTPS 首頁"
+
+      # 部署失敗時把現場留下來（不影響原本的失敗狀態）
+      - name: 失敗時收集現場資訊
+        if: failure()
+        run: |
+          set +e
+          if ! command -v kubectl >/dev/null 2>&1 && [ ! -x "${HOME}/.cache/alterminal-cd/kubectl" ]; then
+            echo "kubectl 尚未就緒，跳過叢集診斷"
+            exit 0
+          fi
+          export PATH="${HOME}/.cache/alterminal-cd:${PATH}"
+          kubectl -n "${K8S_NAMESPACE}" get pods -l app="${K8S_DEPLOYMENT}" -o wide
+          kubectl -n "${K8S_NAMESPACE}" describe "deployment/${K8S_DEPLOYMENT}" | tail -n 30
+          kubectl -n "${K8S_NAMESPACE}" get events --sort-by=.lastTimestamp | tail -n 20
+          exit 0
+
+      - name: 清理 kubeconfig
+        if: always()
+        run: rm -f "${HOME}/.kube/config"
