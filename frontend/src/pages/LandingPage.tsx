@@ -1,6 +1,7 @@
 // 登入首頁（/landing）：匿名訪客的門面，介紹系統功能並提供登入入口。
 // 已登入者由 App 轉回 /gatherings。內容與原本的 Go 樣板一致。
 import { Link } from 'react-router'
+import { Logo } from '../components/Logo'
 import { ThemeToggle } from '../components/ThemeToggle'
 import { btnGhost, btnGhostCompact, btnInline, cardClass } from '../ui'
 
@@ -54,8 +55,8 @@ export function LandingPage() {
     <div className="min-h-svh bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100">
       <div className="mx-auto max-w-5xl px-4 pb-16 sm:px-6">
         <header className="flex items-center justify-between py-5">
-          <Link to="/landing" className="text-lg font-bold tracking-tight">
-            Gatherings
+          <Link to="/landing">
+            <Logo />
           </Link>
           <div className="flex items-center gap-2">
             <ThemeToggle className={btnGhostCompact} />
