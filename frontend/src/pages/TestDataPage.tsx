@@ -1,7 +1,8 @@
 // 測試數據（/gatherings/{id}/testdata）：集中放置所有產生測試資料的工具——
-// 隨機賓客與隨機獎項。名字在瀏覽器端抽好，再逐一呼叫既有的建立 API
-// （/api/gatherings/{id}/guests、/api/gatherings/{id}/prizes），簽到帳密與
-// 獎項順序仍由伺服器產生；這頁本身不存任何資料。
+// 隨機賓客、隨機獎項與隨機禮物。名字在瀏覽器端抽好，再逐一呼叫既有的建立
+// API（/api/gatherings/{id}/guests、/api/gatherings/{id}/prizes、
+// /api/gatherings/{id}/gifts），簽到帳密與獎項順序仍由伺服器產生；
+// 這頁本身不存任何資料。
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, api, errorMessage } from '../api'
@@ -23,7 +24,15 @@ const items = [
   '超商禮券 1000 元', '電風扇', '藍牙耳機', '氣炸鍋', '電競滑鼠', '機械鍵盤',
 ]
 
-function pick(list: string[]): string {
+// 隨機禮物：以常見禮金金額或實物描述擇一登記，送禮人姓名沿用隨機中文名。
+// 金額取尾數吉祥的整數（如 1200、6600），實物描述取宴客場合常見的禮品。
+const giftAmounts = [1200, 1600, 2000, 2200, 2600, 3600, 6000, 6600, 10000, 12000, 20000, 36000]
+const giftItems = [
+  '花瓶一對', '紅酒兩瓶', '茶具組', '家電禮盒', '水果籃', '嬰兒用品組',
+  '金飾一件', '書畫一幅', '咖啡機', '寢具組', '健康食品禮盒', '按摩椅',
+]
+
+function pick<T>(list: T[]): T {
   return list[Math.floor(Math.random() * list.length)]
 }
 
@@ -204,7 +213,7 @@ export function TestDataPage({
         <div className={listHeadClass}>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">測試數據</h1>
-            <p className={subClass}>{gatheringName} · 活動前快速產生示範用的名單與獎項</p>
+            <p className={subClass}>{gatheringName} · 活動前快速產生示範用的名單、獎項與禮物</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Link to={`/gatherings/${gatheringId}/guests`} className={btnGhostCompact}>
@@ -212,6 +221,9 @@ export function TestDataPage({
             </Link>
             <Link to={`/gatherings/${gatheringId}/prizes`} className={btnGhostCompact}>
               獎品管理
+            </Link>
+            <Link to={`/gatherings/${gatheringId}/gifts`} className={btnGhostCompact}>
+              禮物登記
             </Link>
           </div>
         </div>
@@ -246,6 +258,26 @@ export function TestDataPage({
               body.set('name', randomPrizeName())
               body.set('quantity', String(1 + Math.floor(Math.random() * 3)))
               return api.createPrize(gatheringId, body.toString())
+            }}
+          />
+          <Generator
+            title="隨機禮物"
+            description="隨機產生送禮人與禮金金額或實物描述，新增到禮物登記。"
+            unit="筆"
+            unitName="筆隨機禮物"
+            countUnit="筆禮物"
+            defaultValue={10}
+            max={100}
+            create={() => {
+              const body = new URLSearchParams()
+              body.set('name', randomGuestName())
+              // 七成抽禮金、三成抽實物禮物，貼近禮金簿的實際組成。
+              if (Math.random() < 0.7) {
+                body.set('amount', String(pick(giftAmounts)))
+              } else {
+                body.set('description', pick(giftItems))
+              }
+              return api.createGift(gatheringId, body.toString())
             }}
           />
         </div>
