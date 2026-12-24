@@ -43,7 +43,8 @@ func TestTestDataPageServesSPA(t *testing.T) {
 
 // 產生器打的建立端點仍照舊回應 JSON：隨機生成賓客走
 // POST /api/gatherings/{id}/guests，隨機生成獎項改走
-// POST /api/gatherings/{id}/prizes，順序留空由伺服器接在最後。
+// POST /api/gatherings/{id}/prizes，順序留空由伺服器接在最後；
+// 隨機生成禮物走 POST /api/gatherings/{id}/gifts，禮金與描述擇一。
 func TestTestDataGeneratorsPostToCreateEndpoints(t *testing.T) {
 	db := testDB(t)
 	srv := newServer(t, db)
@@ -76,6 +77,21 @@ func TestTestDataGeneratorsPostToCreateEndpoints(t *testing.T) {
 		t.Errorf("隨機生成的獎項順序 = %d，預期 3（接在既有獎項之後）", created.Position)
 	}
 
+	// 隨機禮物產生器：禮金走 amount，實物禮物走 description，兩者擇一。
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/api/gatherings/"+g.ID.String()+"/gifts",
+		url.Values{"name": {"王小明"}, "amount": {"6000"}}, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("隨機生成禮物（禮金）狀態 = %d %s，預期 201", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, post(t, "/api/gatherings/"+g.ID.String()+"/gifts",
+		url.Values{"name": {"陳大同"}, "description": {"花瓶一對"}}, ownerReq))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("隨機生成禮物（實物）狀態 = %d %s，預期 201", rec.Code, rec.Body.String())
+	}
+
 	var guests int64
 	if err := db.Model(&model.Guest{}).Where("gathering_id = ?", g.ID).Count(&guests).Error; err != nil {
 		t.Fatalf("count guests: %v", err)
@@ -89,5 +105,12 @@ func TestTestDataGeneratorsPostToCreateEndpoints(t *testing.T) {
 	}
 	if prizes != 2 {
 		t.Errorf("prizes = %d, want 2", prizes)
+	}
+	var gifts int64
+	if err := db.Model(&model.Gift{}).Where("gathering_id = ?", g.ID).Count(&gifts).Error; err != nil {
+		t.Fatalf("count gifts: %v", err)
+	}
+	if gifts != 2 {
+		t.Errorf("gifts = %d, want 2（禮金與實物各一筆）", gifts)
 	}
 }
